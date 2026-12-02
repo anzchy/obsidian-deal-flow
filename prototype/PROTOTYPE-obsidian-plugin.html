@@ -100,12 +100,302 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 .it-dy{height:26px;font-size:12px;padding:0 6px}
 @media(max-width:1100px){.wkgrid{flex-direction:column}.aip{position:static;flex:none;width:100%;max-height:none;border-left:0;padding-left:0}}
 
+
+
 </style>
 <body>
 <div class=banner>PROTOTYPE v4 · 一次性原型 · 含评审修订、新手引导、周/月历与右侧可折叠 AI 助手(见「评审对照」)· 全部状态、周报、路径、作者均为<b>虚构示例</b> · Finder/保存/恢复仅模拟</div>
 <div class=top><div class="tab on" data-t=base>台账</div><div class=tab data-t=wk>周报</div><div class=tab data-t=fs>文件结构</div><div class=tab data-t=map>图谱 <span class="tag late">v1.5</span></div><div class=tab data-t=aud>评审对照</div><div class=sp></div><small id=today></small></div>
 <div class=body><div class=main id=main></div><div class=side id=side></div></div>
-<div class=toast id=toast></div><div id=modal></div>
+<div class=toast id=toast></div><div id=modal></div><style id=vcss></style>
+<script>window.VARIANTS={ledger:{},week:{}};</script>
+<script>/* variant file: ledger-claude-1.js */
+try{
+// 核心想法:像通讯录一样的「公司名册」+ 常驻右侧的完整档案页(master-detail,不用抽屉);名册按"需要你处理"排在最前。
+(function(){
+let pick=null,flt='all',q='',keepFocus=false;
+const urgent=d=>eOf(d.id).filter(isStale);
+const groups=()=>{const L=deals.filter(d=>(q?d.name.includes(q):true));
+ const g={'需要你处理(有超期未动的跟进)':[], '进行中':[], '已投':[], '已结束(放弃/观察池)':[]};
+ L.forEach(d=>{const E=eOf(d.id);
+  if(urgent(d).length)g['需要你处理(有超期未动的跟进)'].push(d);
+  else if(E.some(e=>!e.outcome))g['进行中'].push(d);
+  else if(E.some(e=>e.outcome=='已投'))g['已投'].push(d);
+  else g['已结束(放弃/观察池)'].push(d)});
+ return g};
+const prog=e=>e.outcome?'<span class="pill s-'+e.outcome+'">'+e.outcome+'</span>':'<span class=cl-prog>'+STAGES.map((s,i)=>'<i class="'+(i<=STAGES.indexOf(e.stage)?'on':'')+'" title="'+s+'"></i>').join('')+'</span> <span class=mini>'+e.stage+'</span>';
+function list(){const G=groups();return Object.keys(G).filter(k=>G[k].length&&(flt=='all'||(flt=='urgent'&&k[0]=='需')||(flt=='doing'&&k=='进行中')||(flt=='done'&&k[0]!='需'&&k!='进行中'))).map(k=>'<div class=cl-gh>'+k+' <span>'+G[k].length+'</span></div>'+G[k].map(d=>'<div class="cl-row'+(d.id==pick?' on':'')+'" data-pick='+d.id+'><b>'+esc(d.name)+'</b><span>'+eOf(d.id).map(e=>'<i class="dot '+(isStale(e)?'bad':e.outcome=='已投'?'ok':'')+'"></i>').join('')+'</span></div>').join('')).join('')||'<div class=mini style="padding:14px">没有匹配的公司</div>'}
+function detail(){const d=D_(pick);if(!d)return '<div class=cl-empty><div style="font-size:15px;font-weight:600">选一家公司,看它的全部情况</div><div class=mini>跟进、最近动态和材料夹都在这一页</div></div>';
+ const E=eOf(d.id),ev=evOfDeal(d.id).slice(0,8);
+ return '<div class=cl-hd><div><h2>'+esc(d.name)+'</h2><div class=mini>'+E.length+' 条跟进 · 最近一次 '+(lastDeal(d.id)||'—')+'</div></div><span style="flex:1"></span><button data-f='+d.id+'>打开材料夹</button><button data-id='+d.id+'>更多操作…</button></div>'
+ +'<div class=h>跟进</div>'+E.map(e=>'<div class="cl-eng'+(isStale(e)?' stale':'')+'"><div class=cl-e1><b>'+esc(e.fund)+'</b>'+prog(e)+'<span style="flex:1"></span>'+(isStale(e)?'<span class=stale>已 '+days(lastEng(e))+' 天没动</span>':'<span class=mini>最近 '+lastEng(e)+'</span>')+'</div>'+(e.reason?'<div class=mini>放弃原因:'+esc(e.reason)+'</div>':'')+'</div>').join('')
+ +'<div class=h>最近动态</div>'+(ev.map(x=>'<div class=ent><small>'+x.day+' · '+x.type+' · '+(x.eng?esc(E_(x.eng).fund):'仅项目')+'</small><br>'+esc(x.text)+'</div>').join('')||'<div class=mini>还没有记录</div>')}
+VARIANTS.ledger['claude-1']={name:'公司名册',
+css:`.v-claude-1{display:grid;grid-template-columns:300px 1fr;gap:0;border:1px solid var(--border);border-radius:16px;overflow:hidden;min-height:560px;background:var(--bg)}
+.v-claude-1 .cl-l{border-right:1px solid var(--border);background:var(--surface);padding:12px 0;overflow:auto;max-height:calc(100vh - 170px)}
+.v-claude-1 .cl-top{padding:0 12px 10px}.v-claude-1 .cl-top input{width:100%;margin-bottom:8px}
+.v-claude-1 .cl-f{display:flex;gap:6px;flex-wrap:wrap}.v-claude-1 .cl-f span{font-size:11px;padding:2px 9px;border-radius:999px;border:1px solid var(--border);cursor:pointer;color:var(--muted)}.v-claude-1 .cl-f span.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.v-claude-1 .cl-gh{font-size:11px;color:var(--faint);padding:12px 14px 4px;font-weight:600}.v-claude-1 .cl-gh span{font-weight:400;margin-left:4px}
+.v-claude-1 .cl-row{display:flex;align-items:center;justify-content:space-between;padding:7px 14px;cursor:pointer;gap:8px}.v-claude-1 .cl-row:hover{background:var(--hover)}.v-claude-1 .cl-row.on{background:var(--field);box-shadow:inset 3px 0 var(--accent)}.v-claude-1 .cl-row b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v-claude-1 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;border:1.5px solid var(--faint);margin-left:3px}.v-claude-1 .dot.bad{background:var(--bad);border-color:var(--bad)}.v-claude-1 .dot.ok{background:var(--ok);border-color:var(--ok)}
+.v-claude-1 .cl-r{padding:22px 26px;overflow:auto;max-height:calc(100vh - 170px)}.v-claude-1 .cl-hd{display:flex;gap:8px;align-items:center;margin-bottom:6px}.v-claude-1 .cl-hd h2{margin:0;font-size:22px;letter-spacing:-.01em}
+.v-claude-1 .cl-eng{border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin:8px 0;background:var(--surface)}.v-claude-1 .cl-eng.stale{border-color:var(--bad)}.v-claude-1 .cl-e1{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.v-claude-1 .cl-prog{display:inline-flex;gap:3px}.v-claude-1 .cl-prog i{width:18px;height:5px;border-radius:3px;background:var(--border)}.v-claude-1 .cl-prog i.on{background:var(--accent)}
+.v-claude-1 .cl-empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--muted);min-height:400px}`,
+render(){if(!pick){const u=deals.find(d=>urgent(d).length);pick=(u||deals[0]).id}
+ return '<div class=v-claude-1><div class=cl-l><div class=cl-top><input id=cl-q placeholder="搜索公司" value="'+esc(q)+'"><div class=cl-f>'+[['all','全部'],['urgent','需处理'],['doing','进行中'],['done','已结束/已投']].map(f=>'<span data-flt='+f[0]+(flt==f[0]?' class=on':'')+'>'+f[1]+'</span>').join('')+'</div></div>'+list()+'<div style="padding:10px 14px"><button id=nd>＋ 新项目</button></div></div><div class=cl-r>'+detail()+'</div></div>'},
+bind(root){if(keepFocus){const i=root.querySelector('#cl-q');if(i){i.focus();i.setSelectionRange(q.length,q.length)}keepFocus=false}
+ if(root._cl1)return;root._cl1=1;
+ root.addEventListener('click',e=>{const p=e.target.closest('[data-pick]');if(p){pick=p.dataset.pick;render();return}const f=e.target.closest('[data-flt]');if(f){flt=f.dataset.flt;render()}});
+ root.addEventListener('input',e=>{if(e.target.id=='cl-q'){q=e.target.value;keepFocus=true;render()}})}};
+})();
+
+}catch(e){console.error('variant load failed: ledger-claude-1.js',e)}
+</script>
+<script>/* variant file: week-codex-2.js */
+try{
+// 把 AI 草稿直接铺成可用键盘逐格确认的工作表，下方即时预览本次保存的变化。
+VARIANTS.week['codex-2'] = {
+  name: '表格录入',
+  css: `
+    .v-codex-2 { max-width: 1080px; margin: 0 auto; padding-bottom: 60px; }
+    .v-codex-2 [hidden] { display: none; }
+    .v-codex-2 button:focus-visible, .v-codex-2 summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .v-codex-2 .sheet-head, .v-codex-2 .sheet-meta, .v-codex-2 .sheet-add, .v-codex-2 .sheet-ai-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; }
+    .v-codex-2 .sheet-head { justify-content: space-between; margin-bottom: 14px; }
+    .v-codex-2 .sheet-head h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    .v-codex-2 .sheet-meta { color: var(--muted); }
+    .v-codex-2 .sheet-calendar { position: relative; }
+    .v-codex-2 .sheet-calendar summary { cursor: pointer; border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; }
+    .v-codex-2 .sheet-popup { position: absolute; z-index: 5; right: 0; top: calc(100% + 5px); width: min(320px, 82vw); background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 10px; box-shadow: 0 8px 24px #0003; }
+    .v-codex-2 .sheet-cal-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 5px; }
+    .v-codex-2 .sheet-cal-nav button { height: 26px; padding-inline: 6px; }
+    .v-codex-2 .sheet-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+    .v-codex-2 .sheet-days span { font-size: 11px; color: var(--muted); }
+    .v-codex-2 .sheet-days button { height: 30px; padding: 0; background: transparent; position: relative; font-size: 12px; }
+    .v-codex-2 .sheet-days button.in-week, .v-codex-2 .sheet-days button:hover { background: var(--field); }
+    .v-codex-2 .sheet-days button[aria-pressed="true"] { border-color: var(--accent); font-weight: 600; }
+    .v-codex-2 .sheet-days .has-events::after { content: ''; width: 3px; height: 3px; border-radius: 50%; background: currentColor; position: absolute; left: calc(50% - 1.5px); bottom: 2px; }
+    .v-codex-2 .sheet-ai { padding: 10px 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); margin-bottom: 15px; }
+    .v-codex-2 .sheet-ai-form { display: flex; align-items: stretch; gap: 8px; margin: 5px 0; }
+    .v-codex-2 .sheet-ai-form textarea { min-height: 55px; flex: 1; min-width: 0; }
+    .v-codex-2 .sheet-ai-form button { align-self: flex-end; }
+    .v-codex-2 .sheet-ai-actions button { height: 26px; }
+    .v-codex-2 .sheet-hint { color: var(--muted); font-size: 12px; margin: 4px 0; }
+    .v-codex-2 .sheet-add { margin-bottom: 5px; }
+    .v-codex-2 .sheet-add button { border-color: var(--border); }
+    .v-codex-2 .sheet-add [data-common] { height: 26px; border-radius: 999px; background: transparent; }
+    .v-codex-2 .sheet-scroll { overflow-x: auto; border-block: 1px solid var(--border); }
+    .v-codex-2 .sheet-table { table-layout: fixed; min-width: 890px; }
+    .v-codex-2 .sheet-table th { background: var(--surface); color: var(--muted); padding: 8px 6px; }
+    .v-codex-2 .sheet-table td { padding: 5px 6px; vertical-align: top; font-weight: 400; overflow-wrap: anywhere; }
+    .v-codex-2 .sheet-table tbody tr:focus-within { background: var(--surface); }
+    .v-codex-2 .sheet-table select, .v-codex-2 .sheet-table input:not([type="checkbox"]) { width: 100%; padding-inline: 5px; }
+    .v-codex-2 .sheet-table input[type="checkbox"], .v-codex-2 .sheet-test input { height: auto; vertical-align: middle; }
+    .v-codex-2 .sheet-status { display: block; font-size: 11px; line-height: 1.4; margin-top: 3px; color: var(--muted); }
+    .v-codex-2 .sheet-status[hidden] { display: none; }
+    .v-codex-2 .sheet-table .sheet-remove { height: 23px; padding-inline: 5px; font-size: 11px; }
+    .v-codex-2 .sheet-table .sheet-reason { height: 26px; margin-top: 4px; }
+    .v-codex-2 .sheet-table .sheet-saved { color: var(--muted); }
+    .v-codex-2 .sheet-details { margin-top: 8px; color: var(--muted); font-size: 12px; }
+    .v-codex-2 .sheet-details summary, .v-codex-2 .sheet-test summary { cursor: pointer; }
+    .v-codex-2 .sheet-details button { height: 26px; }
+    .v-codex-2 .sheet-preview { display: flex; justify-content: space-between; align-items: start; gap: 8px 18px; padding: 12px 0; margin-top: 12px; border-top: 1px solid var(--border); }
+    .v-codex-2 .sheet-preview h2 { margin: 0 0 3px; font-size: 15px; font-weight: 600; }
+    .v-codex-2 .sheet-preview p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+    .v-codex-2 .sheet-preview button { flex-shrink: 0; }
+    .v-codex-2 .sheet-test { color: var(--muted); font-size: 12px; }
+    @media (max-width: 540px) {
+      .v-codex-2 .sheet-popup { right: auto; left: 0; }
+      .v-codex-2 .sheet-ai-form { flex-wrap: wrap; }
+      .v-codex-2 .sheet-ai-form textarea { flex-basis: 100%; }
+    }
+  `,
+  calendarOpen: false,
+  validate(it) {
+    const messages = problems(it);
+    if (it.deal && it.eng && it.eng !== '_none' && !cand(it.deal).some(e => e.id === it.eng)) messages.push('请重新选择归属');
+    if (it.sug && it.actOn && !this.canApply(it)) messages.push('请取消无法应用的阶段建议');
+    return messages;
+  },
+  canApply(it) {
+    const engagement = E_(it.eng);
+    if (!engagement || engagement.outcome) return false;
+    const [action, value] = it.sug.act.split(':');
+    if (action === 'out') return OUTS.includes(value);
+    const current = STAGES.indexOf(engagement.stage);
+    const target = STAGES.indexOf(value);
+    return current >= 0 && (action === 'fwd' ? target === current + 1 : action === 'back' && target >= 0 && target < current);
+  },
+  preview() {
+    const removed = wk.saved.filter(it => it.remove).length;
+    const pending = wk.items.filter(it => this.validate(it).length).length;
+    const changes = wk.items.filter(it => it.sug && it.actOn && this.canApply(it)).map(it => `${D_(it.deal)?.name} · ${E_(it.eng).fund} · ${it.sug.label}`);
+    const counts = `新增 ${wk.items.length} 条 · 保留 ${wk.saved.length - removed} 条 · 移除 ${removed} 条`;
+    return {
+      text: [counts, pending ? `${pending} 条待补充` : ''].filter(Boolean).join(' · '),
+      changes: changes.length ? `将更新跟进 · ${changes.join('；')}` : '',
+      disabled: Boolean(wk.loading || pending || (!wk.items.length && !removed)),
+    };
+  },
+  render() {
+    if (!wk.saved) loadSaved();
+    const option = (value, title, selected, disabled = false) => `<option value="${esc(value)}"${selected ? ' selected' : ''}${disabled ? ' disabled' : ''}>${esc(title)}</option>`;
+    const dateLabel = day => day ? `周${WD[(new Date(day).getUTCDay() + 6) % 7]} ${md(day)}` : '—';
+    const weekDays = Array.from({ length: 7 }, (_, i) => addDays(wk.week, i));
+    const types = { 进展: '○', 决策: '◆', 待办: '□' };
+    const savedAssignment = id => {
+      const engagement = E_(id);
+      if (!engagement) return '仅项目';
+      return engagement.outcome && engagement.outcome !== '已投' ? `${engagement.fund} · ${engagement.outcome}` : cl(engagement);
+    };
+    const isMonth = wk.cal === 'month';
+    const first = `${wk.month}-01`;
+    const [year, month] = wk.month.split('-').map(Number);
+    const monthDays = Array.from({ length: new Date(Date.UTC(year, month, 0)).getUTCDate() }, (_, i) => addDays(first, i));
+    const dayCounts = new Map();
+    events.filter(e => e.author === wk.author).forEach(e => dayCounts.set(e.day, (dayCounts.get(e.day) || 0) + 1));
+    const calendar = `<details class="sheet-calendar"${this.calendarOpen ? ' open' : ''}><summary>${wkLabel()} · ${md(wk.week)}–${md(weekDays[6])}</summary>
+      <div class="sheet-popup"><div class="sheet-cal-nav"><div class="seg">
+        <button type="button" data-cal="week" class="${isMonth ? '' : 'on'}" aria-pressed="${!isMonth}">周历</button>
+        <button type="button" data-cal="month" class="${isMonth ? 'on' : ''}" aria-pressed="${isMonth}">月历</button>
+      </div><button type="button" data-today>今天</button></div>
+      <div class="sheet-cal-nav"><button type="button" ${isMonth ? 'data-mnav' : 'data-wnav'}="-1" aria-label="${isMonth ? '上个月' : '上一周'}">‹</button>
+        <b>${isMonth ? `${year} 年 ${month} 月` : wkLabel()}</b>
+        <button type="button" ${isMonth ? 'data-mnav' : 'data-wnav'}="1" aria-label="${isMonth ? '下个月' : '下一周'}">›</button></div>
+      <div class="sheet-days">${[...WD].map(day => `<span>${day}</span>`).join('')}
+        ${isMonth ? '<span></span>'.repeat((new Date(first).getUTCDay() + 6) % 7) : ''}
+        ${(isMonth ? monthDays : weekDays).map(day => `<button type="button" data-day="${day}" aria-label="${day}${dayCounts.has(day) ? ` · 已写 ${dayCounts.get(day)} 条` : ''}" aria-pressed="${day === wk.focus}"
+          class="${weekDays.includes(day) ? 'in-week ' : ''}${dayCounts.has(day) ? 'has-events' : ''}">${Number(day.slice(8))}</button>`).join('')}</div>
+      </div></details>`;
+    const draft = (it, i) => {
+      const choices = it.deal ? cand(it.deal) : [];
+      const hasPicker = choices.length > 1 || (it.deal && it.eng && it.eng !== '_none' && !choices.some(e => e.id === it.eng));
+      const applicable = it.sug && this.canApply(it);
+      const issues = this.validate(it);
+      return `<tr data-sheet-row="${i}">
+        <td><select class="it-co" data-i="${i}" aria-label="公司">${option('', '选择公司…', !it.deal && !it.newName)}
+          ${deals.map(deal => option(deal.id, deal.name, it.deal === deal.id)).join('')}
+          ${option('_n', it.newName ? `新公司 · ${it.newName}` : '新公司', Boolean(it.newName), !it.newName)}</select></td>
+        <td><select data-sheet-type="${i}" aria-label="记录类型">${Object.entries(types).map(([type, mark]) => option(type, `${mark} ${type}`, type === it.type)).join('')}</select>
+          ${Object.keys(types).map(type => `<button type="button" hidden data-ty="${type}" data-i="${i}"></button>`).join('')}</td>
+        <td><input class="it-tx" data-i="${i}" aria-label="内容" value="${esc(it.text)}" placeholder="写一句进展、决策或待办">
+          ${it.note && it.conf !== 'high' ? `<small class="sheet-status">请核对 · ${esc(it.note)}</small>` : ''}
+          <small class="sheet-status" data-sheet-issue="${i}"${issues.length ? '' : ' hidden'}>${esc(issues.join(' · '))}</small></td>
+        <td><select class="it-dy" data-i="${i}" aria-label="日期">${weekDays.map(day => option(day, dateLabel(day), day === (it.day || wk.focus))).join('')}</select></td>
+        <td>${it.newName ? '新建项目 · 线索' : hasPicker ? `<select class="it-en" data-i="${i}" aria-label="归属">${option('', '选择归属…', !choices.some(e => e.id === it.eng) && it.eng !== '_none', true)}
+          ${choices.map(e => option(e.id, cl(e), e.id === it.eng)).join('')}${option('_none', '仅项目', it.eng === '_none')}</select>`
+          : it.deal ? esc(choices.length === 1 && it.eng !== '_none' ? cl(choices[0]) : '仅项目') : '—'}</td>
+        <td>${it.sug ? `<label class="sheet-status"><input type="checkbox" class="it-sg" data-i="${i}"${it.actOn ? ' checked' : ''}${!applicable && !it.actOn ? ' disabled' : ''}>
+          ${esc(it.sug.label)}${applicable ? '' : '（当前归属不可用）'}</label>
+          ${it.actOn && it.sug.need ? `<input class="it-rs sheet-reason" data-i="${i}" aria-label="变更原因" value="${esc(it.reason)}" placeholder="原因（必填）">` : ''}` : '<span class="sheet-status">—</span>'}
+          <button type="button" class="ghost sheet-remove" data-rmi="${i}">删行</button></td></tr>`;
+    };
+    const savedRow = (it, i) => `<tr class="sheet-saved"><td>${esc(D_(it.deal)?.name)}</td>
+      <td>${types[it.type] || '○'} ${esc(it.type)}</td><td><span${it.remove ? ' class="rm"' : ''}>${esc(it.text)}</span>
+      <small class="sheet-status">${it.remove ? '待移除' : '已保存'}</small></td><td>${dateLabel(it.day)}</td>
+      <td>${esc(savedAssignment(it.eng))}</td>
+      <td>${it.lock ? '<span class="lock">🔒 已记录的阶段或结局</span>' : `<button type="button" class="ghost sheet-remove" data-rms="${i}">${it.remove ? '撤销移除' : '移除'}</button>`}</td></tr>`;
+    const common = deals.filter(deal => cand(deal.id).length).slice(0, 5);
+    const todos = events.filter(e => e.week === addDays(wk.week, -7) && e.author === wk.author && e.type === '待办');
+    const preview = this.preview();
+    return `<section class="v-codex-2"><header class="sheet-head"><h1>录入周报</h1><div class="sheet-meta">
+      ${calendar}<label>作者 <select id="au">${AU.map(author => option(author, author, author === wk.author)).join('')}</select></label></div></header>
+      <div class="sheet-ai"><label for="wtx"><b>说一段话，整理成多行</b></label><div class="sheet-ai-form">
+        <textarea id="wtx" rows="2"${wk.loading ? ' disabled' : ''} placeholder="输入或粘贴本周进展、决定和待办">${esc(wk.text)}</textarea>
+        <button type="button" id="aigo"${wk.items.length ? '' : ' class="p"'}${!ai.on || wk.loading ? ' disabled' : ''}>${wk.loading ? '正在整理…' : '整理成多行'}</button></div>
+      <div class="sheet-ai-actions"><button type="button" class="ghost" id="gear">AI 设置</button>
+        ${['已有项目', '阶段推进', '新公司'].map((title, i) => `<button type="button" class="ghost" data-ex="${i}">${title}示范</button>`).join('')}
+        <button type="button" class="ghost" id="tour"${!ai.on || wk.loading ? ' disabled' : ''}>照着示范走一遍</button></div>
+      <p class="sheet-hint" role="status">${!ai.on ? 'AI 已关闭。' : wk.loading ? '正在拆成多条记录。' : wk.aiNote ? '整理完成，请逐行确认公司、归属及阶段建议。' : ''}</p></div>
+      <div class="sheet-add"><button type="button" id="addmore">＋ 新增一行</button>
+        ${common.length ? '<span class="sheet-hint">常用项目</span>' : ''}${common.map(deal => `<button type="button" data-common="${esc(deal.id)}">${esc(deal.name)}</button>`).join('')}</div>
+      <p class="sheet-hint">Tab 到下一格 · 内容输入框按 Enter 新增一行 · 新记录默认记在${dateLabel(wk.focus)}</p>
+      <div class="sheet-scroll"><table class="sheet-table" aria-label="周报记录">
+        <colgroup><col style="width:16%"><col style="width:9%"><col style="width:34%"><col style="width:10%"><col style="width:15%"><col style="width:16%"></colgroup>
+        <thead><tr>${['公司', '类型', '内容', '日期', '归属', '阶段建议'].map(col => `<th scope="col">${col}</th>`).join('')}</tr></thead>
+        <tbody>${wk.items.map(draft).join('')}${wk.saved.map(savedRow).join('')}
+          ${wk.items.length || wk.saved.length ? '' : '<tr><td colspan="6" class="sheet-hint">整理一段话，或新增一行开始。</td></tr>'}</tbody></table></div>
+      ${todos.length ? `<details class="sheet-details"><summary>带入上周待办 · ${todos.length} 条</summary>${todos.map(e => `<p>
+        <b>${esc(D_(e.deal)?.name)}</b> ${esc(e.text)} <button type="button" data-todo="done" data-u="${esc(e.uid)}">已完成</button>
+        <button type="button" data-todo="keep" data-u="${esc(e.uid)}">继续跟进</button></p>`).join('')}</details>` : ''}
+      <section class="sheet-preview" aria-label="保存预览"><div><h2>保存预览</h2><p data-sheet-preview aria-live="polite">${esc(preview.text)}</p>
+        <p>${esc(preview.changes)}</p></div><button type="button" id="save2" class="p"${preview.disabled ? ' disabled' : ''}>保存周报</button></section>
+      <details class="sheet-test"><summary>演示工具</summary><label><input type="checkbox" id="fl"${wk.fail ? ' checked' : ''}> 模拟保存失败</label></details>
+    </section>`;
+  },
+  bind(root) {
+    const sheet = root.querySelector('.v-codex-2');
+    const calendar = sheet.querySelector('.sheet-calendar');
+    const add = sheet.querySelector('#addmore');
+    const focusRow = (i, selector) => queueMicrotask(() => root.querySelector(`[data-sheet-row="${i}"] ${selector}`)?.focus());
+    if (wk.loading && this.aiStart == null) this.aiStart = wk.items.length;
+    if (!wk.loading && this.aiStart != null) {
+      if (wk.items[this.aiStart]?.ai) focusRow(this.aiStart, '.it-co');
+      this.aiStart = null;
+    }
+    calendar.addEventListener('toggle', () => { if (calendar.isConnected) this.calendarOpen = calendar.open; });
+    calendar.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !calendar.open) return;
+      calendar.open = this.calendarOpen = false;
+      calendar.querySelector('summary').focus();
+    });
+    sheet.addEventListener('click', event => {
+      const target = event.target;
+      if (target.closest('[data-day], [data-today]')) {
+        this.calendarOpen = false;
+        queueMicrotask(() => root.querySelector('.sheet-calendar summary')?.focus());
+      } else if (target.closest('[data-cal], [data-wnav], [data-mnav]')) {
+        this.calendarOpen = true;
+        const hook = ['data-cal', 'data-wnav', 'data-mnav'].find(name => target.hasAttribute(name));
+        if (hook) queueMicrotask(() => root.querySelector(`[${hook}="${target.getAttribute(hook)}"]`)?.focus());
+      } else if (target.closest('#addmore, [data-common], [data-todo]')) {
+        focusRow(wk.items.length, target.id === 'addmore' ? '.it-co' : '.it-tx');
+      } else if (target.closest('[data-ex]')) {
+        queueMicrotask(() => root.querySelector('#wtx')?.focus());
+      }
+    });
+    sheet.addEventListener('keydown', event => {
+      const field = event.target;
+      if (!field.matches('.it-tx, .it-rs') || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (!event.repeat) add.click();
+      } else if (event.key === 'Tab' && !event.shiftKey && field.matches('.it-rs')) {
+        const next = sheet.querySelector(`[data-sheet-row="${Number(field.dataset.i) + 1}"] .it-co`);
+        if (next) { event.preventDefault(); next.focus(); }
+      }
+    });
+    sheet.addEventListener('change', event => {
+      const field = event.target;
+      if (field.matches('[data-sheet-type]')) {
+        field.closest('td').querySelector(`[data-ty="${field.value}"]`)?.click();
+        focusRow(field.dataset.sheetType, '[data-sheet-type]');
+      } else if (field.matches('.it-co, .it-en, .it-dy, .it-sg')) {
+        focusRow(field.dataset.i, `.${field.classList[0]}`);
+      }
+    });
+    sheet.addEventListener('input', event => {
+      const field = event.target;
+      if (!field.matches('.it-tx, .it-rs')) return;
+      queueMicrotask(() => {
+        if (!sheet.isConnected) return;
+        const issue = sheet.querySelector(`[data-sheet-issue="${field.dataset.i}"]`);
+        const messages = this.validate(wk.items[Number(field.dataset.i)]);
+        issue.hidden = !messages.length;
+        issue.textContent = messages.join(' · ');
+        const preview = this.preview();
+        const summary = sheet.querySelector('[data-sheet-preview]');
+        if (summary.textContent !== preview.text) summary.textContent = preview.text;
+        sheet.querySelector('#save2').disabled = preview.disabled;
+      });
+    });
+  },
+};
+
+}catch(e){console.error('variant load failed: week-codex-2.js',e)}
+</script>
+
 <script>
 const D={"companies": [{"name": "宇树科技", "cat": "本体", "seg": "", "intro": "四足与人形机器人整机，代表产品 Go2、G1、H1，另有机器人关节与灵巧手部件", "city": "杭州", "rd": "C 轮，2025-06，约 7 亿元", "code": "688836.SH"}, {"name": "逐际动力", "cat": "本体", "seg": "", "intro": "全尺寸通用人形机器人及具身智能，2026 年发布交互人形 LimX Luna", "city": "深圳", "rd": "Pre-IPO 轮，2026-07，", "code": ""}, {"name": "智元机器人", "cat": "本体", "seg": "", "intro": "通用人形机器人整机及大小脑具身模型，2025 年出货超 5100 台", "city": "上海", "rd": "传正启动新一轮约 10-15 亿元融", "code": ""}, {"name": "里工实业", "cat": "本体", "seg": "", "intro": "协作机器人起家，人形机器人里掂 D1、轮式人形 F1 及智能制造方案", "city": "广州", "rd": "", "code": ""}, {"name": "云深处科技", "cat": "本体", "seg": "", "intro": "四足机器人整机，代表产品绝影 X 系列、山猫 M 系列，另有人形 DR 系列", "city": "杭州", "rd": "C 轮，2025-12，超 5 亿元", "code": ""}, {"name": "零次方", "cat": "本体", "seg": "", "intro": "具身智能原生动作模型与人形/轮式双臂机器人，Z 系列、H 系列，已量产", "city": "合肥", "rd": "新一轮，2026-04，超亿元（润泽", "code": ""}, {"name": "松延动力", "cat": "本体", "seg": "", "intro": "消费级与科研人形机器人，代表产品小布米 Bumi、N2", "city": "北京", "rd": "B 轮，2026-03，近 10 亿", "code": ""}, {"name": "优理奇", "cat": "本体", "seg": "", "intro": "消费级全尺寸通用人形机器人，Wanda 系列（轮式）与双足 Martian", "city": "上海", "rd": "天使++++轮及天使+++++轮，2", "code": ""}, {"name": "星动纪元", "cat": "本体", "seg": "", "intro": "软硬件全栈自研人形机器人，星动 L7 等，物流场景批量交付", "city": "北京", "rd": "2 亿美元，2026-04，顺丰集团", "code": ""}, {"name": "加速进化", "cat": "本体", "seg": "", "intro": "高性能双足人形机器人及运控开发平台，代表产品 Booster T1、K1", "city": "北京", "rd": "近 10 亿元，2026-04（北京", "code": ""}, {"name": "大疆", "cat": "本体", "seg": "", "intro": "消费级与行业无人机、影像与机器人产品；人形机器人仍属传闻阶段，无官方发布", "city": "", "rd": "", "code": ""}, {"name": "浩海星空", "cat": "本体", "seg": "", "intro": "教育、商业、消费与特种场景人形机器人，轮式复合人形朱丽叶 Juliet、罗密欧 Romeo", "city": "上海", "rd": "", "code": ""}, {"name": "动易科技", "cat": "本体", "seg": "", "intro": "人形/轮足机器人整机(M1全尺寸人形、C2服务机器人、D1四轮足)及自研摆线关节模组PhyArc", "city": "北京(广州设智造中心)", "rd": "2026年初 亿元级天使++轮(天使", "code": ""}, {"name": "具身科技", "cat": "本体", "seg": "", "intro": "情感交互人形机器人爱湫、全尺寸人形天行者、四足机器人灵瞳/天巡,电子科大团队孵化", "city": "成都", "rd": "2026-10 超1亿元Pre-A轮", "code": ""}, {"name": "智往未来", "cat": "本体", "seg": "", "intro": "机器人上肢泛化操作技术,面向物流拣选的轮+臂双臂协作机器人Armstrong", "city": "北京", "rd": "近亿元种子轮(地平线等,时间未明)", "code": ""}, {"name": "乐聚机器人", "cat": "本体", "seg": "", "intro": "夸父KUAVO全尺寸人形机器人、Roban2中小型双足机器人及教育Pando系列", "city": "深圳", "rd": "最近一轮投后估值43.27亿元(轮次", "code": ""}, {"name": "镜识科技", "cat": "本体", "seg": "", "intro": "高机动足式机器人:黑豹II四足(10.9m/s)、BAOBAO双形态、Apollo工业四足、Bolt全尺寸人形", "city": "上海", "rd": "2025-10 A轮数千万元,常春藤", "code": ""}, {"name": "诺因智能", "cat": "本体", "seg": "", "intro": "家用具身智能机器人,自研生成式具身大模型GLOW,首款消费级机器人KNOWIN-X1(预计2027年发布)", "city": "深圳", "rd": "2026-09-29 数亿元天使++", "code": ""}, {"name": "众擎机器人", "cat": "本体", "seg": "", "intro": "人形机器人整机:PM01、SE01、T800全尺寸人形等,T800起售价18万元", "city": "深圳", "rd": "2026-04 B轮2亿美元(汇融基", "code": ""}, {"name": "星尘智能", "cat": "本体", "seg": "", "intro": "绳驱AI机器人Astribot S1,全球首个量产绳驱AI机器人平台,腾讯Robotics X团队创办", "city": "深圳", "rd": "2026-06起 B轮系列,三个月累", "code": ""}, {"name": "开普勒机器人", "cat": "本体", "seg": "", "intro": "先行者系列人形机器人:K1、K2大黄蜂工业人形(175cm/52自由度)等", "city": "上海", "rd": "2026-04 A+轮亿元级(202", "code": ""}, {"name": "魔法原子", "cat": "本体", "seg": "", "intro": "通用人形MagicBot Gen1/Z1(高动态双足)/D1轮式人形及仿生四足机器人", "city": "无锡", "rd": "2026-03 A轮5亿元(据rob", "code": ""}, {"name": "傅利叶机器人", "cat": "本体", "seg": "", "intro": "康复机器人起家,现做GR系列通用人形机器人(GR-3等)及康复/护理机器人", "city": "上海", "rd": "2025-05 润阳科技战略投资3亿", "code": ""}, {"name": "星物种机器人", "cat": "本体", "seg": "", "intro": "具身智能公共空间清洁机器人Star X2(PCVLM垂类清洁大模型),RaaS模式;非通用人形", "city": "杭州", "rd": "", "code": ""}, {"name": "银河通用", "cat": "大脑", "seg": "", "intro": "通用具身大模型与轮式双臂人形机器人（G1/S1），面向零售、工业等场景", "city": "北京", "rd": "2026年3月宣布完成25亿元融资（", "code": ""}, {"name": "灵生科技", "cat": "大脑", "seg": "", "intro": "具身智能基础设施：自研统一架构RUDA、灵生类脑大脑及L系列人形机器人", "city": "北京", "rd": "2026年10月 亿元级A轮（华方资", "code": ""}, {"name": "具脑磐石", "cat": "大脑", "seg": "", "intro": "类脑具身大脑EBKernel Brain与Cog-WM认知世界模型，一脑多机", "city": "上海", "rd": "2026年5月 亿元级融资（此前20", "code": ""}, {"name": "鉴智机器人", "cat": "大脑", "seg": "", "intro": "以视觉3D感知为核心的智能驾驶感知与方案，现转向具身/机器人", "city": "北京", "rd": "2025年9月 四维图新(00240", "code": ""}, {"name": "它石智航", "cat": "大脑", "seg": "", "intro": "通用具身大模型AWE 3.0与A/T系列机器人，数据-AI-物理体系", "city": "上海", "rd": "2026年4月 Pre-A轮约4.5", "code": ""}, {"name": "千寻智能", "cat": "大脑", "seg": "", "intro": "Spirit系列VLA具身大模型、Moz1人形机器人及数据基础设施", "city": "杭州", "rd": "2026年6月 15亿元A+轮；3个", "code": ""}, {"name": "灵初智能", "cat": "大脑", "seg": "", "intro": "通用具身智能、VLA大模型与灵巧操作算法及人形机器人", "city": "上海", "rd": "2026年约8月 A轮超亿美元（拓普", "code": ""}, {"name": "穹彻智能", "cat": "大脑", "seg": "", "intro": "穹彻具身大脑Noematrix Brain，具身基础模型与软硬一体系统，聚焦零售履约与家庭服务", "city": "上海", "rd": "2026年6月 A+轮数亿元（一村资", "code": ""}, {"name": "维他动力", "cat": "大脑", "seg": "", "intro": "消费级具身智能超能机器狗，已量产交付，并启动人形机器人研发", "city": "北京", "rd": "2026年5月11日 Pre-A轮近", "code": ""}, {"name": "智平方", "cat": "大脑", "seg": "", "intro": "通用具身大脑AlphaBrain与通用机器人，先造大脑再补身体", "city": "深圳", "rd": "2026年6月 近50亿元战略融资（", "code": ""}, {"name": "源络科技", "cat": "大脑", "seg": "", "intro": "人形机器人及运动控制算法、通用机器人策略模型，面向智能物流", "city": "北京", "rd": "2025年3月 A轮数亿元（阿里巴巴", "code": ""}, {"name": "跨维智能", "cat": "大脑", "seg": "", "intro": "具身引擎与人形机器人，仿真数据+AI，落地数十个工业细分行业", "city": "深圳", "rd": "2026年6月30日 10亿元B轮，", "code": ""}, {"name": "星辰机器人", "cat": "大脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "极佳视界", "cat": "大脑", "seg": "", "intro": "世界模型平台GigaWorld、通用具身大脑GigaBrain及本体Maker，兼做自动驾驶世界模型", "city": "北京", "rd": "B1/B2轮，2026-04至06，", "code": ""}, {"name": "有鹿机器人", "cat": "大脑", "seg": "", "intro": "自研LPLM大模型、具身大脑Master 2000及集成整机，主打商用清洁等场景", "city": "杭州", "rd": "天使轮，2024-05，超1亿元(创", "code": ""}, {"name": "聆动通用", "cat": "大脑", "seg": "", "intro": "讯飞系具身公司，自研iFlyBot-VLM/VLA模型及LDT、LDB系列通用机器人，面向制造业", "city": "合肥", "rd": "Pre-A轮，2026-04，数亿元", "code": ""}, {"name": "鹿明机器人", "cat": "大脑", "seg": "", "intro": "追觅系家用人形机器人LUS/MOS系列、关节与视触觉模组，自研Lumos Nexcore物理AI引擎", "city": "深圳", "rd": "A1/A2轮，2026-05，各数亿", "code": ""}, {"name": "炽梦科技", "cat": "大脑", "seg": "", "intro": "具备生命感的陪伴机器人，采用快脑/慢脑分层认知架构", "city": "上海", "rd": "多轮，2025-11，数千万元(高瓴", "code": ""}, {"name": "中科第五纪", "cat": "大脑", "seg": "", "intro": "具身操作基础模型FAM-1，小样本训练的具身大脑，已获海外订单", "city": "", "rd": "A轮，2026-05-27，数亿元，", "code": ""}, {"name": "原力灵机", "cat": "大脑", "seg": "", "intro": "端到端具身大模型MMLA、开源VLA工具箱Dexbotic与开源机器人硬件DOS-W1", "city": "北京", "rd": "A+轮，2025-11-14，数亿元", "code": ""}, {"name": "灵启万物", "cat": "大脑", "seg": "", "intro": "不做本体，专注物理AI软件算法，发布物理AI模型Mind-1，面向家庭人形机器人", "city": "深圳", "rd": "天使+轮，近亿元(锦秋基金、梅花创投", "code": ""}, {"name": "星海图", "cat": "大脑", "seg": "", "intro": "全栈VLA具身智能，轮式双臂机器人本体、遥操作与数据采集系统及具身大模型", "city": "北京", "rd": "B+轮，2026-04，近20亿元，", "code": ""}, {"name": "自变量机器人", "cat": "大脑", "seg": "", "intro": "端到端具身基础模型及世界统一模型WALL-B，通用机器人", "city": "深圳", "rd": "B轮，2026-04，近20亿元，小", "code": ""}, {"name": "昇视唯盛", "cat": "大脑", "seg": "", "intro": "焊接具身智能机器人，AI算法+焊接工艺+本体，自研焊接具身大脑，旗下哈工现代", "city": "上海", "rd": "B轮，2026-07-09，数亿元，", "code": ""}, {"name": "仙工智能", "cat": "小脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "数智鲲鹏", "cat": "小脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "睿芯行", "cat": "小脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "寻迹智行", "cat": "小脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "灵动科技", "cat": "小脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "桥介数物", "cat": "小脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "睿尔曼", "cat": "小脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "科聪控制", "cat": "小脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "若铂机器人", "cat": "小脑", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "手智创新", "cat": "灵巧手", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "灵心巧手", "cat": "灵巧手", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "因时机器人", "cat": "灵巧手", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "源升智能", "cat": "灵巧手", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "傲意科技", "cat": "灵巧手", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "灵巧智能", "cat": "灵巧手", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "大寰机器人", "cat": "灵巧手", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "中科硅纪", "cat": "灵巧手", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "星际光年", "cat": "灵巧手", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "意优科技", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "脉塔智能", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "本末科技", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "零差云控", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "因克斯智能", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "递博智能", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "睿研智能", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "良质关节", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "灵猴机器人", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "灵足时代", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "泉智博", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "宇智动力", "cat": "关节", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "戴盟机器人", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "艾感科技", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "叠动科技", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "传周科技", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "中科微感", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "千觉机器人", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "赛感智能", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "帕西尼感知", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "猿声科技", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "纬钛机器人", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "他山科技", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "蓝点触控", "cat": "传感器", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "诺亦腾机器人", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "光轮智能", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "艾欧智能", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "灵御智能", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "虚拟动力", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "库帕思", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "第伍要素", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "37度数据", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "度量科技", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "魔迅科技", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "枢途科技", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "天璺科技", "cat": "数据服务", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "速显微", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "烨知芯", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "智源匠芯", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "光羽芯辰", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "微纳核芯", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "韧槊科技", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "微珩科技", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "聚芯微电子", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "地瓜机器人", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "瀚鸣智算", "cat": "芯片", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "君华股份", "cat": "新材料", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "帕尔科", "cat": "新材料", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "纳普新材", "cat": "新材料", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "维沃克", "cat": "新材料", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "南山智尚", "cat": "新材料", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "中科兴业", "cat": "新材料", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "长纤新材", "cat": "新材料", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "宜镁泰", "cat": "新材料", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}, {"name": "国恩股份", "cat": "新材料", "seg": "", "intro": "", "city": "", "rd": "", "code": ""}], "firstByCat": {"本体": "宇树科技", "大脑": "银河通用", "小脑": "仙工智能", "灵巧手": "手智创新", "关节": "意优科技", "传感器": "戴盟机器人", "数据服务": "诺亦腾机器人", "芯片": "速显微", "新材料": "君华股份"}}, TODAY=new Date('2026-12-01');
 const STAGES=['线索','初聊','深入','立项','尽调','投决'], OUTS=['已投','放弃','观察池'], FUNDS=['主基金','专项基金A','专项基金B'];
@@ -154,7 +444,7 @@ function openFolder(id){const d=D_(id);
  if(d.missing)return toast('⚠️ <b>路径不存在</b><br><code>'+esc(d.folder)+'</code><br>文件夹可能已被移动。插件会提示并让你重新选择,不会静默失败。<br><small>shell.openPath 返回错误字符串 → 展示给用户</small>',7000);
  toast('📂 <b>模拟:打开材料夹</b><br>校验为绝对目录 → <code>shell.openPath()</code>(打开目录本身,不是选中)<br><code>'+esc(d.folder)+'</code>')}
 // ===== 台账 =====
-let bview='table',sel=null,tab='base',fsSel=null,mapOnly=false;
+let bview='table',sel=null,tab=(Q0=>['base','wk','fs','map','aud'].includes(Q0)?Q0:'base')(new URLSearchParams(location.search).get('tab')),fsSel=null,mapOnly=false;
 function tag(t,k){return '<span class="tag '+k+'">'+t+'</span>'}
 function baseView(){
  const T=[['table','项目'],['board','跟进看板'],['stale','超期未动'],['done','已结束']];
@@ -336,8 +626,18 @@ function audView(){const R=[
  ['v1 范围过大','图谱标 v1.5;材料夹 v1 只留默认夹,多夹/标签标 v1.1;待办完成、历史导入不在原型内','顶部标签 · 项目抽屉','map']];
  return '<div class=bar><b>评审对照</b><small style="color:var(--faint)">Codex + Agy 评审 issue #1 的结论 → 这个原型怎么体现</small></div><table class=cmp><tr><th>评审发现</th><th>原型里的体现</th><th>去哪里看</th></tr>'+R.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td><td>'+esc(x[2])+'<br><a class=lk data-go="'+x[3]+'">前往 →</a></td></tr>').join('')+'</table>'}
 // ===== 渲染与事件 =====
-function render(){$('#today').textContent='demo today = 2026-12-01 · '+deals.length+' 项目 · '+engs.length+' 跟进 · '+events.length+' 事件';
- $('#main').className='main'+(tab=='wk'?' wide':'');$('#main').innerHTML=tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():tab=='map'?mapView():audView();drawer();$('#modal').innerHTML=modalHTML()}
+// ===== 视图注册(已选定:台账=公司名册,周报=表格录入;其余变体见分支 prototype/page-variants) =====
+let cur={ledger:'claude-1',week:'codex-2'};
+const vkey=()=>tab=='base'?'ledger':tab=='wk'?'week':null;
+function safe(f,what){try{return f()}catch(err){console.error('view error',what,err);return '<div class=warnbox>视图「'+esc(what)+'」渲染失败:'+esc(err.message)+'</div>'}}
+function openDeal(id){sel=id;form=null;render()}
+function render(){document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==tab));$('#today').textContent='demo today = 2026-12-01 · '+deals.length+' 项目 · '+engs.length+' 跟进 · '+events.length+' 事件';
+ const k=vkey(),V=k&&VARIANTS[k][cur[k]];
+ $('#main').className='main'+(tab=='wk'?' wide':'')+(V?' vmode':'');
+ $('#vcss').textContent=V&&V.css||'';
+ $('#main').innerHTML=V?safe(()=>V.render(),k+':'+cur[k]):tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():tab=='map'?mapView():audView();
+ if(V&&V.bind)safe(()=>{V.bind($('#main'));return ''},k+':'+cur[k]+' bind');
+ drawer();$('#modal').innerHTML=modalHTML()}
 function go(t){tab=t;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==t));sel=null;form=null;render()}
 document.addEventListener('click',e=>{const t=e.target;
  const tt=t.closest('[data-t]');if(tt&&!t.dataset.bv)return go(tt.dataset.t); if(t.dataset.go)return go(t.dataset.go);
