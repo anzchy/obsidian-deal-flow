@@ -1,0 +1,152 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PROTOTYPE · Obsidian 项目台账插件(示例数据,可丢弃)</title>
+<style>
+:root{--bg:#1e1e22;--bg2:#26262b;--bg3:#2e2e34;--fg:#dcdcdf;--mut:#8b8b94;--bd:#3a3a42;--acc:#8b6cef;--ok:#4caf7d;--warn:#e0a030;--bad:#e05a5a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 -apple-system,"PingFang SC",sans-serif;height:100vh;display:flex;flex-direction:column}
+.banner{background:#4a3a10;color:#f0d890;padding:4px 12px;font-size:12px}
+.top{display:flex;align-items:center;border-bottom:1px solid var(--bd);background:var(--bg2);padding:0 8px}
+.tab{padding:9px 14px;cursor:pointer;color:var(--mut);border-bottom:2px solid transparent}.tab.on{color:var(--fg);border-color:var(--acc)}
+.top .sp{flex:1}.top small{color:var(--mut);padding-right:8px}
+.body{flex:1;display:flex;min-height:0}.main{flex:1;overflow:auto;padding:14px 18px}
+.side{width:370px;border-left:1px solid var(--bd);background:var(--bg2);overflow:auto;padding:14px;display:none}.side.open{display:block}
+button,select,input,textarea{background:var(--bg3);color:var(--fg);border:1px solid var(--bd);border-radius:5px;padding:4px 9px;font:inherit}
+button{cursor:pointer}button:hover{border-color:var(--acc)}button.p{background:var(--acc);border-color:var(--acc);color:#fff}
+textarea{width:100%;min-height:54px}input{max-width:100%}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}.bar .sp{flex:1}
+table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--bd);padding:6px 8px;text-align:left;vertical-align:top}th{color:var(--mut);font-weight:500;position:sticky;top:0;background:var(--bg)}
+tr.row{cursor:pointer}tr.row:hover{background:var(--bg2)}
+.pill{display:inline-block;padding:0 8px;border-radius:9px;font-size:11px;background:var(--bg3)}
+.s-线索,.s-初聊{background:#33333b}.s-深入{background:#2d3b55}.s-立项{background:#3a3560}.s-尽调{background:#4a3560}.s-投决{background:#5a3a55}.s-已投{background:#1f4a35}.s-放弃{background:#4a2a2a;color:#d99}
+.stale{color:var(--bad)}.ok{color:var(--ok)}
+.board{display:flex;gap:10px;align-items:flex-start;overflow:auto}.col{min-width:170px;width:170px;background:var(--bg2);border-radius:8px;padding:8px}
+.col h4{margin:0 0 6px;font-size:12px;color:var(--mut)}.card{background:var(--bg3);border:1px solid var(--bd);border-radius:6px;padding:6px 8px;margin:5px 0;cursor:pointer}.card:hover{border-color:var(--acc)}.card small{color:var(--mut);display:block}
+pre{background:#16161a;border:1px solid var(--bd);border-radius:6px;padding:8px;overflow:auto;font-size:12px;color:#b9c4d8;white-space:pre-wrap}
+.cat{margin:0 0 16px}.cat h3{margin:0 0 6px;font-size:13px}.chips{display:flex;flex-wrap:wrap;gap:6px}
+.co{padding:3px 10px;border-radius:6px;background:var(--bg2);border:1px solid var(--bd);cursor:pointer}.co.tr{border-color:var(--ok);box-shadow:inset 3px 0 var(--ok)}.co.tr.st{border-color:var(--bad);box-shadow:inset 3px 0 var(--bad)}.co:hover{border-color:var(--acc)}
+.ent{border-left:3px solid var(--acc);padding:2px 8px;margin:6px 0}.ent small{color:var(--mut)}
+.h{color:var(--mut);font-size:12px;margin:12px 0 4px}.row2{display:flex;gap:8px;margin:6px 0;align-items:center}.row2>label{width:62px;color:var(--mut)}
+.fsr{padding:2px 6px;border-radius:4px;white-space:nowrap}.fsr[data-fs]{cursor:pointer}.fsr[data-fs]:hover{background:var(--bg3)}.fsb{color:#b9a6ff}.fsn{color:var(--mut);font-size:11px;margin-left:6px}.fstree{background:var(--bg2);border:1px solid var(--bd);border-radius:8px;padding:8px}
+.toast{position:fixed;right:16px;bottom:16px;background:#111;border:1px solid var(--acc);border-radius:8px;padding:10px 14px;max-width:420px;display:none;z-index:9}
+a.lk{color:var(--acc);cursor:pointer;text-decoration:underline}
+</style><body>
+<div class=banner>PROTOTYPE · 一次性原型,回答「Obsidian 插件形态顺不顺手」。全部状态/周报/路径均为<b>虚构示例</b>,图谱公司来自 embodied-ai.csv,但"跟进状态"是假的。Finder 按钮在这里只做模拟。</div>
+<div class=top><div class="tab on" data-t=base>台账 (Base)</div><div class=tab data-t=wk>周报</div><div class=tab data-t=map>图谱</div><div class=tab data-t=fs>文件结构</div><div class=sp></div><small id=today></small></div>
+<div class=body><div class=main id=main></div><div class=side id=side></div></div>
+<div class=toast id=toast></div>
+<script>
+const D=__DATA__, TODAY=new Date('2026-12-01'), STAGES=['线索','初聊','深入','立项','尽调','投决','已投','放弃'];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const days=d=>Math.round((TODAY-new Date(d))/864e5);
+const root='~/Documents/03_历年项目文件夹/2026年项目跟进/';
+// ---- 示例数据(内存) ----
+const cats=['本体','大脑','关节','传感器','芯片','小脑','灵巧手','数据服务'];
+const stg=['深入','立项','初聊','尽调','深入','线索','初聊','线索'], own=['成勇','王博','成勇','王博','成勇','王博','成勇','王博'];
+let deals=cats.map((c,i)=>({id:'demo-'+String(i+1).padStart(2,'0'),name:D.firstByCat[c],company:D.firstByCat[c],stage:stg[i],owner:own[i],next:['约二访','准备立项材料','安排首次电话','补尽调清单','读技术白皮书','筛选','联系创始人','暂缓'][i],nextDate:'2026-12-'+String(5+i*2).padStart(2,'0'),folder:root+'2026'+String(5+i).padStart(2,'0')+'10-示例'+(i+1)}));
+deals.push({id:'demo-a',name:'示例项目甲(已投)',company:null,stage:'已投',owner:'成勇',next:'Q4投后报告',nextDate:'2026-12-10',folder:'~/Documents/00_已投项目/示例项目甲'});
+deals.push({id:'demo-b',name:'示例项目乙(已投)',company:null,stage:'已投',owner:'王博',next:'跟进回购条款',nextDate:'2026-12-08',folder:'~/Documents/00_已投项目/示例项目乙'});
+let entries=[]; let eid=1;
+const add=(w,d,t,x)=>entries.push({id:eid++,week:w,deal:d,type:t,text:x});
+add('2026-11-02','demo-01','进展','首次电话,团队背景清晰,约二访');add('2026-11-09','demo-01','进展','二访,看了样机');add('2026-11-16','demo-01','待办','补充客户访谈');
+add('2026-11-09','demo-02','决策','同意立项预备会');add('2026-11-23','demo-02','进展','立项预备会通过');add('2026-11-30','demo-02','待办','准备立项材料');
+add('2026-10-12','demo-03','进展','线上初聊');add('2026-09-28','demo-04','进展','尽调清单第一版');add('2026-11-23','demo-04','待办','补尽调清单');
+add('2026-10-26','demo-05','进展','对比同类竞品');add('2026-11-16','demo-a','进展','Q3投后报告完成');add('2026-11-30','demo-a','待办','Q4投后报告');
+add('2026-11-23','demo-b','决策','启动回购条款核查');add('2026-11-30','demo-b','进展','与对方律师沟通');add('2026-09-14','demo-06','进展','赛道筛选名单');
+let view='table',sel=null,tab='base',onlyGraph=false;
+const D_=id=>deals.find(d=>d.id==id);
+const ents=id=>entries.filter(e=>e.deal==id).sort((a,b)=>a.week<b.week?1:-1);
+const last=id=>{const e=ents(id)[0];return e?e.week:null};
+const coDeal=n=>deals.find(d=>d.company==n);
+function toast(h){const t=$('#toast');t.innerHTML=h;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',5500)}
+function finder(id){const d=D_(id);toast('📂 <b>模拟:在 Finder 中打开</b><br>插件里将调用 <code>shell.showItemInFolder()</code><br><code>'+esc(d.folder)+'</code><br><small>(路径已复制到剪贴板)</small>');navigator.clipboard&&navigator.clipboard.writeText(d.folder).catch(()=>{})}
+// ---- 台账 ----
+function baseView(){
+ const stale=d=>!['已投','放弃'].includes(d.stage)&&(last(d.id)==null||days(last(d.id))>30);
+ let h='<div class=bar><b>deals.base</b><select id=vsel><option value=table>表格视图</option><option value=board>看板(按阶段)</option><option value=stale>超期未动(>30天)</option></select><span class=sp></span><button id=nd class=p>＋ 新项目</button></div>';
+ h=h.replace('value='+view+'>','value='+view+' selected>');
+ let L=deals.slice(); if(view=='stale')L=L.filter(stale);
+ if(view=='board'){h+='<div class=board>'+STAGES.map(s=>'<div class=col><h4>'+s+' ('+L.filter(d=>d.stage==s).length+')</h4>'+L.filter(d=>d.stage==s).map(d=>'<div class=card data-id="'+d.id+'">'+esc(d.name)+'<small>'+esc(d.owner)+' · '+(last(d.id)?days(last(d.id))+'天前':'无记录')+'</small></div>').join('')+'</div>').join('')+'</div>'}
+ else{h+='<table><tr><th>项目</th><th>阶段</th><th>负责人</th><th>最近一次(自动)</th><th>下一步</th><th>周报数</th><th>文件夹</th></tr>'+L.map(d=>'<tr class=row data-id="'+d.id+'"><td>'+esc(d.name)+(d.company?' <span class=pill>图谱</span>':'')+'</td><td><span class="pill s-'+d.stage+'">'+d.stage+'</span></td><td>'+esc(d.owner)+'</td><td class="'+(stale(d)?'stale':'')+'">'+(last(d.id)?last(d.id)+' ('+days(last(d.id))+'天)':'—')+'</td><td>'+esc(d.next)+'<br><small style="color:var(--mut)">'+esc(d.nextDate)+'</small></td><td>'+ents(d.id).length+'</td><td><button data-f="'+d.id+'">打开 Finder</button></td></tr>').join('')+'</table>'}
+ h+='<div class=h>这个视图在真实插件里由一份 Base 文件定义(Obsidian Bases 的属性来自每个项目笔记的 frontmatter):</div><pre>filters: file.hasTag("deal")\nproperties: stage, owner, last_touch (formula), next_action, next_date, folder\nviews:\n  - type: table   name: 全部项目\n  - type: board   groupBy: stage\n  - type: table   name: 超期未动  filter: stage not in [已投,放弃] and today() - last_touch > 30d</pre>';
+ return h}
+// ---- 周报 ----
+let draft=[];
+function wkView(){
+ const weeks=[...new Set(entries.map(e=>e.week))].sort().reverse();
+ let h='<div class=bar><b>填写周报</b><label>周 <input type=date id=wkd value="2026-12-01"></label><label>作者 <input id=au value="成勇" size=6></label></div>';
+ h+='<div class=row2><label>项目</label><input id=dl list=dls placeholder="输入 [[ 或项目名,联想 deal_id" size=30><datalist id=dls>'+deals.map(d=>'<option value="'+esc(d.name)+'">').join('')+'</datalist><select id=ty><option>进展</option><option>决策</option><option>待办</option></select><select id=sg><option value="">阶段不变</option>'+STAGES.map(s=>'<option>'+s+'</option>').join('')+'</select></div>';
+ h+='<textarea id=tx placeholder="这条进展/决策/待办…"></textarea><div class=row2><button id=ad class=p>加入本周</button><span class=h id=hint></span></div>';
+ h+='<div class=h>本周草稿 → 将写入笔记 <code>周报/2026-W49.md</code>,每个 [[项目]] 自动回链到项目页:</div><pre id=md></pre><div class=row2><button id=sv class=p>保存周报(模拟)</button></div>';
+ h+='<div class=h>历史周报</div>'+weeks.map(w=>'<div><b>'+w+'</b>'+entries.filter(e=>e.week==w).map(e=>'<div class=ent><a class=lk data-id="'+e.deal+'">[['+e.deal+']] '+esc(D_(e.deal).name)+'</a> <span class=pill>'+e.type+'</span> '+esc(e.text)+'</div>').join('')+'</div>').join('');
+ return h}
+function mdPrev(){ $('#md').textContent=draft.length?'# 2026-W49 周报\n\n'+draft.map(e=>'## [['+e.deal+']] '+D_(e.deal).name+'\n- '+e.type+': '+e.text+(e.stage?'\n- stage → '+e.stage:'')).join('\n\n'):'(空)'}
+// ---- 图谱 ----
+function mapView(){
+ let h='<div class=bar><b>具身智能产业图谱</b><label><input type=checkbox id=og '+(onlyGraph?'checked':'')+'> 只看已跟进</label><span class=sp></span><small style="color:var(--mut)">绿边=已在台账 · 红边=超期未动 · 点公司看状态/周报</small></div>';
+ cats.forEach(c=>{const L=D.companies.filter(x=>x.cat==c&&(!onlyGraph||coDeal(x.name)));if(!L.length)return;
+  h+='<div class=cat><h3>'+c+' <span style="color:var(--mut)">'+L.length+'</span></h3><div class=chips>'+L.map(x=>{const d=coDeal(x.name);const st=d&&!['已投','放弃'].includes(d.stage)&&(!last(d.id)||days(last(d.id))>30);return '<span class="co'+(d?' tr':'')+(st?' st':'')+'" data-co="'+esc(x.name)+'">'+esc(x.name)+(d?' · '+d.stage:'')+'</span>'}).join('')+'</div></div>'});
+ return h}
+// ---- 抽屉 ----
+function drawer(){const s=$('#side');if(!sel){s.classList.remove('open');return}s.classList.add('open');
+ if(sel.co){const c=D.companies.find(x=>x.name==sel.co),d=coDeal(c.name);
+  let h='<h3>'+esc(c.name)+'</h3><div style="color:var(--mut)">'+esc(c.cat)+' · '+esc(c.city)+' · '+esc(c.rd)+(c.code?' · '+esc(c.code):'')+'</div><p>'+esc(c.intro)+'…</p>';
+  if(d){h+='<div class=h>台账状态</div><div><span class="pill s-'+d.stage+'">'+d.stage+'</span> '+esc(d.owner)+' · 下一步:'+esc(d.next)+'</div><p><a class=lk data-id="'+d.id+'">打开项目详情 →</a></p>'}
+  else h+='<div class=h>台账状态</div><div>未跟进</div><p><button id=mk class=p>＋ 加入台账(线索)</button></p>';
+  return s.innerHTML=h+'<p><button id=cl>关闭</button></p>'}
+ const d=D_(sel.id);let h='<h3>'+esc(d.name)+' <small style="color:var(--mut)">'+d.id+'</small></h3>';
+ h+='<div class=row2><label>阶段</label><select id=dst>'+STAGES.map(s=>'<option'+(s==d.stage?' selected':'')+'>'+s+'</option>').join('')+'</select></div>';
+ h+='<div class=row2><label>下一步</label><input id=dnx value="'+esc(d.next)+'"></div><div class=row2><label>日期</label><input type=date id=dnd value="'+d.nextDate+'"></div>';
+ h+='<div class=row2><label>文件夹</label><button id=ff class=p>在 Finder 中打开</button></div><div style="color:var(--mut);font-size:12px">'+esc(d.folder)+'</div>';
+ if(d.company)h+='<div class=h>图谱</div><div>'+esc(d.company)+' — <a class=lk data-gotomap=1>在图谱中查看</a></div>';
+ h+='<div class=h>周报时间线('+ents(d.id).length+')</div>'+(ents(d.id).map(e=>'<div class=ent><small>'+e.week+' · '+e.type+'</small><br>'+esc(e.text)+'</div>').join('')||'<i>暂无</i>');
+ s.innerHTML=h+'<p><button id=cl>关闭</button></p>'}
+
+// ---- 文件结构 ----
+let fsSel=null;
+function fsView(){
+ const wks=[...new Set(entries.map(e=>e.week))].sort();
+ const mon=[...new Set(entries.map(e=>e.week.slice(0,7)))].sort();
+ const evNote=e=>'事件-'+e.deal+'-'+e.week.replace(/-/g,'')+'-'+e.id;
+ const row=(ind,ic,name,note,key,cls)=>'<div class="fsr '+(cls||'')+'" style="padding-left:'+ind*16+'px" '+(key?'data-fs="'+key+'"':'')+'>'+ic+' '+esc(name)+(note?' <span class=fsn>'+esc(note)+'</span>':'')+'</div>';
+ let t='<div class=fstree>'+row(0,'🗄','Vault / 01 创投','','')+
+  row(1,'📁','视图 (3 个 .base,只含定义)','','')+
+  row(2,'🧩','项目.base','1 个 · 台账','b-proj','fsb')+row(2,'🧩','周报.base','1 个 · 列出所有周报','b-wk','fsb')+row(2,'🧩','事件.base','1 个 · 按 deal 过滤成项目时间线','b-ev','fsb')+
+  row(1,'📁','项目/','每个项目 1 篇 · 当前 '+deals.length+' 篇','')+
+  deals.slice(0,3).map(d=>row(2,'📄',d.id+'.md','','p-'+d.id)).join('')+row(2,'…','','共 '+deals.length+' 篇','')+
+  row(1,'📁','周报/','每周 1 篇 · 你写的原文 · 当前 '+wks.length+' 篇','')+
+  wks.slice(-3).map(w=>row(2,'📄',w+'.md','','w-'+w)).join('')+
+  row(1,'📁','事件/ (插件自动生成,可隐藏)','当前 '+entries.length+' 篇 · 一年约几百篇','')+
+  mon.map(m=>row(2,'📁',m+'/',entries.filter(e=>e.week.startsWith(m)).length+' 篇','')+entries.filter(e=>e.week.startsWith(m)).slice(-2).map(e=>row(3,'📄',evNote(e)+'.md','','e-'+e.id)).join('')).join('')+'</div>';
+ const defs={'b-proj':'filters: file.inFolder("项目")\nproperties: stage, owner, last_touch, next_action, next_date, folder\nformulas:\n  last_touch: max(事件.where(deal == this.deal_id).week)   # 概念示意\nviews: table / board(groupBy stage) / 超期未动',
+  'b-wk':'filters: file.inFolder("周报")\nproperties: week, author, deals_count\nviews: table(按 week 倒序)',
+  'b-ev':'filters: file.inFolder("事件")\nproperties: deal, type, week, stage_change\nviews:\n  - table 全部事件(按 week 倒序)\n  - table 某项目时间线 filter: deal == "矽昌"   # 项目页里嵌入此视图'};
+ let d='<div class=h>点左边文件查看内容</div>';
+ if(fsSel){const k=fsSel;
+  if(defs[k])d='<div class=h>'+k+' — 视图定义,不存数据</div><pre>'+esc(defs[k])+'</pre>';
+  else if(k[0]=='p'){const x=D_(k.slice(2));d='<div class=h>项目笔记(frontmatter 即 Base 的属性)</div><pre>'+esc('---\ndeal_id: '+x.id+'\nstage: '+x.stage+'\nowner: '+x.owner+'\nnext_action: '+x.next+'\nnext_date: '+x.nextDate+'\nfolder: '+x.folder+'\ntags: [deal]\n---\n# '+x.name+'\n\n![[事件.base#该项目时间线]]')+'</pre>'}
+  else if(k[0]=='w'){const w=k.slice(2),L=entries.filter(e=>e.week==w);d='<div class=h>周报笔记:你读和写的原文</div><pre>'+esc('---\nweek: '+w+'\nauthor: 成勇\n---\n# '+w+' 周报\n\n'+L.map(e=>'## [['+e.deal+']] '+D_(e.deal).name+'\n- '+e.type+': '+e.text).join('\n\n'))+'</pre>'}
+  else if(k[0]=='e'){const e=entries.find(x=>x.id==+k.slice(2));d='<div class=h>事件笔记:插件由周报自动拆出,Base 靠 deal 属性聚合</div><pre>'+esc('---\nevent_id: ev-'+e.id+'\ndeal: '+e.deal+'\ntype: '+e.type+'\nweek: '+e.week+'\nsource: "[['+e.week+']]"\n---\n'+e.text+'\n\n来源周报:[['+e.week+']]')+'</pre>'}}
+ return '<div class=bar><b>文件结构</b><small style="color:var(--mut)">在周报页保存一条,回到这里会看到新增的周报/事件文件</small></div><div style="display:flex;gap:18px"><div style="flex:1;min-width:0">'+t+'</div><div style="flex:1;min-width:0">'+d+'<div class=h>数据流</div><pre>周报表单 ──保存──▶ 周报/2026-W49.md   (原文,每周1篇)\n            └──拆分──▶ 事件/…/事件-deal-日期-id.md (每条1篇)\n项目.base  ◀─ 项目/*.md\n周报.base  ◀─ 周报/*.md\n事件.base  ◀─ 事件/**/*.md  (按 deal 过滤 = 项目时间线)</pre></div></div>'}
+// ---- 渲染+事件 ----
+function render(){$('#today').textContent='demo today = 2026-12-01 · '+deals.length+' 个项目 · '+entries.length+' 条周报';
+ $('#main').innerHTML=tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():mapView();if(tab=='wk')mdPrev();drawer()}
+document.addEventListener('click',e=>{const t=e.target;
+ if(t.dataset.t){tab=t.dataset.t;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x==t));sel=null;return render()}
+ if(t.closest('[data-fs]')){fsSel=t.closest('[data-fs]').dataset.fs;return render()}
+ if(t.dataset.f){e.stopPropagation();return finder(t.dataset.f)}
+ if(t.id=='ff')return finder(sel.id);
+ if(t.closest('tr.row,.card')&&!t.dataset.f){sel={id:(t.closest('[data-id]')).dataset.id};return render()}
+ if(t.dataset.id){sel={id:t.dataset.id};return render()}
+ if(t.dataset.co){sel={co:t.dataset.co};return render()}
+ if(t.dataset.gotomap){tab='map';document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t=='map'));return render()}
+ if(t.id=='cl'){sel=null;return render()}
+ if(t.id=='mk'){const c=D.companies.find(x=>x.name==sel.co);const id='demo-n'+(deals.length+1);deals.push({id,name:c.name,company:c.name,stage:'线索',owner:'成勇',next:'待定',nextDate:'2026-12-15',folder:root+'20261201-'+c.name});sel={id};return render()}
+ if(t.id=='nd'){const n=prompt('项目名');if(n){deals.push({id:'demo-n'+(deals.length+1),name:n,company:null,stage:'线索',owner:'成勇',next:'待定',nextDate:'2026-12-15',folder:root+'20261201-'+n});render()}return}
+ if(t.id=='ad'){const nm=$('#dl').value,d=deals.find(x=>x.name==nm);if(!d){$('#hint').textContent='先从联想里选一个已有项目(未归属不能提交)';return}
+  const tx=$('#tx').value.trim();if(!tx)return;draft.push({deal:d.id,type:$('#ty').value,text:tx,stage:$('#sg').value});$('#tx').value='';$('#hint').textContent='';return mdPrev()}
+ if(t.id=='sv'){if(!draft.length)return;const w=$('#wkd').value;draft.forEach(x=>{entries.push({id:eid++,week:w,deal:x.deal,type:x.type,text:x.text});if(x.stage)D_(x.deal).stage=x.stage});toast('✅ 已保存 '+draft.length+' 条:写入 1 篇周报 + 拆出 '+draft.length+' 个事件笔记(见「文件结构」);项目「最近一次」与阶段已联动');draft=[];return render()}});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.id=='vsel'){view=t.value;render()} if(t.id=='og'){onlyGraph=t.checked;render()}
+ if(t.id=='dst'){D_(sel.id).stage=t.value;render()} if(t.id=='dnx'){D_(sel.id).next=t.value;render()} if(t.id=='dnd'){D_(sel.id).nextDate=t.value;render()}});
+render();
+</script></body></html>

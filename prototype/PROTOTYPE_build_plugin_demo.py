@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+# PROTOTYPE - throwaway. 生成 PROTOTYPE-obsidian-plugin.html (Obsidian 插件形态演示, 全部示例数据)
+import csv, json, os
+G = "/Users/jackcheng/Documents/知识库/Semi-Database/.claude/worktrees/landscape-html/硬科技赛道图谱/data/embodied-ai.csv"
+rows = list(csv.DictReader(open(G, encoding="utf-8-sig")))
+cos = [{"name": r["公司"], "cat": r["大类"], "seg": r["环节"] or r["细分"], "intro": r["简介"][:70],
+        "city": r["地区"], "rd": r["融资"][:18], "code": r["代码"]} for r in rows]
+first = {}
+for c in cos: first.setdefault(c["cat"], c["name"])
+data = {"companies": cos, "firstByCat": first}
+HTML = open(os.path.join(os.path.dirname(__file__), "PROTOTYPE_template.html"), encoding="utf-8").read()
+out = os.path.join(os.path.dirname(__file__), "PROTOTYPE-obsidian-plugin.html")
+open(out, "w", encoding="utf-8").write(HTML.replace("__DATA__", json.dumps(data, ensure_ascii=False)))
+print(out, len(cos))
