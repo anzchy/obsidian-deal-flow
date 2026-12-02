@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PROTOTYPE v2 · 评审修订版(示例数据,可丢弃)</title>
+<title>PROTOTYPE v3 · 新手引导与 AI 整理(示例数据,可丢弃)</title>
 <style>
 :root{color-scheme:light dark;--text:#1f1f23;--muted:#6b6b73;--faint:#9a9aa2;--bg:#fbfbfc;--surface:#f3f3f5;--field:#ebebee;--hover:#ededf0;--border:#e2e2e6;--accent:#202020;--on-accent:#fff;--ok:#2fb67c;--warn:#d9a13b;--bad:#d6564f;--r-card:16px;--r-field:8px}
 @media(prefers-color-scheme:dark){:root{--text:#e8e8ea;--muted:#9a9aa3;--faint:#6f6f78;--bg:#1b1b1e;--surface:#232327;--field:#2b2b30;--hover:#2e2e34;--border:#34343a;--accent:#ededed;--on-accent:#171717}}
@@ -56,12 +56,37 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--field);padding:1px 
 .cmp td{vertical-align:top}.cmp td:first-child{white-space:nowrap}
 .stp{color:var(--muted);font-size:12px;font-family:ui-monospace,Menlo,monospace}
 .st.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:var(--bad)}
+
+.wkwrap{max-width:760px;margin:0 auto}
+.metaline{color:var(--muted);font-size:12px}.ghost{background:transparent;border-color:transparent;color:var(--muted)}.ghost:hover{background:var(--hover)}
+.stepper{display:flex;align-items:center;gap:10px;margin:10px 0 14px;color:var(--faint);font-size:12px}.stepper .sp{display:inline-flex;align-items:center;gap:6px}
+.stepper i{font-style:normal;width:20px;height:20px;border-radius:50%;border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:11px}
+.stepper .on{color:var(--text);font-weight:600}.stepper .on i{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.stepper .done i{background:var(--field)}.stepper em{flex:0 0 22px;height:1px;background:var(--border)}
+.coach{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);padding:10px 14px;margin-bottom:12px;color:var(--muted)}.coach b{color:var(--text)}
+.hero{background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:18px 18px 14px}.hero:focus-within{border-color:var(--faint);box-shadow:0 0 0 3px var(--border)}
+.hl{font-size:16px;font-weight:600;margin-bottom:8px}.hero textarea{background:transparent;border:0;min-height:110px;padding:2px 0;font-size:14px;line-height:1.7;box-shadow:none}
+.hr{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.mini{font-size:12px;color:var(--faint);margin:4px 0}
+.exg{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}.exc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:10px 12px;cursor:pointer;transition:border-color .12s}.exc:hover{border-color:var(--faint)}.exc b{display:block;font-size:13px;margin-bottom:3px}.exc span{color:var(--muted);font-size:12px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.td{display:flex;gap:10px;align-items:center;padding:7px 10px;border:1px solid var(--border);border-radius:10px;margin:6px 0;background:var(--surface)}.td span:first-child{font-weight:500;white-space:nowrap}.td i{flex:1;font-style:normal;color:var(--muted)}
+.orig{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:8px 12px;color:var(--muted);font-size:12px;margin-bottom:8px}.orig span{color:var(--faint);margin-right:8px}
+.item{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:10px 12px;margin:8px 0}.item.warn{border-color:var(--warn)}
+.ih{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap}.item .it-tx{width:100%;margin:2px 0}
+.seg{display:inline-flex;background:var(--field);border-radius:999px;padding:2px}.seg button{height:24px;border-radius:999px;background:transparent;color:var(--muted);padding:0 11px;border:0}.seg button.on{background:var(--accent);color:var(--on-accent)}
+.sug{margin-top:6px;padding:8px 10px;border-radius:10px;background:var(--field);font-size:12px}.sug label{cursor:pointer;display:flex;gap:6px;align-items:flex-start}.sug input[type=checkbox]{height:auto;margin-top:3px}.sug .it-rs{width:100%;margin-top:6px}
+.savebar{position:sticky;bottom:0;display:flex;gap:12px;align-items:center;justify-content:space-between;background:var(--bg);border-top:1px solid var(--border);padding:12px 0;margin-top:14px}
+button[disabled]{opacity:.45;cursor:not-allowed}
+.det{margin-top:14px;border:1px solid var(--border);border-radius:12px;padding:8px 12px}.det summary{cursor:pointer;color:var(--muted);font-size:12px}
+.spin{width:26px;height:26px;border-radius:50%;border:3px solid var(--border);border-top-color:var(--accent);margin:0 auto;animation:rot .8s linear infinite}@keyframes rot{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+.mbg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:20}.mdl{background:var(--bg);border:1px solid var(--border);border-radius:16px;padding:20px;width:min(560px,92vw);max-height:88vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.25)}.mdl h3{margin:0 0 10px;font-size:16px}
+
 </style>
 <body>
-<div class=banner>PROTOTYPE v2 · 一次性原型 · 已体现 Codex/Agy 评审结论(见「评审对照」)· 全部状态、周报、路径、作者均为<b>虚构示例</b> · Finder/保存/恢复仅模拟</div>
+<div class=banner>PROTOTYPE v3 · 一次性原型 · 含评审修订与新手引导/AI 整理(见「评审对照」)· 全部状态、周报、路径、作者均为<b>虚构示例</b> · Finder/保存/恢复仅模拟</div>
 <div class=top><div class="tab on" data-t=base>台账</div><div class=tab data-t=wk>周报</div><div class=tab data-t=fs>文件结构</div><div class=tab data-t=map>图谱 <span class="tag late">v1.5</span></div><div class=tab data-t=aud>评审对照</div><div class=sp></div><small id=today></small></div>
 <div class=body><div class=main id=main></div><div class=side id=side></div></div>
-<div class=toast id=toast></div>
+<div class=toast id=toast></div><div id=modal></div>
 <script>
 const D=__DATA__, TODAY=new Date('2026-12-01');
 const STAGES=['线索','初聊','深入','立项','尽调','投决'], OUTS=['已投','放弃','观察池'], FUNDS=['主基金','专项基金A','专项基金B'];
@@ -95,6 +120,7 @@ ev('2025-08-11','demo-04','eng-04a','决策','估值与导入周期不匹配,放
 ev('2026-09-14','demo-05','eng-05','进展','赛道筛选名单');ev('2026-10-26','demo-06','eng-06','进展','尽调清单第一版');
 ev('2026-11-16','demo-a','eng-a1','进展','Q3 投后报告完成');ev('2026-10-20','demo-a','eng-a2','进展','补尽调清单',AU[1]);ev('2026-11-30','demo-a','eng-a1','待办','Q4 投后报告');ev('2026-11-30','demo-a',null,'进展','与对方管理层非正式沟通(仅项目)');
 ev('2026-11-23','demo-b','eng-b1','决策','启动回购条款核查',AU[1]);ev('2026-11-30','demo-b','eng-b1','进展','与对方律师沟通',AU[1]);
+ev('2026-11-23','demo-a','eng-a2','待办','补尽调清单里的客户集中度数据');ev('2026-11-23','demo-02','eng-02','待办','整理立项材料目录');
 const D_=id=>deals.find(d=>d.id==id), E_=id=>engs.find(e=>e.id==id);
 const eOf=d=>engs.filter(e=>e.deal==d), active=d=>eOf(d).filter(e=>!e.outcome), cand=d=>eOf(d).filter(e=>!e.outcome||e.outcome=='已投');
 const cl=e=>e.outcome=='已投'?'投后 · '+e.fund:e.fund+' · '+e.stage;
@@ -131,36 +157,106 @@ function drawer(){const s=$('#side');if(!sel){s.classList.remove('open');return}
  h+='<div class=row2><select id=nf>'+FUNDS.map(f=>'<option>'+f+'</option>').join('')+'</select><button id=nfb>＋ 新建跟进(线索)</button></div><div style="color:var(--faint);font-size:12px">基金取自 vault 内受控列表</div>';
  h+='<div class=h>时间线(事件 · '+evOfDeal(d.id).length+')</div>'+(evOfDeal(d.id).map(e=>'<div class=ent><small>'+e.week+' · '+e.type+' · '+e.author+' '+(e.eng?tag(E_(e.eng).fund,''):tag('仅项目',''))+(e.stageTo||e.outcomeTo?'<span class=lock>🔒 决策不可删除</span>':'')+'</small><br>'+esc(e.text)+(e.stageTo?' → '+e.stageTo:'')+(e.outcomeTo?' → '+e.outcomeTo:'')+'</div>').join(''));
  s.innerHTML=h+'<p><button id=cl>关闭</button></p>'}
-// ===== 周报 =====
-let wk={week:'2026-11-30',author:AU[0],draft:null,fail:false};
-function loadDraft(){wk.draft=events.filter(e=>e.week==wk.week&&e.author==wk.author).map(e=>({uid:e.uid,deal:e.deal,eng:e.eng,type:e.type,text:e.text,saved:true,remove:false,lock:!!(e.stageTo||e.outcomeTo),stageTo:e.stageTo,outcomeTo:e.outcomeTo}))}
-let af={deal:'',eng:'',act:'',reason:'',tx:'',ty:'进展'};
-function wkView(){if(!wk.draft)loadDraft();
- const d=D_(af.deal),A=d?cand(d.id):[];if(d&&A.length==1&&af.eng==='')af.eng=A[0].id;
- const e=af.eng&&af.eng!='_none'?E_(af.eng):null;
- const needPick=d&&A.length>1&&!af.eng;
- const acts=e&&!e.outcome?nextOpts(e):[];const needReason=af.act.startsWith('back:')||af.act=='out:放弃';
- let h='<div class=bar><b>周报</b>'+tag('插件视图','plug')+'<span class=sp></span><label>周 <input type=date id=wkd value="'+wk.week+'"></label><label>作者 <select id=au>'+AU.map(a=>'<option'+(a==wk.author?' selected':'')+'>'+a+'</option>').join('')+'</select></label></div>';
- h+='<div class=infobox>周报文件:<code>周报/'+isoWeek(wk.week)+'-'+wk.author+'.md</code> · 每条记录有创建时生成的<b>永久 ID</b>,重新保存按 ID 差异更新。已载入该周该作者已保存的 '+wk.draft.filter(x=>x.saved).length+' 条。</div>';
- h+='<div class=row2><input id=dl list=dls placeholder="选项目(名称/别名联想)" size=26 value="'+esc(d?d.name:'')+'"><datalist id=dls>'+deals.map(x=>'<option value="'+esc(x.name)+'">').join('')+'</datalist>';
- if(d){h+='<select id=ge>'+(A.length==0?'<option value=_none>仅项目(无可归属的跟进)</option>':A.length==1?'<option value="'+A[0].id+'">自动归到:'+cl(A[0])+'</option>':'<option value="">— 请选择跟进 —</option>'+A.map(x=>'<option value="'+x.id+'"'+(af.eng==x.id?' selected':'')+'>'+cl(x)+'</option>').join('')+'<option value=_none'+(af.eng=='_none'?' selected':'')+'>仅项目</option>')+'</select>'}
- h+='<select id=ty>'+['进展','决策','待办'].map(x=>'<option'+(af.ty==x?' selected':'')+'>'+x+'</option>').join('')+'</select></div>';
- if(needPick)h+='<div class=warnbox>该项目有 '+A.length+' 条可归属的跟进(进行中或已投·投后):必须选择其一,或明确选「仅项目」。否则一条跟进的动静会掩盖另一条的停滞。</div>';
- if(e&&acts.length)h+='<div class=row2><select id=ga><option value="">阶段不变</option>'+acts.map(o=>'<option value="'+o[0]+'"'+(af.act==o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>'+(needReason?'<input id=gr placeholder="原因(必填)" value="'+esc(af.reason)+'" style="flex:1">':'')+'</div>';
- h+='<textarea id=tx placeholder="这条进展/决策/待办…">'+esc(af.tx)+'</textarea><div class=row2><button id=ad class=p'+((!d||needPick)?' disabled':'')+'>加入草稿</button><span id=hint style="color:var(--bad);font-size:12px"></span></div>';
- h+='<div class=h>草稿</div>'+(wk.draft.map((x,i)=>'<div class="dr'+(x.saved?'':' new')+'"><div class=x><b>'+esc(D_(x.deal).name)+'</b> '+(x.eng?tag(E_(x.eng).fund,''):tag('仅项目',''))+tag(x.type,'')+(x.saved?'':'<span class=tag>新增</span>')+'<span class=lock> '+x.uid+'</span><div class="'+(x.remove?'rm':'')+'">'+esc(x.text)+(x.stageTo?' → '+x.stageTo:'')+(x.outcomeTo?' → '+x.outcomeTo:'')+(x.act?' → '+x.act.split(':')[1]:'')+'</div></div>'+(x.lock?'<span class=lock>🔒 决策不可删除</span>':'<button data-rm="'+i+'">'+(x.remove?'撤销移除':'移除')+'</button>')+'</div>').join('')||'<div style="color:var(--faint)">空</div>');
- const nw=wk.draft.filter(x=>!x.saved).length,kp=wk.draft.filter(x=>x.saved&&!x.remove).length,rm=wk.draft.filter(x=>x.remove).length;
- h+='<div class=h>保存预览(差异)</div><div class=infobox>将<b>新增 '+nw+'</b> · 保留 '+kp+' · <b>移除 '+rm+'</b>;更新跟进 '+wk.draft.filter(x=>x.act).length+' 条;写入 1 篇周报 + '+(nw+rm)+' 个事件文件变更</div>'+(rm?'<div class=warnbox>将移除 '+rm+' 条事件;含阶段变化/结局的记录已加锁,无法移除,只能用新事件更正。</div>':'');
- h+='<label class=row2 style="gap:6px"><input type=checkbox id=fl'+(wk.fail?' checked':'')+' style="height:auto"> 模拟「写入第 3 步失败」演示恢复</label><div class=row2><button id=sv class=p>保存周报</button></div>';
+// ===== 周报(v3:示范案例 + 一段话 AI 拆解 + 少打字) =====
+const ai={on:true,base:'https://api.deepseek.com',model:'deepseek-flash',key:'',consent:false,mask:true};
+const ALIAS={'demo-a':['甲'],'demo-b':['乙']};
+const namesOf=d=>[d.name,...(ALIAS[d.id]||[]),...(d.company?[d.company]:[])];
+let wk={week:'2026-11-30',author:AU[0],fail:false,saved:null,items:[],text:'',stage:'input',aiNote:'',meta:false};
+let modal=null;
+const EX=[
+ {t:'跟进已有项目',d:'周一和示例项目甲的管理层聊了一下,他们在谈新一轮融资。甲的尽调清单要下周补齐。示例项目乙已经和律师沟通了回购条款。'},
+ {t:'阶段推进',d:'示例项目甲的专项尽调完成了,团队同意推进到投决。下周准备投决材料。'},
+ {t:'新认识一家公司',d:'新认识一家做光模块驱动芯片的公司示例项目丁,先放进线索。下周约 CEO 电话。'}];
+const LBL={进展:'进展',决策:'决定',待办:'待办'};
+function loadSaved(){wk.saved=events.filter(e=>e.week==wk.week&&e.author==wk.author).map(e=>({uid:e.uid,deal:e.deal,eng:e.eng,type:e.type,text:e.text,lock:!!(e.stageTo||e.outcomeTo),remove:false}))}
+const prevWeek=w=>{const x=new Date(w);x.setUTCDate(x.getUTCDate()-7);return x.toISOString().slice(0,10)};
+function maskMap(){const m=[];deals.forEach((d,i)=>{const c='项目'+String.fromCharCode(65+i);namesOf(d).forEach(n=>m.push([n,c]))});return m.sort((a,b)=>b[0].length-a[0].length)}
+const mask=t=>maskMap().reduce((s,p)=>s.split(p[0]).join(p[1]),t);
+function mention(s){let best=null;deals.forEach(d=>namesOf(d).forEach(n=>{const i=s.indexOf(n);if(i>=0&&(!best||i<best.i||(i==best.i&&n.length>best.n)))best={i,n:n.length,id:d.id}}));return best&&best.id}
+// 本地规则模拟 AI:真实插件把这一步交给 DeepSeek(JSON 输出),返回同样的结构
+function parseText(text){const out=[];let last=null;
+ text.split(/[。!?!?;;\n]+/).map(x=>x.trim()).filter(x=>x.length>1).forEach(s=>{
+  let deal=mention(s),newName=null,note='',conf='high';
+  if(!deal){const m=s.match(/示例项目[丁戊己庚辛壬癸]/);if(m)newName=m[0]}
+  if(!deal&&!newName&&last&&(last.deal||last.newName)){deal=last.deal;newName=last.newName;note='公司沿用上一条';conf='mid'}
+  if(!deal&&!newName){conf='low';note='没认出是哪家公司,请选一下'}
+  let eng='';
+  if(deal){const A=cand(deal);if(A.length==1)eng=A[0].id;else if(A.length>1){const pick=/投后|报告|股东会|回购/.test(s)?A.find(e=>e.outcome=='已投'):/尽调|投决|立项/.test(s)?A.find(e=>!e.outcome):null;eng=pick?pick.id:'';if(!eng){note=note||'这家公司有多条在进行的跟进,请选算在哪条';conf='mid'}}}
+  if(newName)eng='_new';
+  let sug=null;const E=eng&&eng!='_new'?E_(eng):null;
+  if(E&&!E.outcome){const nx=STAGES[STAGES.indexOf(E.stage)+1];
+   if(/放弃|不再跟|不投了/.test(s))sug={act:'out:放弃',label:'标记为「放弃」',need:true};
+   else if(nx&&s.includes(nx)&&/同意|推进|通过|进入|启动/.test(s))sug={act:'fwd:'+nx,label:'从「'+E.stage+'」推进到「'+nx+'」'}}
+  const type=sug||/决定|同意|放弃|通过|拒绝|不再/.test(s)?'决策':/下周|约|准备|安排|补充|补齐|需要|待/.test(s)?'待办':'进展';
+  out.push({deal,newName,eng,type,text:s,conf,note,sug,actOn:false,reason:sug&&sug.need?s:''});last={deal,newName}});
+ return out}
+const blank=deal=>({deal:deal||null,newName:null,eng:deal&&cand(deal).length==1?cand(deal)[0].id:'',type:'进展',text:'',conf:'high',note:'',sug:null,actOn:false,reason:''});
+function problems(it){const p=[];if(!it.deal&&!it.newName)p.push('请选公司');else if(it.deal&&cand(it.deal).length>1&&!it.eng)p.push('请选算在哪条投资里');
+ if(!it.text.trim())p.push('请写内容');if(it.actOn&&it.sug&&it.sug.need&&!it.reason.trim())p.push('放弃需要写原因');return p}
+function step(n){return '<div class=stepper>'+['说一说','确认','保存'].map((x,i)=>'<span class="sp'+(i+1==n?' on':i+1<n?' done':'')+'"><i>'+(i+1<n?'✓':i+1)+'</i>'+x+'</span>').join('<em></em>')+'</div>'}
+const wkLabel=()=>isoWeek(wk.week).replace(/\d{4}-W0?/,'第')+'周'
+function itemHTML(it,i){
+ const A=it.deal?cand(it.deal):[];const P=problems(it);
+ let h='<div class="item'+(P.length?' warn':'')+'"><div class=ih><select class=it-co data-i='+i+'><option value="">选择公司…</option>'+deals.map(d=>'<option value="'+d.id+'"'+(it.deal==d.id?' selected':'')+'>'+esc(d.name)+'</option>').join('')+(it.newName?'<option value=_n selected>＋ 新公司:'+esc(it.newName)+'</option>':'')+'</select>'
+  +'<span class=seg>'+['进展','决策','待办'].map(t=>'<button data-ty='+t+' data-i='+i+(it.type==t?' class=on':'')+'>'+LBL[t]+'</button>').join('')+'</span><span style="flex:1"></span><button class=ghost data-rmi='+i+' title="删除这条">✕</button></div>';
+ h+='<input class=it-tx data-i='+i+' value="'+esc(it.text)+'" placeholder="这条要记什么?(一句话)">';
+ if(it.newName)h+='<div class=mini>将新建项目「'+esc(it.newName)+'」和一条「线索」跟进,保存时一起创建</div>';
+ else if(it.deal&&A.length==1)h+='<div class=mini>自动算在:'+esc(cl(A[0]))+'</div>';
+ else if(it.deal&&A.length==0)h+='<div class=mini>这家公司目前没有进行中的跟进,只记在项目上</div>';
+ else if(it.deal)h+='<div class=mini>这家公司同时有几次投资在进行。这条算在哪次? <select class=it-en data-i='+i+'><option value="">— 请选择 —</option>'+A.map(e=>'<option value="'+e.id+'"'+(it.eng==e.id?' selected':'')+'>'+esc(cl(e))+'</option>').join('')+'<option value=_none'+(it.eng=='_none'?' selected':'')+'>只算项目,不指定</option></select></div>';
+ if(it.note&&it.conf!='high')h+='<div class=mini style="color:var(--warn)">🔎 '+esc(it.note)+'</div>';
+ if(it.sug)h+='<div class=sug><label><input type=checkbox class=it-sg data-i='+i+(it.actOn?' checked':'')+'> AI 觉得这次应当 <b>'+esc(it.sug.label)+'</b>,对吗?勾选后保存时一并更新</label>'+(it.actOn&&it.sug.need?'<input class=it-rs data-i='+i+' value="'+esc(it.reason)+'" placeholder="放弃原因(必填)">':'')+'</div>';
+ if(P.length)h+='<div class=mini style="color:var(--bad)">还差:'+P.join('、')+'</div>';
+ return h+'</div>'}
+function wkView(){if(!wk.saved)loadSaved();
+ const common=deals.filter(d=>cand(d.id).some(e=>!e.outcome)).slice(0,6);
+ const todos=events.filter(e=>e.week==prevWeek(wk.week)&&e.author==wk.author&&e.type=='待办');
+ let h='<div class=wkwrap><div class=bar style="margin-bottom:6px"><b style="font-size:17px">写周报</b>'+tag('插件视图','plug')+'<span class=sp></span><span class=metaline>'+wkLabel()+' · '+esc(wk.author)+' <a class=lk data-meta=1>更改</a></span><button class=ghost id=gear title="AI 设置">⚙ AI 设置</button></div>';
+ if(wk.meta)h+='<div class=infobox><label>周 <input type=date id=wkd value="'+wk.week+'"></label> <label>作者 <select id=au>'+AU.map(a=>'<option'+(a==wk.author?' selected':'')+'>'+a+'</option>').join('')+'</select></label></div>';
+ if(wk.stage=='loading')return h+step(2)+'<div class=hero style="text-align:center;padding:46px 20px"><div class=spin></div><div style="margin-top:12px;color:var(--muted)">DeepSeek 正在整理…</div></div></div>';
+ if(wk.stage=='input'){
+  h+=step(1)+'<div class=coach><b>第一次用?</b> 不用懂格式,像和同事说话一样写这周做了什么就行。电脑会帮你拆成一条条记录,你只需要点头确认。 <a class=lk id=tour>▶ 照着示范走一遍</a></div>';
+  h+='<div class=hero><div class=hl>这周做了什么?直接说就行</div><textarea id=wtx placeholder="例如:周一和示例项目甲的管理层聊了一下,他们在谈新一轮融资。示例项目乙还在和律师沟通回购条款。下周约 CTO 做技术交流。">'+esc(wk.text)+'</textarea><div class=hr><button class=p id=aigo'+(ai.on?'':' disabled')+'>✨ AI 帮我整理</button><button id=manual>✍ 不用 AI,手动加一条</button><span style="flex:1"></span>'+(ai.on?'<span class=mini>用 DeepSeek 整理 · 仅在你点击时发送</span>':'<span class=mini>AI 已关闭</span>')+'</div></div>';
+  h+='<div class=h>不知道怎么写?点一个示范试试</div><div class=exg>'+EX.map((x,i)=>'<div class=exc data-ex='+i+'><b>'+x.t+'</b><span>'+esc(x.d)+'</span></div>').join('')+'</div>';
+  h+='<div class=h>常用项目(点一下直接写这家)</div><div class=chips>'+common.map(d=>'<span class=co data-common='+d.id+'>'+esc(d.name)+'</span>').join('')+'</div>';
+  if(todos.length)h+='<div class=h>上周的待办(点一下带到本周)</div>'+todos.map(e=>'<div class=td><span>'+esc(D_(e.deal).name)+'</span><i>'+esc(e.text)+'</i><button data-todo=done data-u='+e.uid+'>做完了</button><button data-todo=keep data-u='+e.uid+'>还在跟</button></div>').join('');
+ }else{
+  h+=step(wk.items.length?3:2);
+  if(wk.text.trim())h+='<div class=orig><span>你写的</span>'+esc(wk.text)+' <a class=lk id=redo>重新输入</a></div>';
+  if(wk.aiNote)h+='<div class=infobox>'+esc(wk.aiNote)+'</div>';
+  h+='<div class=h style="margin-top:4px">我这样理解的,请确认(可直接修改)</div>'+(wk.items.map(itemHTML).join('')||'<div class=mini>还没有内容</div>');
+  h+='<div class=row2><button id=addmore>＋ 再加一条</button>'+common.slice(0,4).map(d=>'<span class=co data-common='+d.id+'>'+esc(d.name)+'</span>').join('')+'</div>';
+  const bad=wk.items.filter(x=>problems(x).length).length,projs=[...new Set(wk.items.map(x=>x.newName||(x.deal&&D_(x.deal).name)).filter(Boolean))];
+  const rm=(wk.saved||[]).filter(x=>x.remove).length;
+  h+='<div class=savebar><div><b>共 '+wk.items.length+' 条</b>,会出现在 '+projs.length+' 个项目的时间线里'+(projs.length?'('+esc(projs.slice(0,3).join('、'))+(projs.length>3?'…':'')+')':'')+(bad?'<div class=mini style="color:var(--bad)">还有 '+bad+' 条需要你补一下</div>':'')+'</div><button class=p id=save2'+(bad||!wk.items.length&&!rm?' disabled':'')+'>保存周报</button></div>';
+ }
+ const sv=wk.saved||[];
+ if(sv.length)h+='<details class=det><summary>本周已保存 '+sv.length+' 条(可修改)</summary>'+sv.map((x,i)=>'<div class=td><span>'+esc(D_(x.deal).name)+'</span><i class="'+(x.remove?'rm':'')+'">'+esc(x.text)+'</i>'+(x.lock?'<span class=lock>🔒 决定不可删除</span>':'<button data-rms='+i+'>'+(x.remove?'撤销移除':'移除')+'</button>')+'</div>').join('')+'</details>';
+ h+='<details class=det><summary>演示工具</summary><label class=row2 style="gap:6px"><input type=checkbox id=fl'+(wk.fail?' checked':'')+' style="height:auto"> 模拟「保存第 3 步失败」,看恢复效果</label></details></div>';
  return h}
-function saveWeek(){const nw=wk.draft.filter(x=>!x.saved),rm=wk.draft.filter(x=>x.remove);
- if(!nw.length&&!rm.length)return toast('没有变化');
- const steps=['① 写恢复日志','② 写周报 '+isoWeek(wk.week)+'-'+wk.author,'③ 写/删 '+(nw.length+rm.length)+' 个事件','④ 更新跟进与派生字段','⑤ 提交日志'];
- if(wk.fail){return toast('<b>❌ 第 ③ 步失败(模拟)</b><br>'+steps.slice(0,3).map((s,i)=>(i<2?'✔ ':'✖ ')+s).join('<br>')+'<br>→ 保留上一次成功内容;<b>重启后按恢复日志回滚</b>,草稿保留在表单中,无半途状态。',9000)}
- nw.forEach(x=>{const o={uid:'ev-'+String(seq++).padStart(4,'0'),week:wk.week,deal:x.deal,eng:x.eng,type:x.type,text:x.text,author:wk.author};
-   if(x.act){const e=E_(x.eng),[k,v]=x.act.split(':');if(k=='out'){e.outcome=v;e.reason=v=='放弃'?x.reason:undefined;delete e.stage;o.outcomeTo=v}else{e.stage=v;o.stageTo=v}}events.push(o)});
- rm.forEach(x=>{events=events.filter(e=>e.uid!=x.uid)});wk.draft=null;
- toast('<b>✅ 已保存</b><br>'+steps.join('<br>')+'<br><small>跟进的「最近活动」与超期状态已由事件重新派生</small>',8000);render()}
+function modalHTML(){if(!modal)return '';
+ const txt=wk.text||EX[0].d,shown=ai.mask?mask(txt):txt;
+ const keyBox='<div class=row2><label style="width:auto">DeepSeek API key</label><input type=password id=mkey value="'+esc(ai.key)+'" placeholder="sk-…(演示可留空)" style="flex:1"></div><div class=mini>只保存在本机,插件不自带 key;费用走你自己的 DeepSeek 账号。<a class=lk>去 platform.deepseek.com 申请</a></div>';
+ const mk='<label class=row2 style="gap:6px"><input type=checkbox id=mmask'+(ai.mask?' checked':'')+' style="height:auto"> 发送前把公司名替换成代号(推荐),返回后在本机还原</label>';
+ const how='<details class=det><summary>它是怎么工作的(给开发看)</summary><pre>POST '+ai.base+'/chat/completions\nmodel: '+ai.model+'\nresponse_format: {"type":"json_object"}\n提示词含 "json" 与示例;低温度\n空内容自动重试一次\n只在你点击「AI 帮我整理」时发送\n不发送笔记、文件或项目表</pre></details>';
+ if(modal=='first')return '<div class=mbg><div class=mdl><h3>第一次用 AI 整理,先确认三件事</h3><div class=mini style="margin-bottom:8px">下面这段话会发给 DeepSeek,让它拆成一条条记录。你随时可以在「⚙ AI 设置」里关闭。</div>'+keyBox+mk+'<div class=h>将发送的内容(共 '+txt.length+' 字)</div><pre>'+esc(shown)+'</pre>'+how+'<div class=row2 style="justify-content:flex-end"><button id=mno>取消</button><button class=p id=mok>允许并整理</button></div></div></div>';
+ return '<div class=mbg><div class=mdl><h3>AI 设置</h3><label class=row2 style="gap:6px"><input type=checkbox id=mon'+(ai.on?' checked':'')+' style="height:auto"> 启用「AI 帮我整理」</label><div class=row2><label style="width:auto">提供商</label><b>DeepSeek</b><span class=mini>'+esc(ai.base)+' · '+esc(ai.model)+'</span></div>'+keyBox+mk+how+'<div class=row2 style="justify-content:flex-end"><button class=p id=msave>完成</button></div></div></div>'}
+function startAI(){const t=wk.text.trim();if(!t)return toast('先写几句这周做了什么,或点下面的示范');
+ if(!ai.consent){modal='first';return render()}
+ wk.stage='loading';render();setTimeout(()=>{wk.items=parseText(t);wk.aiNote='DeepSeek · 已发送 '+t.length+' 字'+(ai.mask?'(公司名已替换为代号)':'')+';没有发送任何笔记、文件或项目表。(演示:这里是本地规则模拟)';wk.stage='review';render()},900)}
+function saveWeek2(){const rm=(wk.saved||[]).filter(x=>x.remove);
+ if(wk.fail)return toast('<b>❌ 第 ③ 步失败(模拟)</b><br>✔ ① 写恢复日志<br>✔ ② 写周报<br>✖ ③ 写事件<br>→ 保留上一次成功内容;重启后按恢复日志回滚,你填的内容还在,无半途状态。',9000);
+ let made=0;const fresh={};
+ wk.items.forEach(it=>{let deal=it.deal,eng=it.eng;
+  if(it.newName){if(fresh[it.newName]){deal=fresh[it.newName].deal;eng=fresh[it.newName].eng}else{deal='demo-n'+(deals.length+1);deals.push({id:deal,name:it.newName,company:null,folder:root+'新建-'+it.newName});eng='eng-'+deal;engs.push({id:eng,deal,fund:'主基金',stage:'线索',started:'2026-12-01'});fresh[it.newName]={deal,eng};made++}}
+  eng=eng&&eng!='_none'?eng:null;
+  const o={uid:'ev-'+String(seq++).padStart(4,'0'),week:wk.week,deal,eng,type:it.type,text:it.text.trim(),author:wk.author};
+  if(it.actOn&&it.sug&&eng){const e=E_(eng),[k,v]=it.sug.act.split(':');o.type='决策';if(k=='out'){e.outcome=v;e.reason=it.reason.trim();delete e.stage;o.outcomeTo=v}else{e.stage=v;o.stageTo=v}}
+  events.push(o)});
+ rm.forEach(x=>{events=events.filter(e=>e.uid!=x.uid)});
+ const n=wk.items.length;wk.items=[];wk.text='';wk.stage='input';wk.aiNote='';wk.saved=null;
+ toast('<b>✅ 已保存</b><br>写入 1 篇周报 + '+n+' 条记录'+(made?'<br>新建了 '+made+' 个项目(线索)':'')+(rm.length?'<br>移除 '+rm.length+' 条':'')+'<br><small>项目时间线、超期状态已更新;可到「台账」或「文件结构」查看</small>',8000);render()}
+
 // ===== 文件结构 =====
 function fsView(){const wkeys=[...new Set(events.map(e=>isoWeek(e.week)+'-'+e.author))].sort();
  const r=(i,ic,n,note,k)=>'<div class=fsr style="padding-left:'+i*16+'px" '+(k?'data-fs="'+k+'"':'')+'>'+ic+' '+esc(n)+(note?'<span class=fsn>'+esc(note)+'</span>':'')+'</div>';
@@ -190,11 +286,12 @@ function audView(){const R=[
  ['Base 做不了交互/校验','Base 与插件视图分开标注;阶段只能经校验动作推进(只能前进,回退/放弃须填原因);看板禁用拖拽','台账看板 · 项目抽屉→跟进','base'],
  ['并行状态被压成一个值','项目显示每条跟进的状态,并指出是哪条超期("项目甲":已投 + 尽调超期)','台账→项目','base'],
  ['showItemInFolder 只是选中','改用 openPath 打开目录本身;路径不存在时提示(「示例5」)','台账→项目→「打开」','base'],
+ ['小白第一次不知道怎么写周报(新)','示范案例、一段话 AI 拆解(DeepSeek,自带 key、首次同意、可脱敏)、常用项目与上周待办一键带入;AI 的阶段建议要勾选才生效','周报','wk'],
  ['v1 范围过大','图谱标 v1.5;材料夹 v1 只留默认夹,多夹/标签标 v1.1;待办完成、历史导入不在原型内','顶部标签 · 项目抽屉','map']];
  return '<div class=bar><b>评审对照</b><small style="color:var(--faint)">Codex + Agy 评审 issue #1 的结论 → 这个原型怎么体现</small></div><table class=cmp><tr><th>评审发现</th><th>原型里的体现</th><th>去哪里看</th></tr>'+R.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td><td>'+esc(x[2])+'<br><a class=lk data-go="'+x[3]+'">前往 →</a></td></tr>').join('')+'</table>'}
 // ===== 渲染与事件 =====
 function render(){$('#today').textContent='demo today = 2026-12-01 · '+deals.length+' 项目 · '+engs.length+' 跟进 · '+events.length+' 事件';
- $('#main').innerHTML=tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():tab=='map'?mapView():audView();drawer()}
+ $('#main').innerHTML=tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():tab=='map'?mapView():audView();drawer();$('#modal').innerHTML=modalHTML()}
 function go(t){tab=t;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==t));sel=null;form=null;render()}
 document.addEventListener('click',e=>{const t=e.target;
  const tt=t.closest('[data-t]');if(tt&&!t.dataset.bv)return go(tt.dataset.t); if(t.dataset.go)return go(t.dataset.go);
@@ -211,19 +308,37 @@ document.addEventListener('click',e=>{const t=e.target;
  if(t.id=='fa'){const e=E_(form.eng),r=$('#fr').value.trim();if(form.need&&!r)return toast('⚠️ 回退或放弃必须填原因');const [k,v]=form.act.split(':');
    const o={uid:'ev-'+String(seq++).padStart(4,'0'),week:'2026-12-01',deal:e.deal,eng:e.id,type:'决策',text:(r||'')+(r?'':'(无备注)'),author:AU[0]};
    if(k=='out'){e.outcome=v;e.reason=v=='放弃'?r:undefined;delete e.stage;o.outcomeTo=v}else{e.stage=v;o.stageTo=v}events.push(o);form=null;toast('✅ 已更新,并写入一条<b>不可删除</b>的决策事件');return render()}
- if(t.dataset.rm!==undefined){const x=wk.draft[+t.dataset.rm];if(x.saved)x.remove=!x.remove;else wk.draft.splice(+t.dataset.rm,1);return render()}
- if(t.id=='ad'){if(t.classList.contains('disabled'))return;const d=D_(af.deal);const A=cand(d.id);const eng0=A.length==1&&af.eng===''?A[0].id:af.eng;const eng=eng0&&eng0!='_none'?eng0:null;const tx=$('#tx').value.trim();
-   const need=af.act.startsWith('back:')||af.act=='out:放弃',reason=($('#gr')||{}).value||'';
-   if(!tx)return $('#hint').textContent='先写内容';if(af.act&&!eng)return $('#hint').textContent='阶段变化必须指向一条跟进';if(need&&!reason.trim())return $('#hint').textContent='回退或放弃必须填原因';
-   wk.draft.push({uid:'(保存时生成)',deal:d.id,eng,type:af.act?'决策':$('#ty').value,text:tx+(reason?'(原因:'+reason+')':''),saved:false,remove:false,act:af.act||'',reason});af={deal:'',eng:'',act:'',reason:'',tx:'',ty:'进展'};return render()}
- if(t.id=='sv')return saveWeek()});
-document.addEventListener('input',e=>{if(e.target.id=='tx')af.tx=e.target.value});
+});
+
+document.addEventListener('click',e=>{const t=e.target,q=(sel)=>t.closest(sel);
+ if(t.dataset.meta){wk.meta=!wk.meta;return render()}
+ if(t.id=='gear'){modal='settings';return render()}
+ if(t.id=='mno'){modal=null;return render()}
+ if(t.id=='msave'){modal=null;return render()}
+ if(t.id=='mok'){ai.consent=true;ai.key=($('#mkey')||{}).value||'';modal=null;return startAI()}
+ if(t.id=='tour'){wk.text=EX[0].d;return startAI()}
+ const ex=q('[data-ex]');if(ex){wk.text=EX[+ex.dataset.ex].d;return render()}
+ if(t.id=='aigo')return startAI();
+ if(t.id=='manual'){wk.items=[blank()];wk.stage='review';return render()}
+ if(t.id=='redo'){wk.stage='input';return render()}
+ if(t.id=='addmore'){wk.items.push(blank());return render()}
+ const cm=q('[data-common]');if(cm){wk.items.push(blank(cm.dataset.common));wk.stage='review';return render()}
+ if(t.dataset.todo){const ev0=events.find(x=>x.uid==t.dataset.u),it=blank(ev0.deal);it.eng=ev0.eng||it.eng;
+   if(t.dataset.todo=='done'){it.type='进展';it.text='已完成:'+ev0.text}else{it.type='待办';it.text=ev0.text}wk.items.push(it);wk.stage='review';return render()}
+ if(t.dataset.ty){wk.items[+t.dataset.i].type=t.dataset.ty;return render()}
+ if(t.dataset.rmi!==undefined){wk.items.splice(+t.dataset.rmi,1);if(!wk.items.length)wk.stage='input';return render()}
+ if(t.dataset.rms!==undefined){wk.saved[+t.dataset.rms].remove=!wk.saved[+t.dataset.rms].remove;return render()}
+ if(t.id=='save2'&&!t.disabled)return saveWeek2()});
+document.addEventListener('input',e=>{const t=e.target;
+ if(t.id=='wtx')wk.text=t.value; if(t.classList.contains('it-tx'))wk.items[+t.dataset.i].text=t.value; if(t.classList.contains('it-rs'))wk.items[+t.dataset.i].reason=t.value});
 document.addEventListener('change',e=>{const t=e.target;
- if(t.id=='og'){mapOnly=t.checked;render()}
- if(t.id=='wkd'){wk.week=t.value;wk.draft=null;render()} if(t.id=='au'){wk.author=t.value;wk.draft=null;render()}
- if(t.id=='dl'){const d=deals.find(x=>x.name==t.value);af={deal:d?d.id:'',eng:'',act:'',reason:'',tx:af.tx,ty:af.ty};render()}
- if(t.id=='ty')af.ty=t.value;if(t.id=='ge'){af.eng=t.value;af.act='';render()} if(t.id=='ga'){af.act=t.value;render()} if(t.id=='gr')af.reason=t.value;
- if(t.id=='fl')wk.fail=t.checked;
+ if(t.id=='og'){mapOnly=t.checked;return render()}
+ if(t.id=='wkd'){wk.week=t.value;wk.saved=null;return render()} if(t.id=='au'){wk.author=t.value;wk.saved=null;return render()}
+ if(t.id=='fl')wk.fail=t.checked; if(t.id=='mmask'){ai.mask=t.checked;return render()} if(t.id=='mon'){ai.on=t.checked}
+ if(t.id=='mkey')ai.key=t.value;
+ if(t.classList.contains('it-co')){const it=wk.items[+t.dataset.i];if(t.value=='_n')return;it.deal=t.value||null;it.newName=null;it.sug=null;it.actOn=false;const A=it.deal?cand(it.deal):[];it.eng=A.length==1?A[0].id:'';return render()}
+ if(t.classList.contains('it-en')){wk.items[+t.dataset.i].eng=t.value;return render()}
+ if(t.classList.contains('it-sg')){wk.items[+t.dataset.i].actOn=t.checked;return render()}
  if(t.dataset.act){const k=t.value;if(!k)return;const need=k.startsWith('back:')||k=='out:放弃';form={eng:t.dataset.act,act:k,need};render()}});
 render();
 </script></body></html>
