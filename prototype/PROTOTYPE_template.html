@@ -100,14 +100,15 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 .it-dy{height:26px;font-size:12px;padding:0 6px}
 @media(max-width:1100px){.wkgrid{flex-direction:column}.aip{position:static;flex:none;width:100%;max-height:none;border-left:0;padding-left:0}}
 
+.mc{}#pbar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:none;align-items:center;gap:12px;background:#111;color:#fff;border-radius:999px;padding:6px 8px 6px 14px;z-index:30;box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:12px}#pbar button{background:#2a2a2a;color:#fff;border:0;border-radius:999px;height:28px;width:34px;cursor:pointer}#pbar button:hover{background:#444}#pbar i{opacity:.6;font-style:normal;margin-left:4px}#pbar b{font-weight:600}
+
+
 </style>
 <body>
 <div class=banner>PROTOTYPE v4 · 一次性原型 · 含评审修订、新手引导、周/月历与右侧可折叠 AI 助手(见「评审对照」)· 全部状态、周报、路径、作者均为<b>虚构示例</b> · Finder/保存/恢复仅模拟</div>
 <div class=top><div class="tab on" data-t=base>台账</div><div class=tab data-t=wk>周报</div><div class=tab data-t=fs>文件结构</div><div class=tab data-t=map>图谱 <span class="tag late">v1.5</span></div><div class=tab data-t=aud>评审对照</div><div class=sp></div><small id=today></small></div>
 <div class=body><div class=main id=main></div><div class=side id=side></div></div>
-<div class=toast id=toast></div><div id=modal></div><div id=pbar></div><style id=vcss>.mc{}#pbar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:none;align-items:center;gap:12px;background:#111;color:#fff;border-radius:999px;padding:6px 8px 6px 14px;z-index:30;box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:12px}#pbar button{background:#2a2a2a;color:#fff;border:0;border-radius:999px;height:28px;width:34px;cursor:pointer}#pbar button:hover{background:#444}#pbar i{opacity:.6;font-style:normal;margin-left:4px}#pbar b{font-weight:600}
-
-</style>
+<div class=toast id=toast></div><div id=modal></div><div id=pbar></div><style id=vcss></style>
 <script>window.VARIANTS={ledger:{},week:{}};</script>
 __VARIANTS__
 <script>
@@ -352,7 +353,7 @@ function setVariant(k,id){cur[k]=id;try{const u=new URL(location.href);u.searchP
 function renderBar(){const b=$('#pbar'),k=vkey();if(!k){b.style.display='none';return}
  const L=vList(k),c=cur[k],V=VARIANTS[k][c];
  b.style.display='flex';b.innerHTML='<button data-vn=-1 title="上一个 ←">←</button><span><b>'+(k=='ledger'?'台账':'周报')+'</b> · '+esc(c)+' ('+esc(c=='v0'?'现有版本':V&&V.name||c)+') <i>'+(L.indexOf(c)+1)+'/'+L.length+'</i></span><button data-vn=1 title="下一个 →">→</button>'}
-function render(){$('#today').textContent='demo today = 2026-12-01 · '+deals.length+' 项目 · '+engs.length+' 跟进 · '+events.length+' 事件';
+function render(){document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==tab));$('#today').textContent='demo today = 2026-12-01 · '+deals.length+' 项目 · '+engs.length+' 跟进 · '+events.length+' 事件';
  const k=vkey(),V=k&&VARIANTS[k][cur[k]];
  $('#main').className='main'+(tab=='wk'?' wide':'')+(V?' vmode':'');
  $('#vcss').textContent=V&&V.css||'';
