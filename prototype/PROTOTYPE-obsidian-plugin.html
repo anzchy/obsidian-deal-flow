@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PROTOTYPE v2 · 评审修订版(示例数据,可丢弃)</title>
+<title>PROTOTYPE v4 · 日历与 AI 助手(示例数据,可丢弃)</title>
 <style>
 :root{color-scheme:light dark;--text:#1f1f23;--muted:#6b6b73;--faint:#9a9aa2;--bg:#fbfbfc;--surface:#f3f3f5;--field:#ebebee;--hover:#ededf0;--border:#e2e2e6;--accent:#202020;--on-accent:#fff;--ok:#2fb67c;--warn:#d9a13b;--bad:#d6564f;--r-card:16px;--r-field:8px}
 @media(prefers-color-scheme:dark){:root{--text:#e8e8ea;--muted:#9a9aa3;--faint:#6f6f78;--bg:#1b1b1e;--surface:#232327;--field:#2b2b30;--hover:#2e2e34;--border:#34343a;--accent:#ededed;--on-accent:#171717}}
@@ -81,9 +81,28 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}}
 .mbg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:20}.mdl{background:var(--bg);border:1px solid var(--border);border-radius:16px;padding:20px;width:min(560px,92vw);max-height:88vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.25)}.mdl h3{margin:0 0 10px;font-size:16px}
 
+
+.main.wide{max-width:1500px}.wkwrap{max-width:none}
+.wkgrid{display:flex;gap:20px;align-items:flex-start}.wkmain{flex:1;min-width:0;max-width:820px}
+.aip{flex:0 0 340px;width:340px;position:sticky;top:0;max-height:calc(100vh - 140px);overflow:auto;border-left:1px solid var(--border);padding-left:18px}
+.aip.closed{flex:0 0 44px;width:44px;padding:0;border-left:1px solid var(--border);display:flex;flex-direction:column;align-items:center;gap:10px}
+.rail{writing-mode:vertical-rl;color:var(--muted);font-size:12px;letter-spacing:.1em}
+.aih{display:flex;align-items:center;gap:8px;margin-bottom:10px}.aip .hero{border-radius:16px;padding:14px}.aip .hero textarea{min-height:130px}.aip .exc{margin:6px 0}
+.calcard{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:10px 12px;margin:8px 0}
+.calh{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}.calh b{font-size:13px}
+.wcal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.wd{border:1px solid var(--border);border-radius:10px;padding:6px;min-height:92px;cursor:pointer;background:var(--bg)}.wd:hover{border-color:var(--faint)}.wd.foc{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.wdh{display:flex;justify-content:space-between;align-items:baseline;color:var(--faint);font-size:11px;margin-bottom:4px}.wdh b{font-size:15px;color:var(--text);font-weight:600}.wd.tod .wdh b{background:var(--accent);color:var(--on-accent);border-radius:999px;padding:0 7px}
+.wchip{font-size:11px;padding:1px 6px;border-radius:6px;background:var(--field);margin:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wchip.oth{opacity:.55}.wchip.dr{border:1px dashed var(--faint);background:transparent;color:var(--muted)}
+.mcal{display:flex;flex-direction:column;gap:2px}.mrow{display:grid;grid-template-columns:44px repeat(7,minmax(0,1fr)) 56px;align-items:center;gap:2px;border-radius:8px;padding:1px 0}.mrow.sel{background:var(--field)}.mrow.hd{color:var(--faint);font-size:11px;text-align:center}
+.mrow .wn{color:var(--faint);font-size:11px;cursor:pointer;text-align:center}.mrow .wn:hover{color:var(--text)}.mc{text-align:center;padding:3px 0;border-radius:8px;cursor:pointer;font-size:12px;line-height:1.1}.mc:hover{background:var(--hover)}.mc i{display:block;font-style:normal;font-size:7px;color:var(--muted);letter-spacing:1px;height:7px}
+.mc.out{opacity:.35}.mc.tod{font-weight:700;box-shadow:inset 0 0 0 1px var(--faint)}.mc.foc{background:var(--accent);color:var(--on-accent)}.mc.foc i{color:var(--on-accent)}
+.mrow .ws{font-size:11px;color:var(--muted);text-align:right;padding-right:6px}.ws em{font-style:normal;color:var(--faint)}
+.it-dy{height:26px;font-size:12px;padding:0 6px}
+@media(max-width:1100px){.wkgrid{flex-direction:column}.aip{position:static;flex:none;width:100%;max-height:none;border-left:0;padding-left:0}}
+
 </style>
 <body>
-<div class=banner>PROTOTYPE v2 · 一次性原型 · 已体现 Codex/Agy 评审结论(见「评审对照」)· 全部状态、周报、路径、作者均为<b>虚构示例</b> · Finder/保存/恢复仅模拟</div>
+<div class=banner>PROTOTYPE v4 · 一次性原型 · 含评审修订、新手引导、周/月历与右侧可折叠 AI 助手(见「评审对照」)· 全部状态、周报、路径、作者均为<b>虚构示例</b> · Finder/保存/恢复仅模拟</div>
 <div class=top><div class="tab on" data-t=base>台账</div><div class=tab data-t=wk>周报</div><div class=tab data-t=fs>文件结构</div><div class=tab data-t=map>图谱 <span class="tag late">v1.5</span></div><div class=tab data-t=aud>评审对照</div><div class=sp></div><small id=today></small></div>
 <div class=body><div class=main id=main></div><div class=side id=side></div></div>
 <div class=toast id=toast></div><div id=modal></div>
@@ -157,19 +176,23 @@ function drawer(){const s=$('#side');if(!sel){s.classList.remove('open');return}
  h+='<div class=row2><select id=nf>'+FUNDS.map(f=>'<option>'+f+'</option>').join('')+'</select><button id=nfb>＋ 新建跟进(线索)</button></div><div style="color:var(--faint);font-size:12px">基金取自 vault 内受控列表</div>';
  h+='<div class=h>时间线(事件 · '+evOfDeal(d.id).length+')</div>'+(evOfDeal(d.id).map(e=>'<div class=ent><small>'+e.week+' · '+e.type+' · '+e.author+' '+(e.eng?tag(E_(e.eng).fund,''):tag('仅项目',''))+(e.stageTo||e.outcomeTo?'<span class=lock>🔒 决策不可删除</span>':'')+'</small><br>'+esc(e.text)+(e.stageTo?' → '+e.stageTo:'')+(e.outcomeTo?' → '+e.outcomeTo:'')+'</div>').join(''));
  s.innerHTML=h+'<p><button id=cl>关闭</button></p>'}
-// ===== 周报(v3:示范案例 + 一段话 AI 拆解 + 少打字) =====
-const ai={on:true,base:'https://api.deepseek.com',model:'deepseek-flash',key:'',consent:false,mask:true};
+// ===== 周报(v4:日历视图 + 右侧可折叠 AI 面板) =====
+const TODAYS='2026-12-01',WD='一二三四五六日';
+const addDays=(d,n)=>{const x=new Date(d);x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
+const monday=d=>addDays(d,-((new Date(d).getUTCDay()+6)%7));
+events.forEach((e,i)=>{if(!e.day)e.day=addDays(e.week,i%5)});
+const ai={on:true,open:true,base:'https://api.deepseek.com',model:'deepseek-flash',key:'',consent:false,mask:true};
 const ALIAS={'demo-a':['甲'],'demo-b':['乙']};
 const namesOf=d=>[d.name,...(ALIAS[d.id]||[]),...(d.company?[d.company]:[])];
-let wk={week:'2026-11-30',author:AU[0],fail:false,saved:null,items:[],text:'',stage:'input',aiNote:'',meta:false};
+let wk={week:'2026-11-30',author:AU[0],fail:false,saved:null,items:[],text:'',loading:false,aiNote:'',meta:false,cal:'week',calOpen:true,month:'2026-12',focus:TODAYS};
 let modal=null;
 const EX=[
  {t:'跟进已有项目',d:'周一和示例项目甲的管理层聊了一下,他们在谈新一轮融资。甲的尽调清单要下周补齐。示例项目乙已经和律师沟通了回购条款。'},
  {t:'阶段推进',d:'示例项目甲的专项尽调完成了,团队同意推进到投决。下周准备投决材料。'},
  {t:'新认识一家公司',d:'新认识一家做光模块驱动芯片的公司示例项目丁,先放进线索。下周约 CEO 电话。'}];
 const LBL={进展:'进展',决策:'决定',待办:'待办'};
-function loadSaved(){wk.saved=events.filter(e=>e.week==wk.week&&e.author==wk.author).map(e=>({uid:e.uid,deal:e.deal,eng:e.eng,type:e.type,text:e.text,lock:!!(e.stageTo||e.outcomeTo),remove:false}))}
-const prevWeek=w=>{const x=new Date(w);x.setUTCDate(x.getUTCDate()-7);return x.toISOString().slice(0,10)};
+function loadSaved(){wk.saved=events.filter(e=>e.week==wk.week&&e.author==wk.author).map(e=>({uid:e.uid,deal:e.deal,eng:e.eng,type:e.type,text:e.text,day:e.day,lock:!!(e.stageTo||e.outcomeTo),remove:false}))}
+const prevWeek=w=>addDays(w,-7);
 function maskMap(){const m=[];deals.forEach((d,i)=>{const c='项目'+String.fromCharCode(65+i);namesOf(d).forEach(n=>m.push([n,c]))});return m.sort((a,b)=>b[0].length-a[0].length)}
 const mask=t=>maskMap().reduce((s,p)=>s.split(p[0]).join(p[1]),t);
 function mention(s){let best=null;deals.forEach(d=>namesOf(d).forEach(n=>{const i=s.indexOf(n);if(i>=0&&(!best||i<best.i||(i==best.i&&n.length>best.n)))best={i,n:n.length,id:d.id}}));return best&&best.id}
@@ -188,17 +211,41 @@ function parseText(text){const out=[];let last=null;
    if(/放弃|不再跟|不投了/.test(s))sug={act:'out:放弃',label:'标记为「放弃」',need:true};
    else if(nx&&s.includes(nx)&&/同意|推进|通过|进入|启动/.test(s))sug={act:'fwd:'+nx,label:'从「'+E.stage+'」推进到「'+nx+'」'}}
   const type=sug||/决定|同意|放弃|通过|拒绝|不再/.test(s)?'决策':/下周|约|准备|安排|补充|补齐|需要|待/.test(s)?'待办':'进展';
-  out.push({deal,newName,eng,type,text:s,conf,note,sug,actOn:false,reason:sug&&sug.need?s:''});last={deal,newName}});
+  const dm=s.match(/周([一二三四五六日天])/);const day=dm?addDays(wk.week,WD.indexOf(dm[1]=='天'?'日':dm[1])):wk.focus;
+  out.push({deal,newName,eng,type,text:s,conf,note,sug,actOn:false,reason:sug&&sug.need?s:'',day,ai:true});last={deal,newName}});
  return out}
-const blank=deal=>({deal:deal||null,newName:null,eng:deal&&cand(deal).length==1?cand(deal)[0].id:'',type:'进展',text:'',conf:'high',note:'',sug:null,actOn:false,reason:''});
+const blank=deal=>({deal:deal||null,newName:null,eng:deal&&cand(deal).length==1?cand(deal)[0].id:'',type:'进展',text:'',conf:'high',note:'',sug:null,actOn:false,reason:'',day:wk.focus});
 function problems(it){const p=[];if(!it.deal&&!it.newName)p.push('请选公司');else if(it.deal&&cand(it.deal).length>1&&!it.eng)p.push('请选算在哪条投资里');
  if(!it.text.trim())p.push('请写内容');if(it.actOn&&it.sug&&it.sug.need&&!it.reason.trim())p.push('放弃需要写原因');return p}
 function step(n){return '<div class=stepper>'+['说一说','确认','保存'].map((x,i)=>'<span class="sp'+(i+1==n?' on':i+1<n?' done':'')+'"><i>'+(i+1<n?'✓':i+1)+'</i>'+x+'</span>').join('<em></em>')+'</div>'}
-const wkLabel=()=>isoWeek(wk.week).replace(/\d{4}-W0?/,'第')+'周'
+const wkLabel=()=>isoWeek(wk.week).replace(/\d{4}-W0?/,'第')+'周';
+const md=d=>d.slice(5).replace('-','/');
+function setWeek(mon,focus){const dd=Math.round((new Date(mon)-new Date(wk.week))/864e5);wk.items.forEach(x=>{if(x.day)x.day=addDays(x.day,dd)});wk.focus=focus||addDays(wk.focus,dd);wk.week=mon;wk.saved=null;wk.month=addDays(mon,3).slice(0,7)}
+// ---- 日历 ----
+function weekCal(){let h='<div class=wcal>';
+ for(let i=0;i<7;i++){const d=addDays(wk.week,i),L=events.filter(e=>e.day==d),dr=wk.items.filter(x=>x.day==d);
+  h+='<div class="wd'+(d==wk.focus?' foc':'')+(d==TODAYS?' tod':'')+'" data-day='+d+'><div class=wdh><span>周'+WD[i]+'</span><b>'+Number(d.slice(8))+'</b></div>'
+   +L.slice(0,3).map(e=>'<div class="wchip'+(e.author!=wk.author?' oth':'')+'" title="'+esc(e.text)+'">'+esc(D_(e.deal).name)+'</div>').join('')+(L.length>3?'<div class=mini>+'+(L.length-3)+' 条</div>':'')
+   +dr.map(x=>'<div class="wchip dr" title="草稿">'+esc(x.newName||(x.deal&&D_(x.deal).name)||'未选公司')+' · 草稿</div>').join('')+'</div>'}
+ return h+'</div>'}
+function monthCal(){const [Y,M]=wk.month.split('-').map(Number);const first=Y+'-'+String(M).padStart(2,'0')+'-01',last=new Date(Date.UTC(Y,M,0)).toISOString().slice(0,10);
+ let h='<div class=mcal><div class="mrow hd"><span class=wn></span>'+[...WD].map(x=>'<span>'+x+'</span>').join('')+'<span class=ws></span></div>';
+ for(let w=monday(first);w<=last;w=addDays(w,7)){const n=events.filter(e=>e.week==w&&e.author==wk.author).length;
+  h+='<div class="mrow'+(w==wk.week?' sel':'')+'"><span class=wn data-day='+w+'>'+isoWeek(w).slice(5)+'</span>'+[...Array(7)].map((_,i)=>{const d=addDays(w,i),c=events.filter(e=>e.day==d).length;
+   return '<span class="mc'+(d.slice(0,7)!=wk.month?' out':'')+(d==TODAYS?' tod':'')+(d==wk.focus?' foc':'')+'" data-day='+d+'>'+Number(d.slice(8))+(c?'<i>'+'●'.repeat(Math.min(c,3))+'</i>':'')+'</span>'}).join('')
+   +'<span class=ws>'+(n?n+' 条':(addDays(w,6)<=TODAYS?'<em>未写</em>':''))+'</span></div>'}
+ return h+'</div>'}
+function calCard(){const m=wk.cal=='month';
+ let h='<div class=calcard><div class=calh>'+(m?'<button class=ghost data-mnav=-1>‹</button><b>'+wk.month.replace('-','年')+'月</b><button class=ghost data-mnav=1>›</button>':'<button class=ghost data-wnav=-1>‹ 上周</button><b>'+wkLabel()+' · '+md(wk.week)+'–'+md(addDays(wk.week,6))+'</b><button class=ghost data-wnav=1>下周 ›</button>')
+  +'<span style="flex:1"></span><button class=ghost data-today=1>今天</button><span class=seg><button data-cal=week'+(!m?' class=on':'')+'>周历</button><button data-cal=month'+(m?' class=on':'')+'>月历</button></span><button class=ghost data-calfold title="'+(wk.calOpen?'收起':'展开')+'日历">'+(wk.calOpen?'▴':'▾')+'</button></div>';
+ if(wk.calOpen)h+=m?monthCal():weekCal();
+ return h+'</div>'}
 function itemHTML(it,i){
  const A=it.deal?cand(it.deal):[];const P=problems(it);
  let h='<div class="item'+(P.length?' warn':'')+'"><div class=ih><select class=it-co data-i='+i+'><option value="">选择公司…</option>'+deals.map(d=>'<option value="'+d.id+'"'+(it.deal==d.id?' selected':'')+'>'+esc(d.name)+'</option>').join('')+(it.newName?'<option value=_n selected>＋ 新公司:'+esc(it.newName)+'</option>':'')+'</select>'
-  +'<span class=seg>'+['进展','决策','待办'].map(t=>'<button data-ty='+t+' data-i='+i+(it.type==t?' class=on':'')+'>'+LBL[t]+'</button>').join('')+'</span><span style="flex:1"></span><button class=ghost data-rmi='+i+' title="删除这条">✕</button></div>';
+  +'<span class=seg>'+['进展','决策','待办'].map(t=>'<button data-ty='+t+' data-i='+i+(it.type==t?' class=on':'')+'>'+LBL[t]+'</button>').join('')+'</span>'
+  +'<select class=it-dy data-i='+i+' title="记在哪一天">'+[...Array(7)].map((_,k)=>{const d=addDays(wk.week,k);return '<option value='+d+(it.day==d?' selected':'')+'>周'+WD[k]+' '+md(d)+'</option>'}).join('')+'</select>'
+  +(it.ai?'<span class=tag>AI</span>':'')+'<span style="flex:1"></span><button class=ghost data-rmi='+i+' title="删除这条">✕</button></div>';
  h+='<input class=it-tx data-i='+i+' value="'+esc(it.text)+'" placeholder="这条要记什么?(一句话)">';
  if(it.newName)h+='<div class=mini>将新建项目「'+esc(it.newName)+'」和一条「线索」跟进,保存时一起创建</div>';
  else if(it.deal&&A.length==1)h+='<div class=mini>自动算在:'+esc(cl(A[0]))+'</div>';
@@ -208,54 +255,53 @@ function itemHTML(it,i){
  if(it.sug)h+='<div class=sug><label><input type=checkbox class=it-sg data-i='+i+(it.actOn?' checked':'')+'> AI 觉得这次应当 <b>'+esc(it.sug.label)+'</b>,对吗?勾选后保存时一并更新</label>'+(it.actOn&&it.sug.need?'<input class=it-rs data-i='+i+' value="'+esc(it.reason)+'" placeholder="放弃原因(必填)">':'')+'</div>';
  if(P.length)h+='<div class=mini style="color:var(--bad)">还差:'+P.join('、')+'</div>';
  return h+'</div>'}
+function aiPanel(){
+ if(!ai.open)return '<aside class="aip closed"><button class=ghost data-aitog title="展开 AI 助手">‹</button><span class=rail>✨ AI 助手</span></aside>';
+ return '<aside class=aip><div class=aih><b>✨ AI 助手</b><span class=mini>DeepSeek</span><span style="flex:1"></span><button class=ghost id=gear title="AI 设置">⚙</button><button class=ghost data-aitog title="收起">›</button></div>'
+ +(wk.loading?'<div class=hero style="text-align:center;padding:34px 16px"><div class=spin></div><div class=mini style="margin-top:10px">DeepSeek 正在整理…</div></div>'
+  :'<div class=hero><div class=hl>这周做了什么?直接说就行</div><textarea id=wtx placeholder="例如:周一和示例项目甲的管理层聊了一下,他们在谈新一轮融资。示例项目乙还在和律师沟通回购条款。下周约 CTO。">'+esc(wk.text)+'</textarea><div class=hr><button class=p id=aigo'+(ai.on?'':' disabled')+'>✨ 整理成记录</button><span class=mini>'+(ai.on?'仅点击时发送':'AI 已关闭')+'</span></div></div>')
+ +(wk.aiNote?'<div class=infobox>'+esc(wk.aiNote)+'</div>':'')
+ +'<div class=h>不知道怎么写?点一个示范</div>'+EX.map((x,i)=>'<div class=exc data-ex='+i+'><b>'+x.t+'</b><span>'+esc(x.d)+'</span></div>').join('')+'<div style="margin-top:8px"><a class=lk id=tour>▶ 照着示范走一遍</a></div></aside>'}
 function wkView(){if(!wk.saved)loadSaved();
  const common=deals.filter(d=>cand(d.id).some(e=>!e.outcome)).slice(0,6);
  const todos=events.filter(e=>e.week==prevWeek(wk.week)&&e.author==wk.author&&e.type=='待办');
- let h='<div class=wkwrap><div class=bar style="margin-bottom:6px"><b style="font-size:17px">写周报</b>'+tag('插件视图','plug')+'<span class=sp></span><span class=metaline>'+wkLabel()+' · '+esc(wk.author)+' <a class=lk data-meta=1>更改</a></span><button class=ghost id=gear title="AI 设置">⚙ AI 设置</button></div>';
- if(wk.meta)h+='<div class=infobox><label>周 <input type=date id=wkd value="'+wk.week+'"></label> <label>作者 <select id=au>'+AU.map(a=>'<option'+(a==wk.author?' selected':'')+'>'+a+'</option>').join('')+'</select></label></div>';
- if(wk.stage=='loading')return h+step(2)+'<div class=hero style="text-align:center;padding:46px 20px"><div class=spin></div><div style="margin-top:12px;color:var(--muted)">DeepSeek 正在整理…</div></div></div>';
- if(wk.stage=='input'){
-  h+=step(1)+'<div class=coach><b>第一次用?</b> 不用懂格式,像和同事说话一样写这周做了什么就行。电脑会帮你拆成一条条记录,你只需要点头确认。 <a class=lk id=tour>▶ 照着示范走一遍</a></div>';
-  h+='<div class=hero><div class=hl>这周做了什么?直接说就行</div><textarea id=wtx placeholder="例如:周一和示例项目甲的管理层聊了一下,他们在谈新一轮融资。示例项目乙还在和律师沟通回购条款。下周约 CTO 做技术交流。">'+esc(wk.text)+'</textarea><div class=hr><button class=p id=aigo'+(ai.on?'':' disabled')+'>✨ AI 帮我整理</button><button id=manual>✍ 不用 AI,手动加一条</button><span style="flex:1"></span>'+(ai.on?'<span class=mini>用 DeepSeek 整理 · 仅在你点击时发送</span>':'<span class=mini>AI 已关闭</span>')+'</div></div>';
-  h+='<div class=h>不知道怎么写?点一个示范试试</div><div class=exg>'+EX.map((x,i)=>'<div class=exc data-ex='+i+'><b>'+x.t+'</b><span>'+esc(x.d)+'</span></div>').join('')+'</div>';
-  h+='<div class=h>常用项目(点一下直接写这家)</div><div class=chips>'+common.map(d=>'<span class=co data-common='+d.id+'>'+esc(d.name)+'</span>').join('')+'</div>';
-  if(todos.length)h+='<div class=h>上周的待办(点一下带到本周)</div>'+todos.map(e=>'<div class=td><span>'+esc(D_(e.deal).name)+'</span><i>'+esc(e.text)+'</i><button data-todo=done data-u='+e.uid+'>做完了</button><button data-todo=keep data-u='+e.uid+'>还在跟</button></div>').join('');
- }else{
-  h+=step(wk.items.length?3:2);
-  if(wk.text.trim())h+='<div class=orig><span>你写的</span>'+esc(wk.text)+' <a class=lk id=redo>重新输入</a></div>';
-  if(wk.aiNote)h+='<div class=infobox>'+esc(wk.aiNote)+'</div>';
-  h+='<div class=h style="margin-top:4px">我这样理解的,请确认(可直接修改)</div>'+(wk.items.map(itemHTML).join('')||'<div class=mini>还没有内容</div>');
-  h+='<div class=row2><button id=addmore>＋ 再加一条</button>'+common.slice(0,4).map(d=>'<span class=co data-common='+d.id+'>'+esc(d.name)+'</span>').join('')+'</div>';
-  const bad=wk.items.filter(x=>problems(x).length).length,projs=[...new Set(wk.items.map(x=>x.newName||(x.deal&&D_(x.deal).name)).filter(Boolean))];
-  const rm=(wk.saved||[]).filter(x=>x.remove).length;
-  h+='<div class=savebar><div><b>共 '+wk.items.length+' 条</b>,会出现在 '+projs.length+' 个项目的时间线里'+(projs.length?'('+esc(projs.slice(0,3).join('、'))+(projs.length>3?'…':'')+')':'')+(bad?'<div class=mini style="color:var(--bad)">还有 '+bad+' 条需要你补一下</div>':'')+'</div><button class=p id=save2'+(bad||!wk.items.length&&!rm?' disabled':'')+'>保存周报</button></div>';
- }
+ const bad=wk.items.filter(x=>problems(x).length).length,rm=(wk.saved||[]).filter(x=>x.remove).length;
+ let h='<div class=wkmain><div class=bar style="margin-bottom:6px"><b style="font-size:17px">写周报</b>'+tag('插件视图','plug')+'<span class=sp></span><span class=metaline>'+esc(wk.author)+' <a class=lk data-meta=1>更改</a></span></div>';
+ if(wk.meta)h+='<div class=infobox><label>作者 <select id=au>'+AU.map(a=>'<option'+(a==wk.author?' selected':'')+'>'+a+'</option>').join('')+'</select></label></div>';
+ h+=calCard()+step(!wk.items.length?1:bad?2:3);
+ if(!wk.items.length&&!(wk.saved||[]).length)h+='<div class=coach><b>第一次用?</b> 不用懂格式。在右边的 AI 助手里像和同事说话一样写这周做了什么,或者点下面的常用项目手动加一条;电脑会拆成一条条记录,你只需要在这里点头确认。'+(ai.open?'':' <a class=lk data-aitog=1>展开 AI 助手</a>')+'</div>';
+ h+='<div class=h style="margin-top:4px">本周草稿'+(wk.items.length?' · '+wk.items.length+' 条':'')+' <span class=mini>新记录默认记在 周'+WD[(new Date(wk.focus).getUTCDay()+6)%7]+' '+md(wk.focus)+'</span></div>'+(wk.items.map(itemHTML).join('')||'<div class=mini>还没有内容。AI 整理的结果、或下面点选的公司,都会出现在这里。</div>');
+ h+='<div class=row2><button id=addmore>＋ 再加一条</button>'+common.slice(0,5).map(d=>'<span class=co data-common='+d.id+'>'+esc(d.name)+'</span>').join('')+'</div>';
+ if(todos.length)h+='<div class=h>上周的待办(点一下带到本周)</div>'+todos.map(e=>'<div class=td><span>'+esc(D_(e.deal).name)+'</span><i>'+esc(e.text)+'</i><button data-todo=done data-u='+e.uid+'>做完了</button><button data-todo=keep data-u='+e.uid+'>还在跟</button></div>').join('');
+ const projs=[...new Set(wk.items.map(x=>x.newName||(x.deal&&D_(x.deal).name)).filter(Boolean))];
+ h+='<div class=savebar><div><b>共 '+wk.items.length+' 条</b>,会出现在 '+projs.length+' 个项目的时间线里'+(projs.length?'('+esc(projs.slice(0,3).join('、'))+(projs.length>3?'…':'')+')':'')+(bad?'<div class=mini style="color:var(--bad)">还有 '+bad+' 条需要你补一下</div>':'')+'</div><button class=p id=save2'+((bad||!wk.items.length&&!rm)?' disabled':'')+'>保存周报</button></div>';
  const sv=wk.saved||[];
- if(sv.length)h+='<details class=det><summary>本周已保存 '+sv.length+' 条(可修改)</summary>'+sv.map((x,i)=>'<div class=td><span>'+esc(D_(x.deal).name)+'</span><i class="'+(x.remove?'rm':'')+'">'+esc(x.text)+'</i>'+(x.lock?'<span class=lock>🔒 决定不可删除</span>':'<button data-rms='+i+'>'+(x.remove?'撤销移除':'移除')+'</button>')+'</div>').join('')+'</details>';
+ if(sv.length)h+='<details class=det open><summary>'+wkLabel()+'已保存 '+sv.length+' 条(可修改)</summary>'+sv.map((x,i)=>'<div class=td><span>'+esc(D_(x.deal).name)+'</span><i class="'+(x.remove?'rm':'')+'">'+esc(x.text)+'</i><span class=mini>周'+WD[(new Date(x.day).getUTCDay()+6)%7]+'</span>'+(x.lock?'<span class=lock>🔒 决定不可删除</span>':'<button data-rms='+i+'>'+(x.remove?'撤销移除':'移除')+'</button>')+'</div>').join('')+'</details>';
  h+='<details class=det><summary>演示工具</summary><label class=row2 style="gap:6px"><input type=checkbox id=fl'+(wk.fail?' checked':'')+' style="height:auto"> 模拟「保存第 3 步失败」,看恢复效果</label></details></div>';
- return h}
+ return '<div class=wkgrid>'+h+aiPanel()+'</div>'}
 function modalHTML(){if(!modal)return '';
  const txt=wk.text||EX[0].d,shown=ai.mask?mask(txt):txt;
  const keyBox='<div class=row2><label style="width:auto">DeepSeek API key</label><input type=password id=mkey value="'+esc(ai.key)+'" placeholder="sk-…(演示可留空)" style="flex:1"></div><div class=mini>只保存在本机,插件不自带 key;费用走你自己的 DeepSeek 账号。<a class=lk>去 platform.deepseek.com 申请</a></div>';
  const mk='<label class=row2 style="gap:6px"><input type=checkbox id=mmask'+(ai.mask?' checked':'')+' style="height:auto"> 发送前把公司名替换成代号(推荐),返回后在本机还原</label>';
- const how='<details class=det><summary>它是怎么工作的(给开发看)</summary><pre>POST '+ai.base+'/chat/completions\nmodel: '+ai.model+'\nresponse_format: {"type":"json_object"}\n提示词含 "json" 与示例;低温度\n空内容自动重试一次\n只在你点击「AI 帮我整理」时发送\n不发送笔记、文件或项目表</pre></details>';
- if(modal=='first')return '<div class=mbg><div class=mdl><h3>第一次用 AI 整理,先确认三件事</h3><div class=mini style="margin-bottom:8px">下面这段话会发给 DeepSeek,让它拆成一条条记录。你随时可以在「⚙ AI 设置」里关闭。</div>'+keyBox+mk+'<div class=h>将发送的内容(共 '+txt.length+' 字)</div><pre>'+esc(shown)+'</pre>'+how+'<div class=row2 style="justify-content:flex-end"><button id=mno>取消</button><button class=p id=mok>允许并整理</button></div></div></div>';
- return '<div class=mbg><div class=mdl><h3>AI 设置</h3><label class=row2 style="gap:6px"><input type=checkbox id=mon'+(ai.on?' checked':'')+' style="height:auto"> 启用「AI 帮我整理」</label><div class=row2><label style="width:auto">提供商</label><b>DeepSeek</b><span class=mini>'+esc(ai.base)+' · '+esc(ai.model)+'</span></div>'+keyBox+mk+how+'<div class=row2 style="justify-content:flex-end"><button class=p id=msave>完成</button></div></div></div>'}
+ const how='<details class=det><summary>它是怎么工作的(给开发看)</summary><pre>POST '+ai.base+'/chat/completions\nmodel: '+ai.model+'\nresponse_format: {"type":"json_object"}\n提示词含 "json" 与示例;低温度\n空内容自动重试一次\n只在你点击「整理成记录」时发送\n不发送笔记、文件或项目表</pre></details>';
+ if(modal=='first')return '<div class=mbg><div class=mdl><h3>第一次用 AI 整理,先确认三件事</h3><div class=mini style="margin-bottom:8px">下面这段话会发给 DeepSeek,让它拆成一条条记录。你随时可以在「⚙」里关闭。</div>'+keyBox+mk+'<div class=h>将发送的内容(共 '+txt.length+' 字)</div><pre>'+esc(shown)+'</pre>'+how+'<div class=row2 style="justify-content:flex-end"><button id=mno>取消</button><button class=p id=mok>允许并整理</button></div></div></div>';
+ return '<div class=mbg><div class=mdl><h3>AI 设置</h3><label class=row2 style="gap:6px"><input type=checkbox id=mon'+(ai.on?' checked':'')+' style="height:auto"> 启用「整理成记录」</label><div class=row2><label style="width:auto">提供商</label><b>DeepSeek</b><span class=mini>'+esc(ai.base)+' · '+esc(ai.model)+'</span></div>'+keyBox+mk+how+'<div class=row2 style="justify-content:flex-end"><button class=p id=msave>完成</button></div></div></div>'}
 function startAI(){const t=wk.text.trim();if(!t)return toast('先写几句这周做了什么,或点下面的示范');
  if(!ai.consent){modal='first';return render()}
- wk.stage='loading';render();setTimeout(()=>{wk.items=parseText(t);wk.aiNote='DeepSeek · 已发送 '+t.length+' 字'+(ai.mask?'(公司名已替换为代号)':'')+';没有发送任何笔记、文件或项目表。(演示:这里是本地规则模拟)';wk.stage='review';render()},900)}
+ ai.open=true;wk.loading=true;render();
+ setTimeout(()=>{const items=parseText(t);wk.items=wk.items.concat(items);wk.aiNote='DeepSeek · 已发送 '+t.length+' 字'+(ai.mask?'(公司名已替换为代号)':'')+';整理出 '+items.length+' 条,请到左侧确认。没有发送任何笔记、文件或项目表。(演示:这里是本地规则模拟)';wk.text='';wk.loading=false;render()},900)}
 function saveWeek2(){const rm=(wk.saved||[]).filter(x=>x.remove);
  if(wk.fail)return toast('<b>❌ 第 ③ 步失败(模拟)</b><br>✔ ① 写恢复日志<br>✔ ② 写周报<br>✖ ③ 写事件<br>→ 保留上一次成功内容;重启后按恢复日志回滚,你填的内容还在,无半途状态。',9000);
  let made=0;const fresh={};
  wk.items.forEach(it=>{let deal=it.deal,eng=it.eng;
   if(it.newName){if(fresh[it.newName]){deal=fresh[it.newName].deal;eng=fresh[it.newName].eng}else{deal='demo-n'+(deals.length+1);deals.push({id:deal,name:it.newName,company:null,folder:root+'新建-'+it.newName});eng='eng-'+deal;engs.push({id:eng,deal,fund:'主基金',stage:'线索',started:'2026-12-01'});fresh[it.newName]={deal,eng};made++}}
   eng=eng&&eng!='_none'?eng:null;
-  const o={uid:'ev-'+String(seq++).padStart(4,'0'),week:wk.week,deal,eng,type:it.type,text:it.text.trim(),author:wk.author};
+  const o={uid:'ev-'+String(seq++).padStart(4,'0'),week:wk.week,day:it.day||wk.focus,deal,eng,type:it.type,text:it.text.trim(),author:wk.author};
   if(it.actOn&&it.sug&&eng){const e=E_(eng),[k,v]=it.sug.act.split(':');o.type='决策';if(k=='out'){e.outcome=v;e.reason=it.reason.trim();delete e.stage;o.outcomeTo=v}else{e.stage=v;o.stageTo=v}}
   events.push(o)});
  rm.forEach(x=>{events=events.filter(e=>e.uid!=x.uid)});
- const n=wk.items.length;wk.items=[];wk.text='';wk.stage='input';wk.aiNote='';wk.saved=null;
- toast('<b>✅ 已保存</b><br>写入 1 篇周报 + '+n+' 条记录'+(made?'<br>新建了 '+made+' 个项目(线索)':'')+(rm.length?'<br>移除 '+rm.length+' 条':'')+'<br><small>项目时间线、超期状态已更新;可到「台账」或「文件结构」查看</small>',8000);render()}
+ const n=wk.items.length;wk.items=[];wk.text='';wk.aiNote='';wk.saved=null;
+ toast('<b>✅ 已保存</b><br>写入 1 篇周报 + '+n+' 条记录'+(made?'<br>新建了 '+made+' 个项目(线索)':'')+(rm.length?'<br>移除 '+rm.length+' 条':'')+'<br><small>日历、项目时间线与超期状态已更新</small>',8000);render()}
 
 // ===== 文件结构 =====
 function fsView(){const wkeys=[...new Set(events.map(e=>isoWeek(e.week)+'-'+e.author))].sort();
@@ -291,7 +337,7 @@ function audView(){const R=[
  return '<div class=bar><b>评审对照</b><small style="color:var(--faint)">Codex + Agy 评审 issue #1 的结论 → 这个原型怎么体现</small></div><table class=cmp><tr><th>评审发现</th><th>原型里的体现</th><th>去哪里看</th></tr>'+R.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td><td>'+esc(x[2])+'<br><a class=lk data-go="'+x[3]+'">前往 →</a></td></tr>').join('')+'</table>'}
 // ===== 渲染与事件 =====
 function render(){$('#today').textContent='demo today = 2026-12-01 · '+deals.length+' 项目 · '+engs.length+' 跟进 · '+events.length+' 事件';
- $('#main').innerHTML=tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():tab=='map'?mapView():audView();drawer();$('#modal').innerHTML=modalHTML()}
+ $('#main').className='main'+(tab=='wk'?' wide':'');$('#main').innerHTML=tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():tab=='map'?mapView():audView();drawer();$('#modal').innerHTML=modalHTML()}
 function go(t){tab=t;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==t));sel=null;form=null;render()}
 document.addEventListener('click',e=>{const t=e.target;
  const tt=t.closest('[data-t]');if(tt&&!t.dataset.bv)return go(tt.dataset.t); if(t.dataset.go)return go(t.dataset.go);
@@ -312,30 +358,36 @@ document.addEventListener('click',e=>{const t=e.target;
 
 document.addEventListener('click',e=>{const t=e.target,q=(sel)=>t.closest(sel);
  if(t.dataset.meta){wk.meta=!wk.meta;return render()}
+ if(q('[data-aitog]')){ai.open=!ai.open;return render()}
+ if(q('[data-calfold]')){wk.calOpen=!wk.calOpen;return render()}
+ const cc=q('[data-cal]');if(cc){wk.cal=cc.dataset.cal;wk.calOpen=true;return render()}
+ const wn=q('[data-wnav]');if(wn){setWeek(addDays(wk.week,7*+wn.dataset.wnav));return render()}
+ const mn=q('[data-mnav]');if(mn){let [Y,M]=wk.month.split('-').map(Number);M+=+mn.dataset.mnav;if(M<1){M=12;Y--}if(M>12){M=1;Y++}wk.month=Y+'-'+String(M).padStart(2,'0');return render()}
+ if(q('[data-today]')){setWeek(monday(TODAYS),TODAYS);wk.month=TODAYS.slice(0,7);return render()}
+ const dd=q('[data-day]');if(dd&&tab=='wk'){const d=dd.dataset.day,isWn=dd.classList.contains('wn');setWeek(monday(d),isWn?undefined:d);if(isWn)wk.focus=d;if(wk.cal=='month'&&!isWn)wk.month=d.slice(0,7);return render()}
  if(t.id=='gear'){modal='settings';return render()}
  if(t.id=='mno'){modal=null;return render()}
  if(t.id=='msave'){modal=null;return render()}
  if(t.id=='mok'){ai.consent=true;ai.key=($('#mkey')||{}).value||'';modal=null;return startAI()}
  if(t.id=='tour'){wk.text=EX[0].d;return startAI()}
- const ex=q('[data-ex]');if(ex){wk.text=EX[+ex.dataset.ex].d;return render()}
+ const ex=q('[data-ex]');if(ex){wk.text=EX[+ex.dataset.ex].d;ai.open=true;return render()}
  if(t.id=='aigo')return startAI();
- if(t.id=='manual'){wk.items=[blank()];wk.stage='review';return render()}
- if(t.id=='redo'){wk.stage='input';return render()}
  if(t.id=='addmore'){wk.items.push(blank());return render()}
- const cm=q('[data-common]');if(cm){wk.items.push(blank(cm.dataset.common));wk.stage='review';return render()}
+ const cm=q('[data-common]');if(cm){wk.items.push(blank(cm.dataset.common));return render()}
  if(t.dataset.todo){const ev0=events.find(x=>x.uid==t.dataset.u),it=blank(ev0.deal);it.eng=ev0.eng||it.eng;
-   if(t.dataset.todo=='done'){it.type='进展';it.text='已完成:'+ev0.text}else{it.type='待办';it.text=ev0.text}wk.items.push(it);wk.stage='review';return render()}
+   if(t.dataset.todo=='done'){it.type='进展';it.text='已完成:'+ev0.text}else{it.type='待办';it.text=ev0.text}wk.items.push(it);return render()}
  if(t.dataset.ty){wk.items[+t.dataset.i].type=t.dataset.ty;return render()}
- if(t.dataset.rmi!==undefined){wk.items.splice(+t.dataset.rmi,1);if(!wk.items.length)wk.stage='input';return render()}
+ if(t.dataset.rmi!==undefined){wk.items.splice(+t.dataset.rmi,1);return render()}
  if(t.dataset.rms!==undefined){wk.saved[+t.dataset.rms].remove=!wk.saved[+t.dataset.rms].remove;return render()}
  if(t.id=='save2'&&!t.disabled)return saveWeek2()});
 document.addEventListener('input',e=>{const t=e.target;
  if(t.id=='wtx')wk.text=t.value; if(t.classList.contains('it-tx'))wk.items[+t.dataset.i].text=t.value; if(t.classList.contains('it-rs'))wk.items[+t.dataset.i].reason=t.value});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.id=='og'){mapOnly=t.checked;return render()}
- if(t.id=='wkd'){wk.week=t.value;wk.saved=null;return render()} if(t.id=='au'){wk.author=t.value;wk.saved=null;return render()}
+ if(t.id=='au'){wk.author=t.value;wk.saved=null;return render()}
  if(t.id=='fl')wk.fail=t.checked; if(t.id=='mmask'){ai.mask=t.checked;return render()} if(t.id=='mon'){ai.on=t.checked}
  if(t.id=='mkey')ai.key=t.value;
+ if(t.classList.contains('it-dy')){wk.items[+t.dataset.i].day=t.value;return render()}
  if(t.classList.contains('it-co')){const it=wk.items[+t.dataset.i];if(t.value=='_n')return;it.deal=t.value||null;it.newName=null;it.sug=null;it.actOn=false;const A=it.deal?cand(it.deal):[];it.eng=A.length==1?A[0].id:'';return render()}
  if(t.classList.contains('it-en')){wk.items[+t.dataset.i].eng=t.value;return render()}
  if(t.classList.contains('it-sg')){wk.items[+t.dataset.i].actOn=t.checked;return render()}
