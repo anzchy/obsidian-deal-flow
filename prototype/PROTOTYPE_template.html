@@ -1,35 +1,50 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PROTOTYPE · Obsidian 项目台账插件(示例数据,可丢弃)</title>
 <style>
-:root{--bg:#1e1e22;--bg2:#26262b;--bg3:#2e2e34;--fg:#dcdcdf;--mut:#8b8b94;--bd:#3a3a42;--acc:#8b6cef;--ok:#4caf7d;--warn:#e0a030;--bad:#e05a5a}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 -apple-system,"PingFang SC",sans-serif;height:100vh;display:flex;flex-direction:column}
-.banner{background:#4a3a10;color:#f0d890;padding:4px 12px;font-size:12px}
-.top{display:flex;align-items:center;border-bottom:1px solid var(--bd);background:var(--bg2);padding:0 8px}
-.tab{padding:9px 14px;cursor:pointer;color:var(--mut);border-bottom:2px solid transparent}.tab.on{color:var(--fg);border-color:var(--acc)}
-.top .sp{flex:1}.top small{color:var(--mut);padding-right:8px}
-.body{flex:1;display:flex;min-height:0}.main{flex:1;overflow:auto;padding:14px 18px}
-.side{width:370px;border-left:1px solid var(--bd);background:var(--bg2);overflow:auto;padding:14px;display:none}.side.open{display:block}
-button,select,input,textarea{background:var(--bg3);color:var(--fg);border:1px solid var(--bd);border-radius:5px;padding:4px 9px;font:inherit}
-button{cursor:pointer}button:hover{border-color:var(--acc)}button.p{background:var(--acc);border-color:var(--acc);color:#fff}
-textarea{width:100%;min-height:54px}input{max-width:100%}
-.bar{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}.bar .sp{flex:1}
-table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--bd);padding:6px 8px;text-align:left;vertical-align:top}th{color:var(--mut);font-weight:500;position:sticky;top:0;background:var(--bg)}
-tr.row{cursor:pointer}tr.row:hover{background:var(--bg2)}
-.pill{display:inline-block;padding:0 8px;border-radius:9px;font-size:11px;background:var(--bg3)}
-.s-线索,.s-初聊{background:#33333b}.s-深入{background:#2d3b55}.s-立项{background:#3a3560}.s-尽调{background:#4a3560}.s-投决{background:#5a3a55}.s-已投{background:#1f4a35}.s-放弃{background:#4a2a2a;color:#d99}
+:root{color-scheme:light dark;--text:#1f1f23;--muted:#6b6b73;--faint:#9a9aa2;--bg:#fbfbfc;--surface:#f3f3f5;--field:#ebebee;--hover:#ededf0;--border:#e2e2e6;--accent:#202020;--on-accent:#fff;--ok:#2fb67c;--warn:#d9a13b;--bad:#d6564f;--r-card:16px;--r-field:8px}
+@media(prefers-color-scheme:dark){:root{--text:#e8e8ea;--muted:#9a9aa3;--faint:#6f6f78;--bg:#1b1b1e;--surface:#232327;--field:#2b2b30;--hover:#2e2e34;--border:#34343a;--accent:#ededed;--on-accent:#171717}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.55 -apple-system,"PingFang SC","Helvetica Neue",sans-serif;height:100vh;display:flex;flex-direction:column;font-variant-numeric:tabular-nums}
+.banner{color:var(--faint);padding:6px 24px;font-size:11px;border-bottom:1px solid var(--border)}.banner b{color:var(--muted);font-weight:600}
+.top{display:flex;align-items:center;height:48px;padding:0 24px;gap:4px;border-bottom:1px solid var(--border)}
+.tab{padding:5px 14px;border-radius:999px;cursor:pointer;color:var(--muted);font-weight:500}.tab:hover{background:var(--hover);color:var(--text)}.tab.on{background:var(--accent);color:var(--on-accent)}
+.top .sp{flex:1}.top small{color:var(--faint);font-size:11px}
+.body{flex:1;display:flex;min-height:0}.main{flex:1;overflow:auto;padding:24px;max-width:1080px;margin:0 auto;width:100%}
+.side{width:380px;border-left:1px solid var(--border);background:var(--bg);overflow:auto;padding:22px 20px;display:none}.side.open{display:block;animation:in .16s ease-out}
+@keyframes in{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.side.open{animation:none}}
+.side h3{font-size:22px;font-weight:600;margin:0 0 6px;letter-spacing:-.01em}
+button,select,input,textarea{background:var(--field);color:var(--text);border:1px solid transparent;border-radius:var(--r-field);padding:0 11px;height:32px;font:inherit;outline:none}
+textarea{height:auto;padding:9px 11px;width:100%;min-height:64px;resize:vertical}
+button{cursor:pointer;font-weight:500}button:hover{background:var(--hover);border-color:var(--border)}button.p{background:var(--accent);color:var(--on-accent)}button.p:hover{opacity:.88;border-color:transparent}
+input:focus,select:focus,textarea:focus{box-shadow:0 0 0 2px var(--border);border-color:var(--faint)}
+.bar{display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap;min-height:34px}.bar b{font-size:15px;font-weight:600}.bar .sp{flex:1}.bar label{color:var(--muted)}
+table{border-collapse:collapse;width:100%}th{color:var(--faint);font-weight:500;font-size:12px;text-align:left;padding:0 10px 8px;border-bottom:1px solid var(--border)}td{padding:10px;border-bottom:1px solid var(--border);vertical-align:middle}
+tr.row{cursor:pointer}tr.row:hover td{background:var(--hover)}td:first-child{font-weight:500}
+.pill{display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 9px;border-radius:999px;font-size:11px;background:var(--field);color:var(--muted);white-space:nowrap}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;border:1.5px solid var(--faint)}
+.s-线索::before,.s-初聊::before{background:transparent;border-color:var(--faint)}
+.s-深入::before{background:linear-gradient(90deg,var(--muted) 50%,transparent 50%);border-color:var(--muted)}
+.s-立项::before{background:var(--muted);border-color:var(--muted)}.s-尽调::before{background:var(--text);border-color:var(--text);opacity:.7}.s-投决::before{background:var(--text);border-color:var(--text)}
+.s-已投{color:var(--text)}.s-已投::before{background:var(--ok);border-color:var(--ok)}.s-放弃{color:var(--faint);text-decoration:line-through}.s-放弃::before{border-color:var(--bad);background:transparent}
+.pill:not([class*=" s-"])::before{display:none}.pill:not([class*=" s-"]){background:transparent;border:1px solid var(--border);height:18px;padding:0 7px}
 .stale{color:var(--bad)}.ok{color:var(--ok)}
-.board{display:flex;gap:10px;align-items:flex-start;overflow:auto}.col{min-width:170px;width:170px;background:var(--bg2);border-radius:8px;padding:8px}
-.col h4{margin:0 0 6px;font-size:12px;color:var(--mut)}.card{background:var(--bg3);border:1px solid var(--bd);border-radius:6px;padding:6px 8px;margin:5px 0;cursor:pointer}.card:hover{border-color:var(--acc)}.card small{color:var(--mut);display:block}
-pre{background:#16161a;border:1px solid var(--bd);border-radius:6px;padding:8px;overflow:auto;font-size:12px;color:#b9c4d8;white-space:pre-wrap}
-.cat{margin:0 0 16px}.cat h3{margin:0 0 6px;font-size:13px}.chips{display:flex;flex-wrap:wrap;gap:6px}
-.co{padding:3px 10px;border-radius:6px;background:var(--bg2);border:1px solid var(--bd);cursor:pointer}.co.tr{border-color:var(--ok);box-shadow:inset 3px 0 var(--ok)}.co.tr.st{border-color:var(--bad);box-shadow:inset 3px 0 var(--bad)}.co:hover{border-color:var(--acc)}
-.ent{border-left:3px solid var(--acc);padding:2px 8px;margin:6px 0}.ent small{color:var(--mut)}
-.h{color:var(--mut);font-size:12px;margin:12px 0 4px}.row2{display:flex;gap:8px;margin:6px 0;align-items:center}.row2>label{width:62px;color:var(--mut)}
-.fsr{padding:2px 6px;border-radius:4px;white-space:nowrap}.fsr[data-fs]{cursor:pointer}.fsr[data-fs]:hover{background:var(--bg3)}.fsb{color:#b9a6ff}.fsn{color:var(--mut);font-size:11px;margin-left:6px}.fstree{background:var(--bg2);border:1px solid var(--bd);border-radius:8px;padding:8px}
-.toast{position:fixed;right:16px;bottom:16px;background:#111;border:1px solid var(--acc);border-radius:8px;padding:10px 14px;max-width:420px;display:none;z-index:9}
-a.lk{color:var(--acc);cursor:pointer;text-decoration:underline}
+.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(200px,1fr);gap:14px;overflow:auto;align-items:start}
+.col h4{margin:0 0 8px;font-size:12px;font-weight:500;color:var(--faint)}.col{min-width:0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin:0 0 8px;cursor:pointer;font-weight:500;transition:border-color .12s}.card:hover{border-color:var(--faint)}.card small{color:var(--faint);display:block;font-weight:400;margin-top:2px}
+pre{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px;overflow:auto;font:12px/1.6 ui-monospace,Menlo,monospace;color:var(--muted);white-space:pre-wrap;margin:6px 0}
+.cat{margin:0 0 22px}.cat h3{margin:0 0 10px;font-size:13px;font-weight:600}.cat h3 span{color:var(--faint);font-weight:400;margin-left:4px}.chips{display:flex;flex-wrap:wrap;gap:8px}
+.co{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;background:var(--surface);border:1px solid var(--border);cursor:pointer;transition:border-color .12s}.co:hover{border-color:var(--faint)}
+.co.tr{background:var(--field);color:var(--text);font-weight:500}.co.tr::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ok)}.co.tr.st::before{background:var(--bad)}
+.ent{position:relative;padding:2px 0 12px 16px;margin:0;border-left:1px solid var(--border)}.ent::before{content:"";position:absolute;left:-4px;top:6px;width:7px;height:7px;border-radius:50%;background:var(--bg);border:1.5px solid var(--muted)}.ent small{color:var(--faint);font-size:11px}
+.h{color:var(--faint);font-size:12px;font-weight:500;margin:20px 0 8px}
+.row2{display:flex;gap:8px;margin:8px 0;align-items:center;flex-wrap:wrap}.row2>label{width:56px;color:var(--faint);font-size:12px}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px 16px;max-width:420px;display:none;z-index:9;box-shadow:0 8px 28px rgba(0,0,0,.18)}
+a.lk{color:var(--text);cursor:pointer;text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:3px}a.lk:hover{text-decoration-color:var(--text)}
+code{font:12px ui-monospace,Menlo,monospace;background:var(--field);padding:1px 5px;border-radius:5px}
+.fsr{padding:3px 8px;border-radius:6px;white-space:nowrap}.fsr[data-fs]{cursor:pointer}.fsr[data-fs]:hover{background:var(--hover)}.fsb{color:var(--text);font-weight:500}.fsn{color:var(--faint);font-size:11px;margin-left:8px}
+.fstree{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);padding:12px}
 </style><body>
-<div class=banner>PROTOTYPE · 一次性原型,回答「Obsidian 插件形态顺不顺手」。全部状态/周报/路径均为<b>虚构示例</b>,图谱公司来自 embodied-ai.csv,但"跟进状态"是假的。Finder 按钮在这里只做模拟。</div>
+<div class=banner>PROTOTYPE · 一次性原型 · 全部状态、周报、路径均为<b>虚构示例</b>(图谱公司来自 embodied-ai.csv,跟进状态是假的) · Finder 按钮仅模拟</div>
 <div class=top><div class="tab on" data-t=base>台账 (Base)</div><div class=tab data-t=wk>周报</div><div class=tab data-t=map>图谱</div><div class=tab data-t=fs>文件结构</div><div class=sp></div><small id=today></small></div>
 <div class=body><div class=main id=main></div><div class=side id=side></div></div>
 <div class=toast id=toast></div>
@@ -62,11 +77,11 @@ function finder(id){const d=D_(id);toast('📂 <b>模拟:在 Finder 中打开</b
 // ---- 台账 ----
 function baseView(){
  const stale=d=>!['已投','放弃'].includes(d.stage)&&(last(d.id)==null||days(last(d.id))>30);
- let h='<div class=bar><b>deals.base</b><select id=vsel><option value=table>表格视图</option><option value=board>看板(按阶段)</option><option value=stale>超期未动(>30天)</option></select><span class=sp></span><button id=nd class=p>＋ 新项目</button></div>';
+ let h='<div class=bar><b>项目</b><select id=vsel><option value=table>表格视图</option><option value=board>看板(按阶段)</option><option value=stale>超期未动(>30天)</option></select><span class=sp></span><button id=nd class=p>＋ 新项目</button></div>';
  h=h.replace('value='+view+'>','value='+view+' selected>');
  let L=deals.slice(); if(view=='stale')L=L.filter(stale);
  if(view=='board'){h+='<div class=board>'+STAGES.map(s=>'<div class=col><h4>'+s+' ('+L.filter(d=>d.stage==s).length+')</h4>'+L.filter(d=>d.stage==s).map(d=>'<div class=card data-id="'+d.id+'">'+esc(d.name)+'<small>'+esc(d.owner)+' · '+(last(d.id)?days(last(d.id))+'天前':'无记录')+'</small></div>').join('')+'</div>').join('')+'</div>'}
- else{h+='<table><tr><th>项目</th><th>阶段</th><th>负责人</th><th>最近一次(自动)</th><th>下一步</th><th>周报数</th><th>文件夹</th></tr>'+L.map(d=>'<tr class=row data-id="'+d.id+'"><td>'+esc(d.name)+(d.company?' <span class=pill>图谱</span>':'')+'</td><td><span class="pill s-'+d.stage+'">'+d.stage+'</span></td><td>'+esc(d.owner)+'</td><td class="'+(stale(d)?'stale':'')+'">'+(last(d.id)?last(d.id)+' ('+days(last(d.id))+'天)':'—')+'</td><td>'+esc(d.next)+'<br><small style="color:var(--mut)">'+esc(d.nextDate)+'</small></td><td>'+ents(d.id).length+'</td><td><button data-f="'+d.id+'">打开 Finder</button></td></tr>').join('')+'</table>'}
+ else{h+='<table><tr><th>项目</th><th>阶段</th><th>负责人</th><th>最近一次(自动)</th><th>下一步</th><th>周报数</th><th>文件夹</th></tr>'+L.map(d=>'<tr class=row data-id="'+d.id+'"><td>'+esc(d.name)+(d.company?' <span class=pill>图谱</span>':'')+'</td><td><span class="pill s-'+d.stage+'">'+d.stage+'</span></td><td>'+esc(d.owner)+'</td><td class="'+(stale(d)?'stale':'')+'">'+(last(d.id)?last(d.id)+' ('+days(last(d.id))+'天)':'—')+'</td><td>'+esc(d.next)+'<br><small style="color:var(--faint)">'+esc(d.nextDate)+'</small></td><td>'+ents(d.id).length+'</td><td><button data-f="'+d.id+'">打开 Finder</button></td></tr>').join('')+'</table>'}
  h+='<div class=h>这个视图在真实插件里由一份 Base 文件定义(Obsidian Bases 的属性来自每个项目笔记的 frontmatter):</div><pre>filters: file.hasTag("deal")\nproperties: stage, owner, last_touch (formula), next_action, next_date, folder\nviews:\n  - type: table   name: 全部项目\n  - type: board   groupBy: stage\n  - type: table   name: 超期未动  filter: stage not in [已投,放弃] and today() - last_touch > 30d</pre>';
  return h}
 // ---- 周报 ----
@@ -82,21 +97,21 @@ function wkView(){
 function mdPrev(){ $('#md').textContent=draft.length?'# 2026-W49 周报\n\n'+draft.map(e=>'## [['+e.deal+']] '+D_(e.deal).name+'\n- '+e.type+': '+e.text+(e.stage?'\n- stage → '+e.stage:'')).join('\n\n'):'(空)'}
 // ---- 图谱 ----
 function mapView(){
- let h='<div class=bar><b>具身智能产业图谱</b><label><input type=checkbox id=og '+(onlyGraph?'checked':'')+'> 只看已跟进</label><span class=sp></span><small style="color:var(--mut)">绿边=已在台账 · 红边=超期未动 · 点公司看状态/周报</small></div>';
+ let h='<div class=bar><b>具身智能产业图谱</b><label><input type=checkbox id=og '+(onlyGraph?'checked':'')+'> 只看已跟进</label><span class=sp></span><small style="color:var(--faint)">绿边=已在台账 · 红边=超期未动 · 点公司看状态/周报</small></div>';
  cats.forEach(c=>{const L=D.companies.filter(x=>x.cat==c&&(!onlyGraph||coDeal(x.name)));if(!L.length)return;
-  h+='<div class=cat><h3>'+c+' <span style="color:var(--mut)">'+L.length+'</span></h3><div class=chips>'+L.map(x=>{const d=coDeal(x.name);const st=d&&!['已投','放弃'].includes(d.stage)&&(!last(d.id)||days(last(d.id))>30);return '<span class="co'+(d?' tr':'')+(st?' st':'')+'" data-co="'+esc(x.name)+'">'+esc(x.name)+(d?' · '+d.stage:'')+'</span>'}).join('')+'</div></div>'});
+  h+='<div class=cat><h3>'+c+' <span style="color:var(--faint)">'+L.length+'</span></h3><div class=chips>'+L.map(x=>{const d=coDeal(x.name);const st=d&&!['已投','放弃'].includes(d.stage)&&(!last(d.id)||days(last(d.id))>30);return '<span class="co'+(d?' tr':'')+(st?' st':'')+'" data-co="'+esc(x.name)+'">'+esc(x.name)+(d?' · '+d.stage:'')+'</span>'}).join('')+'</div></div>'});
  return h}
 // ---- 抽屉 ----
 function drawer(){const s=$('#side');if(!sel){s.classList.remove('open');return}s.classList.add('open');
  if(sel.co){const c=D.companies.find(x=>x.name==sel.co),d=coDeal(c.name);
-  let h='<h3>'+esc(c.name)+'</h3><div style="color:var(--mut)">'+esc(c.cat)+' · '+esc(c.city)+' · '+esc(c.rd)+(c.code?' · '+esc(c.code):'')+'</div><p>'+esc(c.intro)+'…</p>';
+  let h='<h3>'+esc(c.name)+'</h3><div style="color:var(--faint)">'+esc(c.cat)+' · '+esc(c.city)+' · '+esc(c.rd)+(c.code?' · '+esc(c.code):'')+'</div><p>'+esc(c.intro)+'…</p>';
   if(d){h+='<div class=h>台账状态</div><div><span class="pill s-'+d.stage+'">'+d.stage+'</span> '+esc(d.owner)+' · 下一步:'+esc(d.next)+'</div><p><a class=lk data-id="'+d.id+'">打开项目详情 →</a></p>'}
   else h+='<div class=h>台账状态</div><div>未跟进</div><p><button id=mk class=p>＋ 加入台账(线索)</button></p>';
   return s.innerHTML=h+'<p><button id=cl>关闭</button></p>'}
- const d=D_(sel.id);let h='<h3>'+esc(d.name)+' <small style="color:var(--mut)">'+d.id+'</small></h3>';
+ const d=D_(sel.id);let h='<h3>'+esc(d.name)+' <small style="color:var(--faint)">'+d.id+'</small></h3>';
  h+='<div class=row2><label>阶段</label><select id=dst>'+STAGES.map(s=>'<option'+(s==d.stage?' selected':'')+'>'+s+'</option>').join('')+'</select></div>';
  h+='<div class=row2><label>下一步</label><input id=dnx value="'+esc(d.next)+'"></div><div class=row2><label>日期</label><input type=date id=dnd value="'+d.nextDate+'"></div>';
- h+='<div class=row2><label>文件夹</label><button id=ff class=p>在 Finder 中打开</button></div><div style="color:var(--mut);font-size:12px">'+esc(d.folder)+'</div>';
+ h+='<div class=row2><label>文件夹</label><button id=ff class=p>在 Finder 中打开</button></div><div style="color:var(--faint);font-size:12px">'+esc(d.folder)+'</div>';
  if(d.company)h+='<div class=h>图谱</div><div>'+esc(d.company)+' — <a class=lk data-gotomap=1>在图谱中查看</a></div>';
  h+='<div class=h>周报时间线('+ents(d.id).length+')</div>'+(ents(d.id).map(e=>'<div class=ent><small>'+e.week+' · '+e.type+'</small><br>'+esc(e.text)+'</div>').join('')||'<i>暂无</i>');
  s.innerHTML=h+'<p><button id=cl>关闭</button></p>'}
@@ -126,7 +141,7 @@ function fsView(){
   else if(k[0]=='p'){const x=D_(k.slice(2));d='<div class=h>项目笔记(frontmatter 即 Base 的属性)</div><pre>'+esc('---\ndeal_id: '+x.id+'\nstage: '+x.stage+'\nowner: '+x.owner+'\nnext_action: '+x.next+'\nnext_date: '+x.nextDate+'\nfolder: '+x.folder+'\ntags: [deal]\n---\n# '+x.name+'\n\n![[事件.base#该项目时间线]]')+'</pre>'}
   else if(k[0]=='w'){const w=k.slice(2),L=entries.filter(e=>e.week==w);d='<div class=h>周报笔记:你读和写的原文</div><pre>'+esc('---\nweek: '+w+'\nauthor: 成勇\n---\n# '+w+' 周报\n\n'+L.map(e=>'## [['+e.deal+']] '+D_(e.deal).name+'\n- '+e.type+': '+e.text).join('\n\n'))+'</pre>'}
   else if(k[0]=='e'){const e=entries.find(x=>x.id==+k.slice(2));d='<div class=h>事件笔记:插件由周报自动拆出,Base 靠 deal 属性聚合</div><pre>'+esc('---\nevent_id: ev-'+e.id+'\ndeal: '+e.deal+'\ntype: '+e.type+'\nweek: '+e.week+'\nsource: "[['+e.week+']]"\n---\n'+e.text+'\n\n来源周报:[['+e.week+']]')+'</pre>'}}
- return '<div class=bar><b>文件结构</b><small style="color:var(--mut)">在周报页保存一条,回到这里会看到新增的周报/事件文件</small></div><div style="display:flex;gap:18px"><div style="flex:1;min-width:0">'+t+'</div><div style="flex:1;min-width:0">'+d+'<div class=h>数据流</div><pre>周报表单 ──保存──▶ 周报/2026-W49.md   (原文,每周1篇)\n            └──拆分──▶ 事件/…/事件-deal-日期-id.md (每条1篇)\n项目.base  ◀─ 项目/*.md\n周报.base  ◀─ 周报/*.md\n事件.base  ◀─ 事件/**/*.md  (按 deal 过滤 = 项目时间线)</pre></div></div>'}
+ return '<div class=bar><b>文件结构</b><small style="color:var(--faint)">在周报页保存一条,回到这里会看到新增的周报/事件文件</small></div><div style="display:flex;gap:18px"><div style="flex:1;min-width:0">'+t+'</div><div style="flex:1;min-width:0">'+d+'<div class=h>数据流</div><pre>周报表单 ──保存──▶ 周报/2026-W49.md   (原文,每周1篇)\n            └──拆分──▶ 事件/…/事件-deal-日期-id.md (每条1篇)\n项目.base  ◀─ 项目/*.md\n周报.base  ◀─ 周报/*.md\n事件.base  ◀─ 事件/**/*.md  (按 deal 过滤 = 项目时间线)</pre></div></div>'}
 // ---- 渲染+事件 ----
 function render(){$('#today').textContent='demo today = 2026-12-01 · '+deals.length+' 个项目 · '+entries.length+' 条周报';
  $('#main').innerHTML=tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():mapView();if(tab=='wk')mdPrev();drawer()}
