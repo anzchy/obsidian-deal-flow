@@ -5,6 +5,15 @@ Obsidian 插件:把投资例会/周报与项目台账连成一条时间线(Base 
 
 > 本仓库为私有仓库。不要把真实项目名、LP、金额写入代码、测试、issue 或 prototype;一律使用虚构示例数据。
 
+## Project docs
+
+- `GLOSSARY.md` — 领域术语,写代码、测试、issue 时用这里的词。
+- `docs/adr/` — 决策记录(ADR-0001 项目与跟进模型、0002 跟进为独立笔记、0003 按旅程切片)。
+- `docs/feature-ledger.md` — **功能账簿**:每项能力的状态、验证与验收。改变用户可见行为的那次提交,同时改它的那一行;状态升级不得改写「怎么确认」。
+- `docs/journeys.md` — **用户旅程**与切片顺序;J1 + J2 是骨架。
+- `docs/validation/` — 真机验证记录(`Shipped` 的前提)。
+- `DESIGN.md` — 视觉与组件规范。
+
 ## Agent skills
 
 ### Issue tracker
