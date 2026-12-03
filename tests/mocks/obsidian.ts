@@ -32,9 +32,9 @@ export class FakeEl {
   constructor(tag = 'div') { this.tag = tag; }
   empty(): void { this.children = []; }
   setText(t: string): void { this.text = t; }
-  createEl(tag: string, o: { text?: string; cls?: string; type?: string; placeholder?: string } = {}): FakeEl {
+  createEl(tag: string, o: { text?: string; cls?: string; type?: string; placeholder?: string; value?: string } = {}): FakeEl {
     const e = new FakeEl(tag);
-    e.text = o.text ?? ''; e.cls = o.cls ?? '';
+    e.text = o.text ?? ''; e.cls = o.cls ?? ''; e.value = o.value ?? '';
     if (o.type) e.attrs.type = o.type;
     if (o.placeholder) e.attrs.placeholder = o.placeholder;
     this.children.push(e); return e;

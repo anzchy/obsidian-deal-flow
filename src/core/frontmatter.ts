@@ -83,12 +83,40 @@ function fmtScalar(v: Scalar): string {
   return needsQuote(v) ? JSON.stringify(v) : v;
 }
 
+function fmtLine(k: string, v: Value): string {
+  if (Array.isArray(v)) return `${k}: [${v.map(fmtScalar).join(', ')}]`;
+  return v === null ? `${k}:` : `${k}: ${fmtScalar(v)}`;
+}
+
 export function serializeFrontmatter(data: Frontmatter): string {
-  const lines = ['---'];
-  for (const [k, v] of Object.entries(data)) {
-    if (Array.isArray(v)) lines.push(`${k}: [${v.map(fmtScalar).join(', ')}]`);
-    else lines.push(v === null ? `${k}:` : `${k}: ${fmtScalar(v)}`);
+  return ['---', ...Object.entries(data).map(([k, v]) => fmtLine(k, v)), '---', ''].join('\n');
+}
+
+/**
+ * 只替换(或追加)一个属性,frontmatter 里其余的字节原样保留(含注释、嵌套结构)。
+ * 用于修改用户可能手改过的笔记:绝不重新序列化整块 frontmatter。
+ */
+export function setFrontmatterKey(content: string, key: string, value: Value): string {
+  const crlf = content.includes('\r\n');
+  const text = crlf ? content.replace(/\r\n/g, '\n') : content;
+  const line = fmtLine(key, value);
+  const end = text.startsWith('---\n') ? text.indexOf('\n---', 3) : -1;
+  let out: string;
+  if (end === -1) {
+    out = `---\n${line}\n---\n${text}`;
+  } else {
+    const block = text.slice(4, end);
+    const rest = text.slice(end);
+    const lines = block === '' ? [] : block.split('\n');
+    const re = new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:(\\s|$)`);
+    const idx = lines.findIndex(l => re.test(l));
+    if (idx === -1) lines.push(line);
+    else {
+      let j = idx + 1;
+      while (j < lines.length && /^(\s+\S|-\s)/.test(lines[j] ?? '')) j++;
+      lines.splice(idx, j - idx, line);
+    }
+    out = `---\n${lines.join('\n')}${rest}`;
   }
-  lines.push('---', '');
-  return lines.join('\n');
+  return crlf ? out.replace(/\n/g, '\r\n') : out;
 }
