@@ -1,0 +1,12 @@
+filters:
+  and:
+    - file.inFolder("事件")
+    - 'deal_id == this.file.name'
+views:
+  - type: table
+    name: 时间线
+    order:
+      - file.name
+      - note.day
+      - note.type
+      - note.engagement_id

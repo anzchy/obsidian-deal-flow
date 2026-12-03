@@ -1,0 +1,10 @@
+filters:
+  and:
+    - file.hasTag("deal")
+views:
+  - type: table
+    name: 项目
+    order:
+      - file.name
+      - note.name
+      - note.default_folder

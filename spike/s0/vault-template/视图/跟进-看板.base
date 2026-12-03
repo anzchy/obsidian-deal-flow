@@ -1,0 +1,24 @@
+filters:
+  and:
+    - file.inFolder("跟进")
+formulas:
+  stage_ro: 'stage'
+views:
+  - type: kanban
+    name: 看板·按 stage 属性分组(可拖拽?)
+    groupBy:
+      property: note.stage
+      direction: ASC
+  - type: kanban
+    name: 看板·按公式分组(应不可拖拽)
+    groupBy:
+      property: formula.stage_ro
+      direction: ASC
+  - type: table
+    name: 表格·读取扁平属性
+    order:
+      - file.name
+      - note.deal_id
+      - note.fund_id
+      - note.stage
+      - note.outcome

@@ -1,0 +1,9 @@
+{
+  "id": "deal-flow-spike",
+  "name": "Deal Flow Spike (S0)",
+  "version": "0.0.1",
+  "minAppVersion": "1.14.4",
+  "description": "一次性验证:Base 内嵌过滤、看板、openPath、密钥存储、元数据缓存。验证完即删除。",
+  "author": "spike",
+  "isDesktopOnly": true
+}
