@@ -5,9 +5,9 @@ import type { Row, SavePlan } from '../../src/core/reports';
 
 const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }];
 const tick = () => new Promise(r => setTimeout(r, 0));
-const open = (saved: Row[][], preview?: (r: Row[]) => Promise<SavePlan>) => {
+const open = (saved: Row[][], preview?: (r: Row[], a: string) => Promise<SavePlan>, authors: string[] = []) => {
   const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',
-    preview ?? (async () => ({ add: [], keep: [], remove: [], files: [] })), async r => { saved.push(r); });
+    preview ?? (async () => ({ add: [], keep: [], remove: [], files: [] })), async (r, a) => { saved.push(r); authors.push(a); });
   m.open();
   const el = () => (m as unknown as { contentEl: FakeEl }).contentEl;
   const row = () => el().find('div', 'deal-flow-rows')!.children[0]!;
@@ -38,6 +38,16 @@ describe('ReportModal', () => {
     const { el } = open([], async () => ({ add: [{ id: 'ev-1', dealName: '甲', type: '进展', text: 'x', day: '2026-12-03' }], keep: [], remove: [], files: ['事件/ev-1.md', '周报/2026-W49-作者甲.md'] }));
     el().find('button', 'preview')!.fire('click'); await tick();
     expect(el().find('div', 'deal-flow-plan')!.children[0]!.text).toContain('将新增 1 条');
+  });
+  it('passes the author the user typed, so two people in one vault never share a file', async () => {
+    const saved: Row[][] = []; const authors: string[] = [];
+    const { el, row } = open(saved, undefined, authors);
+    expect(el().find('input', 'author')!.value).toBe('作者甲');
+    el().find('input', 'author')!.value = '作者乙'; el().find('input', 'author')!.fire('input');
+    row().find('select', 'deal')!.value = 'd-1'; row().find('select', 'deal')!.fire('change');
+    row().find('input', 'text')!.value = 'x'; row().find('input', 'text')!.fire('input');
+    el().find('button', 'save')!.fire('click'); await tick();
+    expect(authors).toEqual(['作者乙']);
   });
   it('can add and delete rows', () => {
     const { el, row } = open([]);

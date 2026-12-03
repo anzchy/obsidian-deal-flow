@@ -74,3 +74,26 @@ describe('buildSave', () => {
     expect(r.plan).toEqual({ add: [expect.objectContaining({ id: 'ev-11111111', dealName: '示例项目甲' })], keep: [], remove: [], files: r.writes.map(w => w.path) });
   });
 });
+
+describe('strict dates and collisions (audit fixes)', () => {
+  it('rejects calendar-impossible and malformed dates', () => {
+    for (const day of ['2026-11-31', '2026-12-00', '2026-12-03abc', '12/03/2026', '']) {
+      expect(validateRows(vault(), [row({ day })], '2026-11-30')[0]![0]).toBe('日期无效');
+    }
+  });
+  it('accepts exactly the seven days of the week', () => {
+    for (const day of ['2026-11-30', '2026-12-06']) expect(validateRows(vault(), [row({ day })], '2026-11-30')).toEqual([[]]);
+    expect(validateRows(vault(), [row({ day: '2026-12-07' })], '2026-11-30')[0]).toEqual(['日期不在这一周']);
+  });
+  it('turns a malformed week into a ReportError, not an uncaught RangeError', () => {
+    expect(() => buildSave(vault(), { author: '作者甲', week: '不是日期', rows: [row()] }, rng('11111111'))).toThrowError(ReportError);
+  });
+  it('avoids an event id whose file already exists even if its frontmatter has no event_id', () => {
+    const v = vault({ '事件/ev-11111111.md': '用户随手建的文件' });
+    expect(buildSave(v, { ...base, rows: [row()] }, rng('11111111', '22222222')).plan.add[0]!.id).toBe('ev-22222222');
+  });
+  it('detects an existing report whose name differs only by letter case', () => {
+    const v = vault({ '周报/2026-w49-作者甲.md': '---\n---\n' });
+    expect(() => buildSave(v, { ...base, rows: [row()] }, rng('11111111'))).toThrowError(ReportError);
+  });
+});

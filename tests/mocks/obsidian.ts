@@ -23,11 +23,14 @@ export class Plugin {
   commands: Command[] = [];
   constructor(public app: unknown, public manifest: unknown) {}
   addCommand(c: Command): Command { this.commands.push(c); return c; }
+  private data: unknown = null;
+  async loadData(): Promise<unknown> { return this.data; }
+  async saveData(d: unknown): Promise<void> { this.data = d; }
   async onload(): Promise<void> {}
 }
 
 export class FakeEl {
-  tag: string; text = ''; value = ''; cls = ''; attrs: Record<string, string> = {};
+  tag: string; text = ''; value = ''; cls = ''; disabled = false; attrs: Record<string, string> = {};
   children: FakeEl[] = []; private handlers: Record<string, Array<(e: unknown) => void>> = {};
   constructor(tag = 'div') { this.tag = tag; }
   empty(): void { this.children = []; }
@@ -48,8 +51,9 @@ export class FakeEl {
 }
 
 export class Modal {
+  static instances: Modal[] = [];
   contentEl = new FakeEl('div'); opened = false;
-  constructor(public app: unknown) {}
+  constructor(public app: unknown) { Modal.instances.push(this); }
   open(): void { this.opened = true; this.onOpen(); }
   close(): void { this.opened = false; this.onClose(); }
   onOpen(): void {}

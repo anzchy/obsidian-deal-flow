@@ -7,15 +7,16 @@ import { addDays } from '../core/weeks';
 export class ReportModal extends Modal {
   private rows: Row[];
   private plan: SavePlan | null = null;
+  private busy = false;
 
   constructor(
     app: App,
     private readonly deals: readonly Deal[],
     private readonly week: string,
     private readonly today: string,
-    private readonly author: string,
-    private readonly preview: (rows: Row[]) => Promise<SavePlan>,
-    private readonly onSave: (rows: Row[]) => Promise<void>,
+    private author: string,
+    private readonly preview: (rows: Row[], author: string) => Promise<SavePlan>,
+    private readonly onSave: (rows: Row[], author: string) => Promise<void>,
   ) {
     super(app);
     const day = today >= week && today <= addDays(week, 6) ? today : week;
@@ -27,7 +28,10 @@ export class ReportModal extends Modal {
   private draw(msg: string): void {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl('h3', { text: `写周报 · ${this.week} 起 · ${this.author}` });
+    contentEl.createEl('h3', { text: `写周报 · ${this.week} 起` });
+    const who = contentEl.createEl('input', { type: 'text', cls: 'author', placeholder: '你的名字(一人一周一篇,别人的周报不会被覆盖)' });
+    who.value = this.author;
+    who.addEventListener('input', () => { this.author = who.value; this.plan = null; });
     if (this.deals.length === 0) { contentEl.createDiv({ text: '还没有项目。请先用「新建项目」建一个。' }); return; }
     const table = contentEl.createDiv({ cls: 'deal-flow-rows' });
     this.rows.forEach((r, i) => {
@@ -62,16 +66,22 @@ export class ReportModal extends Modal {
     prev.addEventListener('click', () => { void this.doPreview(); });
     const save = contentEl.createEl('button', { text: '保存周报', cls: 'mod-cta save' });
     save.addEventListener('click', () => { void this.doSave(); });
+    if (this.busy) { prev.disabled = true; save.disabled = true; }
   }
 
   private async doPreview(): Promise<void> {
-    try { this.plan = await this.preview(this.rows.map(r => ({ ...r }))); this.draw(''); }
-    catch (e) { this.plan = null; this.draw(e instanceof Error ? e.message : String(e)); }
+    if (this.busy) return;
+    this.busy = true;
+    try { this.plan = await this.preview(this.rows.map(r => ({ ...r })), this.author); this.busy = false; this.draw(''); }
+    catch (e) { this.plan = null; this.busy = false; this.draw(e instanceof Error ? e.message : String(e)); }
   }
 
+  /** 保存失败时弹窗保持打开、草稿保留,原因显示在弹窗里;成功才关闭。 */
   private async doSave(): Promise<void> {
-    try { await this.onSave(this.rows.map(r => ({ ...r }))); this.close(); }
-    catch (e) { this.draw(e instanceof Error ? e.message : String(e)); }
+    if (this.busy) return;
+    this.busy = true;
+    try { await this.onSave(this.rows.map(r => ({ ...r })), this.author); this.busy = false; this.close(); }
+    catch (e) { this.busy = false; this.draw(e instanceof Error ? e.message : String(e)); }
   }
 
   override onClose(): void { this.contentEl.empty(); }
