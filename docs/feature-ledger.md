@@ -154,10 +154,10 @@
 
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
 |---|---|---|---|---|---|---|---|
-| FOLD-01 | 登记默认材料夹 | Partial | 集成 | S4 | US47 | `src/core/folders.ts`、`src/shell/actions.ts`、`src/shell/FolderModal.ts`、`src/shell/folder-port.ts`、`src/main.ts` | 给项目登记一个本地目录并设为默认;只记录路径,不复制、不移动文件 限制：真机未验;登记方式是粘贴绝对路径(未做系统目录选择框,Electron 对话框 API 未验证);「项目抽屉」入口随 #21;多材料夹与标签属 FOLD-05(v1.1) |
+| FOLD-01 | 登记默认材料夹 | Partial | 真机 | S4 | US47 | `src/core/folders.ts`、`src/shell/actions.ts`、`src/shell/FolderModal.ts`、`src/shell/folder-port.ts`、`src/main.ts` | 给项目登记一个本地目录并设为默认;只记录路径,不复制、不移动文件 限制：命令面板入口、替换、重启后仍在已真机通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「项目抽屉」入口随 #21;未做系统目录选择框;多材料夹与标签属 FOLD-05(v1.1) |
 | FOLD-02 | 在 Finder 中打开 | Absent | 无 | S4 | US48 | — | 项目抽屉里点「在 Finder 中打开」或命令面板同名命令:macOS 打开该目录本身(不是选中它);两个入口都要验 |
 | FOLD-03 | 路径不存在的提示 | Absent | 无 | S4 | US50 | — | 目录被移走后点打开:提示路径不存在,可重新选择;插件不报错、不静默无反应 |
-| FOLD-04 | 不改动用户文件 | Partial | 集成 | S4 | US51 | `tests/shell/folder.test.ts`、`src/shell/folder-port.ts` | 登记与打开后,材料夹内的文件与目录名、修改时间都未变化 限制：登记时在真实文件系统上验证了文件名、大小、修改时间不变(自动化测试);「打开」之后不变属 #17,未验;真机未验 |
+| FOLD-04 | 不改动用户文件 | Partial | 真机 | S4 | US51 | `tests/shell/folder.test.ts`、`src/shell/folder-port.ts` | 登记与打开后,材料夹内的文件与目录名、修改时间都未变化 限制：登记不改动材料夹:自动化(真实文件系统)与真机 Finder 核对均通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「打开」之后不变属 #17,未验 |
 | FOLD-05 | 多材料夹与标签 | Absent | 无 | V1.1 | US46、US49 | — | 给项目登记多个带标签的材料夹并在它们之间切换打开 |
 
 ### 数据与可靠性
