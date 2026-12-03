@@ -1,0 +1,41 @@
+import { describe, it, expect } from 'vitest';
+import { NewDealModal } from '../../src/shell/NewDealModal';
+import type { FakeEl } from '../mocks/obsidian';
+
+const open = (files: Record<string, string>, submitted: string[]) => {
+  const modal = new NewDealModal({} as never, new Map(Object.entries(files)), async n => { submitted.push(n); });
+  modal.open();
+  const el = (modal as unknown as { contentEl: FakeEl }).contentEl;
+  return { modal, input: el.find('input')!, warning: el.find('div', 'deal-flow-warning')!, button: el.find('button')! };
+};
+const type = (input: FakeEl, v: string) => { input.value = v; };
+const tick = () => new Promise(r => setTimeout(r, 0));
+const existing = { '项目/甲.md': '---\ndeal_id: d-11111111\nname: 示例项目甲\naliases: [甲]\n---\n' };
+
+describe('NewDealModal', () => {
+  it('asks for a name when empty', async () => {
+    const out: string[] = []; const { input, button, warning } = open({}, out);
+    type(input, '  '); button.fire('click'); await tick();
+    expect(warning.text).toBe('请输入公司名称'); expect(out).toEqual([]);
+  });
+
+  it('submits a fresh name straight away', async () => {
+    const out: string[] = []; const { input, button, modal } = open({}, out);
+    type(input, '示例项目乙'); button.fire('click'); await tick();
+    expect(out).toEqual(['示例项目乙']); expect((modal as unknown as { opened: boolean }).opened).toBe(false);
+  });
+
+  it('warns about a same-name project first and only creates on the second click', async () => {
+    const out: string[] = []; const { input, button, warning } = open(existing, out);
+    type(input, '甲'); button.fire('click'); await tick();
+    expect(out).toEqual([]); expect(warning.text).toContain('示例项目甲'); expect(button.text).toBe('仍然新建');
+    button.fire('click'); await tick();
+    expect(out).toEqual(['甲']);
+  });
+
+  it('submits on Enter', async () => {
+    const out: string[] = []; const { input } = open({}, out);
+    type(input, '示例项目丙'); input.fire('keydown', { key: 'Enter' }); await tick();
+    expect(out).toEqual(['示例项目丙']);
+  });
+});
