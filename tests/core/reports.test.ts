@@ -1,0 +1,76 @@
+import { describe, it, expect } from 'vitest';
+import { buildSave, parseReport, validateRows, ReportError, type Row } from '../../src/core/reports';
+import { parseFrontmatter } from '../../src/core/frontmatter';
+
+const deal = (id: string, name: string, path = `项目/${name}.md`) => [path, `---\ndeal_id: ${id}\nname: ${name}\naliases: []\ntags: [deal]\n---\n`] as const;
+const vault = (extra: Record<string, string> = {}) => new Map<string, string>([deal('d-1', '示例项目甲'), deal('d-2', '示例项目乙'), ...Object.entries(extra)]);
+const rng = (...v: string[]) => { let i = 0; return () => v[i++] ?? `${(0xf0000000 + i++).toString(16)}`; };
+const row = (o: Partial<Row> = {}): Row => ({ dealId: 'd-1', type: '进展', text: '与管理层电话沟通', day: '2026-12-03', ...o });
+const base = { author: '作者甲', week: '2026-11-30' };
+const W = '2026-11-30';
+
+describe('validateRows', () => {
+  it('reports what is missing, per row', () => {
+    const v = vault();
+    expect(validateRows(v, [row()], W)).toEqual([[]]);
+    expect(validateRows(v, [row({ dealId: '' })], W)[0]).toEqual(['请选公司']);
+    expect(validateRows(v, [row({ text: '  ' })], W)[0]).toEqual(['请写内容']);
+    expect(validateRows(v, [row({ dealId: 'd-nope' })], W)[0]).toEqual(['找不到这个项目']);
+    expect(validateRows(v, [row({ day: '2026-12-20' })], W)[0]).toEqual(['日期不在这一周']);
+    expect(validateRows(v, [row({ type: '乱写' as never })], W)[0]).toEqual(['类型无效']);
+  });
+});
+
+describe('buildSave', () => {
+  it('writes one report and one event note per row, with permanent ids', () => {
+    const r = buildSave(vault(), { ...base, rows: [row(), row({ dealId: 'd-2', type: '待办', text: '约技术交流', day: '2026-12-04' })] }, rng('11111111', '22222222'));
+    expect(r.plan.add).toHaveLength(2);
+    const paths = r.writes.map(w => w.path).sort();
+    expect(paths).toEqual(['事件/ev-11111111.md', '事件/ev-22222222.md', '周报/2026-W49-作者甲.md']);
+    const ev = parseFrontmatter(r.writes.find(w => w.path === '事件/ev-11111111.md')!.content);
+    expect(ev.data).toEqual({ event_id: 'ev-11111111', deal_id: 'd-1', engagement_id: null, type: '进展', week: '2026-11-30', day: '2026-12-03', author: '作者甲', source: '周报/2026-W49-作者甲' });
+    expect(ev.body).toContain('与管理层电话沟通');
+  });
+
+  it('the report groups rows by project and keeps each event id in an inline comment', () => {
+    const r = buildSave(vault(), { ...base, rows: [row(), row({ text: '补充一条' }), row({ dealId: 'd-2', text: '乙的进展' })] }, rng('11111111', '22222222', '33333333'));
+    const report = r.writes.find(w => w.path.startsWith('周报/'))!.content;
+    expect(parseFrontmatter(report).data).toMatchObject({ week: '2026-11-30', author: '作者甲', type: 'weekly' });
+    expect(report).toContain('## [[项目/示例项目甲|示例项目甲]]');
+    expect(report).toContain('- 进展:与管理层电话沟通 <!-- ev:ev-11111111 -->');
+    expect(report).toContain('## [[项目/示例项目乙|示例项目乙]]');
+    expect(parseReport(report).map(x => x.id)).toEqual(['ev-11111111', 'ev-22222222', 'ev-33333333']);
+  });
+
+  it('refuses to save when any row is incomplete, writing nothing', () => {
+    try { buildSave(vault(), { ...base, rows: [row(), row({ dealId: '' })] }, rng('11111111')); expect.unreachable(); }
+    catch (e) { expect(e).toBeInstanceOf(ReportError); expect((e as ReportError).code).toBe('rows-invalid'); }
+  });
+
+  it('refuses an empty report', () => {
+    expect(() => buildSave(vault(), { ...base, rows: [] }, rng('11111111'))).toThrowError(ReportError);
+  });
+
+  it('keeps two authors in separate files in the same week', () => {
+    const a = buildSave(vault(), { author: '作者甲', week: '2026-11-30', rows: [row()] }, rng('11111111'));
+    const b = buildSave(vault(), { author: '作者乙', week: '2026-11-30', rows: [row()] }, rng('22222222'));
+    expect(a.writes.find(w => w.path.startsWith('周报/'))!.path).not.toBe(b.writes.find(w => w.path.startsWith('周报/'))!.path);
+  });
+
+  it('refuses to overwrite an existing report for that author and week', () => {
+    const v = vault({ '周报/2026-W49-作者甲.md': '---\nweek: 2026-11-30\n---\n' });
+    try { buildSave(v, { ...base, rows: [row()] }, rng('11111111')); expect.unreachable(); }
+    catch (e) { expect((e as ReportError).code).toBe('report-exists'); }
+  });
+
+  it('re-rolls an event id that collides with an existing one', () => {
+    const v = vault({ '事件/ev-11111111.md': '---\nevent_id: ev-11111111\n---\n' });
+    const r = buildSave(v, { ...base, rows: [row()] }, rng('11111111', '22222222'));
+    expect(r.plan.add[0]!.id).toBe('ev-22222222');
+  });
+
+  it('previews exactly the files it will write, and nothing for a dry plan', () => {
+    const r = buildSave(vault(), { ...base, rows: [row()] }, rng('11111111'));
+    expect(r.plan).toEqual({ add: [expect.objectContaining({ id: 'ev-11111111', dealName: '示例项目甲' })], keep: [], remove: [], files: r.writes.map(w => w.path) });
+  });
+});
