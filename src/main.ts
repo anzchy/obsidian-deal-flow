@@ -2,7 +2,9 @@ import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
-import { createDealAndOpen, createEngagementAndOpen, ensureScaffold, openLedger } from './shell/actions';
+import { createDealAndOpen, createEngagementAndOpen, ensureScaffold, openLedger, registerFolder } from './shell/actions';
+import { getDefaultFolder } from './core/folders';
+import { FolderModal } from './shell/FolderModal';
 import { NewDealModal } from './shell/NewDealModal';
 import { NewEngagementModal } from './shell/NewEngagementModal';
 import { readVaultFiles } from './shell/vault-port';
@@ -42,6 +44,24 @@ export default class DealFlowPlugin extends Plugin {
         new NewEngagementModal(this.app, deals, parseFunds(files), preselect, (dealId, fund) => reportErrors(async () => {
           const { engagement } = await createEngagementAndOpen(this.app, { dealId, fund });
           new Notice(`已新建跟进:${engagement.fund} · ${engagement.stage ?? '线索'}`);
+        })).open();
+      }),
+    });
+    this.addCommand({
+      id: 'register-folder',
+      name: '登记材料夹',
+      callback: () => reportErrors(async () => {
+        const files = await readVaultFiles(this.app);
+        const deals = listDeals(files);
+        const activePath = this.app.workspace.getActiveFile()?.path;
+        const preselect = deals.find(d => d.path === activePath)?.id ?? null;
+        const current = (id: string): string | null => {
+          const d = deals.find(x => x.id === id);
+          return d ? getDefaultFolder(files.get(d.path) ?? '') : null;
+        };
+        new FolderModal(this.app, deals, preselect, current, (dealId, path) => reportErrors(async () => {
+          const saved = await registerFolder(this.app, dealId, path);
+          new Notice(`已登记材料夹:${saved}`);
         })).open();
       }),
     });
