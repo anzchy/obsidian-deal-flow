@@ -5,6 +5,7 @@ import type { VaultFiles } from '../core/bases';
 /** 新建项目的小窗:输入公司名;遇到同名/同别名项目时先提示,再点一次才真正新建(绝不自动合并)。 */
 export class NewDealModal extends Modal {
   private confirmedFor: string | null = null;
+  private busy = false;
 
   constructor(app: App, private readonly files: VaultFiles, private readonly onSubmit: (name: string) => Promise<void>) {
     super(app);
@@ -28,8 +29,10 @@ export class NewDealModal extends Modal {
         button.setText('仍然新建');
         return;
       }
-      this.close();
-      await this.onSubmit(name);
+      if (this.busy) return;
+      this.busy = true;
+      try { await this.onSubmit(name); this.busy = false; this.close(); }
+      catch (e) { this.busy = false; warning.setText(e instanceof Error ? e.message : String(e)); }
     };
     button.addEventListener('click', () => { void submit(); });
     input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter') void submit(); });

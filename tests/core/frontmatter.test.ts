@@ -35,3 +35,18 @@ describe('frontmatter', () => {
     expect(serializeFrontmatter({ aliases: [], stage: null })).toBe('---\naliases: []\nstage:\n---\n');
   });
 });
+
+describe('parseFrontmatter: audit regressions', () => {
+  it('reads zero-indent block lists', () => {
+    expect(parseFrontmatter('---\nfunds:\n- 主基金\n- 专项基金A\n---\n').data.funds).toEqual(['主基金', '专项基金A']);
+  });
+  it('reads an inline list followed by a comment', () => {
+    expect(parseFrontmatter('---\nfunds: [主基金, 专项基金A] # 备注\n---\n').data.funds).toEqual(['主基金', '专项基金A']);
+  });
+  it('handles an escaped backslash before a closing quote', () => {
+    expect(parseFrontmatter('---\nl: ["a\\\\", "b"]\n---\n').data.l).toEqual(['a\\', 'b']);
+  });
+  it('tolerates a BOM and fence trailing spaces', () => {
+    expect(parseFrontmatter('﻿--- \na: 1\n--- \n正文\n')).toEqual({ data: { a: '1' }, body: '正文\n' });
+  });
+});

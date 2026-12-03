@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeFakeApp } from '../fakes/fake-app';
 import { createDealAndOpen, ensureScaffold, registerFolder } from '../../src/shell/actions';
-import { systemFolderPort, type FolderPort } from '../../src/shell/folder-port';
+import { systemFolderPort, makeFolderPort, type FolderPort } from '../../src/shell/folder-port';
 import { getDefaultFolder } from '../../src/core/folders';
 import { FolderModal } from '../../src/shell/FolderModal';
 import { FolderError } from '../../src/core/folders';
@@ -95,7 +95,39 @@ describe('FolderModal', () => {
     input.value = '/new/path'; button.fire('click'); await new Promise(r => setTimeout(r, 0));
     expect(out).toEqual([['d-2', '/new/path']]);
   });
+  it('keeps the dialog open with the typed path and shows why when registering fails (audit #11)', async () => {
+    const m = new FolderModal({} as never, deals, 'd-1', () => null, async () => { throw new Error('路径不存在:/x'); });
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    el.find('input')!.value = '/x'; el.find('button')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    expect((m as unknown as { opened: boolean }).opened).toBe(true);
+    expect(el.find('div', 'deal-flow-error')!.text).toBe('路径不存在:/x');
+    expect(el.find('input')!.value).toBe('/x');
+  });
+  it('closes only after a successful registration', async () => {
+    const out: string[] = [];
+    const m = new FolderModal({} as never, deals, 'd-1', () => null, async (_d, p) => { out.push(p); });
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    el.find('input')!.value = '/ok'; el.find('button')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    expect(out).toEqual(['/ok']); expect((m as unknown as { opened: boolean }).opened).toBe(false);
+  });
   it('states that nothing in the folder will be changed', () => {
     expect(open(null, {}, []).hint.text).toContain('不会复制、移动或修改');
+  });
+});
+
+describe('systemFolderPort reports the real reason (audit #9)', () => {
+  const err = (code: string) => Object.assign(new Error(code), { code });
+  it('says "not found" only for ENOENT', () => {
+    expect(() => makeFolderPort(() => { throw err('ENOENT'); }).assertDirectory('/x')).toThrow('路径不存在');
+  });
+  it('reports a permission problem as such instead of calling the path missing', () => {
+    for (const code of ['EACCES', 'EPERM']) {
+      expect(() => makeFolderPort(() => { throw err(code); }).assertDirectory('/x')).toThrow('没有权限');
+    }
+  });
+  it('reports any other system error with its code', () => {
+    expect(() => makeFolderPort(() => { throw err('EIO'); }).assertDirectory('/x')).toThrow('EIO');
   });
 });

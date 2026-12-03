@@ -40,3 +40,9 @@ describe('setDefaultFolder / getDefaultFolder', () => {
     expect(getDefaultFolder(deal('default_folder:\n'))).toBeNull();
   });
 });
+
+describe('normalizeFolderPath hardening (audit #11)', () => {
+  it.each(['/a/../b', '/a/./b', '/a\u0000b'])('rejects %j', p => {
+    expect(() => normalizeFolderPath(p)).toThrowError(FolderError);
+  });
+});

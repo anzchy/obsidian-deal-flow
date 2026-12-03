@@ -21,7 +21,7 @@ describe('manifest (DIST-01 / UI-05)', () => {
 
 describe('local only (DATA-02)', () => {
   const sources = walk('src').filter(f => f.endsWith('.ts'));
-  const banned = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /https?:\/\//, /from ['"](node:)?(http|https|net|dgram|tls)['"]/, /requestUrl/];
+  const banned = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /\bajax(Promise)?\b/, /sendBeacon/, /\bEventSource\b/, /navigator\.connection/, /https?:\/\//, /from ['"](node:)?(http|https|net|dgram|tls)['"]/, /requestUrl/];
   it('has no network access in plugin source', () => {
     for (const f of sources) {
       const text = readFileSync(f, 'utf8');

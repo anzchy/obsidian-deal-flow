@@ -23,10 +23,14 @@ function splitInline(inner: string): string[] {
   const out: string[] = [];
   let cur = '';
   let quote: string | null = null;
-  for (const ch of inner) {
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]!;
     if (quote) {
       cur += ch;
-      if (ch === quote && !cur.endsWith('\\' + quote)) quote = null;
+      if (quote === '"' && ch === '\\') { cur += inner[i + 1] ?? ''; i++; }
+      else if (ch === quote) {
+        if (quote === "'" && inner[i + 1] === "'") { cur += "'"; i++; } else quote = null;
+      }
     } else if (ch === '"' || ch === "'") { quote = ch; cur += ch; }
     else if (ch === ',') { out.push(cur); cur = ''; }
     else cur += ch;
@@ -35,29 +39,59 @@ function splitInline(inner: string): string[] {
   return out;
 }
 
+const BOM = '\uFEFF';
+
+interface Fences { bom: string; openLine: string; block: string; closeLine: string; rest: string }
+
+/**
+ * 严格地定位 frontmatter:开头必须是 `---`(允许 BOM 和尾随空白),结尾必须是单独一行的 `---`
+ * (不会把 `----` 当成结束符)。找不到完整的一对时返回 null,调用方不得把正文当成 frontmatter。
+ */
+function locate(text: string): Fences | null {
+  const bom = text.startsWith(BOM) ? BOM : '';
+  const body = text.slice(bom.length);
+  const open = /^---[ \t]*\n/.exec(body);
+  if (!open) return null;
+  const after = body.slice(open[0].length);
+  const m = /(^|\n)(---[ \t]*)(?=\n|$)/.exec(after);
+  if (!m) return null;
+  const start = m.index + m[1]!.length;
+  const block = after.slice(0, m.index);
+  return { bom, openLine: open[0], block, closeLine: m[2]!, rest: after.slice(start + m[2]!.length) };
+}
+
+/** 去掉不在引号里的行尾 # 注释。 */
+function stripComment(s: string): string {
+  let q: string | null = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (q) { if (c === '\\' && q === '"') i++; else if (c === q) q = null; }
+    else if (c === '"' || c === "'") q = c;
+    else if (c === '#' && (i === 0 || /\s/.test(s[i - 1]!))) return s.slice(0, i).trimEnd();
+  }
+  return s;
+}
+
 export function parseFrontmatter(text: string): { data: Frontmatter; body: string } {
   const norm = text.replace(/\r\n/g, '\n');
-  if (!norm.startsWith('---\n')) return { data: {}, body: norm };
-  const end = norm.indexOf('\n---', 3);
-  if (end === -1) return { data: {}, body: norm };
-  const block = norm.slice(4, end);
-  const after = norm.slice(end + 4);
-  const body = after.startsWith('\n') ? after.slice(1) : after;
+  const f = locate(norm);
+  if (!f) return { data: {}, body: norm };
+  const body = f.rest.startsWith('\n') ? f.rest.slice(1) : f.rest;
   const data: Frontmatter = {};
-  const lines = block.split('\n');
+  const lines = f.block.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? '';
-    const m = /^([^\s:#][^:]*):(?:\s+(.*)|\s*)$/.exec(line);
+    const m = /^("[^"]*"|'[^']*'|[^\s:#-][^:]*):(?:\s+(.*)|\s*)$/.exec(line);
     if (!m) continue;
-    const key = (m[1] ?? '').trim();
-    const rest = (m[2] ?? '').trim();
+    const key = unquoteKey((m[1] ?? '').trim());
+    const rest = stripComment((m[2] ?? '').trim());
     if (rest.startsWith('[') && rest.endsWith(']')) {
       data[key] = splitInline(rest.slice(1, -1)).map(parseScalar);
     } else if (rest === '') {
       const items: Scalar[] = [];
       let j = i + 1;
-      while (j < lines.length && /^\s+-\s*/.test(lines[j] ?? '')) {
-        items.push(parseScalar((lines[j] ?? '').replace(/^\s+-\s*/, '')));
+      while (j < lines.length && /^\s*-(\s|$)/.test(lines[j] ?? '')) {
+        items.push(parseScalar(stripComment((lines[j] ?? '').replace(/^\s*-\s*/, ''))));
         j++;
       }
       if (items.length > 0) { data[key] = items; i = j - 1; } else data[key] = null;
@@ -66,6 +100,11 @@ export function parseFrontmatter(text: string): { data: Frontmatter; body: strin
     }
   }
   return { data, body };
+}
+
+function unquoteKey(k: string): string {
+  if (k.length >= 2 && ((k.startsWith('"') && k.endsWith('"')) || (k.startsWith("'") && k.endsWith("'")))) return k.slice(1, -1);
+  return k;
 }
 
 function needsQuote(s: string): boolean {
@@ -93,30 +132,39 @@ export function serializeFrontmatter(data: Frontmatter): string {
 }
 
 /**
- * 只替换(或追加)一个属性,frontmatter 里其余的字节原样保留(含注释、嵌套结构)。
+ * 只替换(或追加)一个属性,frontmatter 里其余的字节原样保留(含注释、嵌套结构、BOM、围栏的写法)。
  * 用于修改用户可能手改过的笔记:绝不重新序列化整块 frontmatter。
+ * 开头是 `---` 但没有闭合时抛错而不是改动正文;完全没有 frontmatter 时才新建一块。
  */
 export function setFrontmatterKey(content: string, key: string, value: Value): string {
   const crlf = content.includes('\r\n');
   const text = crlf ? content.replace(/\r\n/g, '\n') : content;
   const line = fmtLine(key, value);
-  const end = text.startsWith('---\n') ? text.indexOf('\n---', 3) : -1;
+  const f = locate(text);
   let out: string;
-  if (end === -1) {
-    out = `---\n${line}\n---\n${text}`;
+  if (!f) {
+    const body = text.startsWith(BOM) ? text.slice(BOM.length) : text;
+    if (/^---[ \t]*(\n|$)/.test(body)) throw new Error('这篇笔记开头有 frontmatter 标记但没有闭合(缺少单独一行的 ---),为避免改动正文,已停止。请先修好它。');
+    out = `${text.startsWith(BOM) ? BOM : ''}---\n${line}\n---\n${body}`;
   } else {
-    const block = text.slice(4, end);
-    const rest = text.slice(end);
-    const lines = block === '' ? [] : block.split('\n');
-    const re = new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:(\\s|$)`);
+    const lines = f.block === '' ? [] : f.block.split('\n');
+    const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`^(?:${esc}|"${esc}"|'${esc}'):(\\s|$)`);
     const idx = lines.findIndex(l => re.test(l));
     if (idx === -1) lines.push(line);
     else {
+      // 续行:缩进行、列表项,以及夹在它们之间的空行(块列表/块标量里允许空行)。
       let j = idx + 1;
-      while (j < lines.length && /^(\s+\S|-\s)/.test(lines[j] ?? '')) j++;
-      lines.splice(idx, j - idx, line);
+      let last = idx;
+      while (j < lines.length) {
+        const l = lines[j] ?? '';
+        if (/^(\s+\S|-(\s|$))/.test(l)) { last = j; j++; }
+        else if (l.trim() === '') j++;
+        else break;
+      }
+      lines.splice(idx, last - idx + 1, line);
     }
-    out = `---\n${lines.join('\n')}${rest}`;
+    out = `${f.bom}${f.openLine}${lines.length ? lines.join('\n') + '\n' : ''}${f.closeLine}${f.rest}`;
   }
   return crlf ? out.replace(/\n/g, '\r\n') : out;
 }
