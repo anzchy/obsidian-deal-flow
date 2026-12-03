@@ -14,6 +14,13 @@ Obsidian 插件:把投资例会/周报与项目台账连成一条时间线(Base 
 - `docs/validation/` — 真机验证记录(`Shipped` 的前提)。
 - `DESIGN.md` — 视觉与组件规范。
 
+## Development
+
+- 命令:`npm install`、`npm run check`(类型检查 + 测试 + 构建)、`npm test`。
+- 核心(`src/core/`)不得引用 `obsidian`;外壳(`src/shell/`、`src/main.ts`)保持很薄。测试放 `tests/core/`、`tests/shell/`,用虚构数据。
+- 插件源码不得出现网络 API(`tests/meta.test.ts` 会检查);AI 整理是 v1.1 的受限例外,见 ADR-0004。
+- 改变用户可见行为的提交,同时改账簿对应行;状态升级为 `Shipped` 需要真机记录,实现者不能自己出记录。
+
 ## Agent skills
 
 ### Issue tracker

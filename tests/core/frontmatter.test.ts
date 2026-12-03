@@ -1,0 +1,37 @@
+import { describe, it, expect } from 'vitest';
+import { parseFrontmatter, serializeFrontmatter } from '../../src/core/frontmatter';
+
+describe('frontmatter', () => {
+  it('parses flat scalars, empty values and inline lists', () => {
+    const { data, body } = parseFrontmatter('---\ndeal_id: d-1a2b3c4d\nname: 示例项目甲\naliases: [甲, 示例甲]\nstage: \ntags: [deal]\n---\n# 正文\n');
+    expect(data).toEqual({ deal_id: 'd-1a2b3c4d', name: '示例项目甲', aliases: ['甲', '示例甲'], stage: null, tags: ['deal'] });
+    expect(body).toBe('# 正文\n');
+  });
+
+  it('parses block lists and quoted strings', () => {
+    const { data } = parseFrontmatter('---\naliases:\n  - 甲\n  - "含: 冒号"\nnote: \'单引号\'\n---\n');
+    expect(data.aliases).toEqual(['甲', '含: 冒号']);
+    expect(data.note).toBe('单引号');
+  });
+
+  it('returns empty data when there is no frontmatter', () => {
+    expect(parseFrontmatter('# 只有正文\n')).toEqual({ data: {}, body: '# 只有正文\n' });
+  });
+
+  it('keeps date-like and numeric-looking values as strings', () => {
+    const { data } = parseFrontmatter('---\nstarted: 2026-09-15\nid: 007\n---\n');
+    expect(data).toEqual({ started: '2026-09-15', id: '007' });
+  });
+
+  it('round-trips values that need quoting', () => {
+    const input = { deal_id: 'd-00000001', name: '含: 冒号 # 井号', aliases: ['甲', '带 "引号"'], empty: null, flag: true };
+    const text = serializeFrontmatter(input) + '正文\n';
+    const back = parseFrontmatter(text);
+    expect(back.data).toEqual(input);
+    expect(back.body).toBe('正文\n');
+  });
+
+  it('serializes an empty list and null as readable YAML', () => {
+    expect(serializeFrontmatter({ aliases: [], stage: null })).toBe('---\naliases: []\nstage:\n---\n');
+  });
+});

@@ -1,0 +1,59 @@
+// 测试替身:只实现本插件用到的 Obsidian API 的一小部分。
+export let apiVersion = '1.15.1';
+export function __setApiVersion(v: string): void { apiVersion = v; }
+export const Platform = { isDesktop: true, isMacOS: true, isMobile: false };
+
+export class Notice {
+  static messages: string[] = [];
+  static reset(): void { Notice.messages = []; }
+  constructor(public message: string, _timeout?: number) { Notice.messages.push(message); }
+}
+
+export class TFile {
+  name: string; extension: string;
+  constructor(public path: string) {
+    this.name = path.split('/').pop() ?? path;
+    this.extension = this.name.includes('.') ? this.name.split('.').pop()! : '';
+  }
+}
+
+export interface Command { id: string; name: string; callback?: () => unknown }
+
+export class Plugin {
+  commands: Command[] = [];
+  constructor(public app: unknown, public manifest: unknown) {}
+  addCommand(c: Command): Command { this.commands.push(c); return c; }
+  async onload(): Promise<void> {}
+}
+
+export class FakeEl {
+  tag: string; text = ''; value = ''; cls = ''; attrs: Record<string, string> = {};
+  children: FakeEl[] = []; private handlers: Record<string, Array<(e: unknown) => void>> = {};
+  constructor(tag = 'div') { this.tag = tag; }
+  empty(): void { this.children = []; }
+  setText(t: string): void { this.text = t; }
+  createEl(tag: string, o: { text?: string; cls?: string; type?: string; placeholder?: string } = {}): FakeEl {
+    const e = new FakeEl(tag);
+    e.text = o.text ?? ''; e.cls = o.cls ?? '';
+    if (o.type) e.attrs.type = o.type;
+    if (o.placeholder) e.attrs.placeholder = o.placeholder;
+    this.children.push(e); return e;
+  }
+  createDiv(o: { text?: string; cls?: string } = {}): FakeEl { return this.createEl('div', o); }
+  addEventListener(type: string, fn: (e: unknown) => void): void { (this.handlers[type] ??= []).push(fn); }
+  fire(type: string, ev: unknown = {}): void { for (const h of this.handlers[type] ?? []) h(ev); }
+  find(tag: string, cls?: string): FakeEl | undefined {
+    return this.children.find(c => c.tag === tag && (!cls || c.cls.includes(cls)));
+  }
+}
+
+export class Modal {
+  contentEl = new FakeEl('div'); opened = false;
+  constructor(public app: unknown) {}
+  open(): void { this.opened = true; this.onOpen(); }
+  close(): void { this.opened = false; this.onClose(); }
+  onOpen(): void {}
+  onClose(): void {}
+}
+
+export function normalizePath(p: string): string { return p; }
