@@ -29,6 +29,7 @@ npm run install-dev -- /path/to/临时-vault
 然后在 Obsidian 里:设置 → 第三方插件 → 启用 **Deal Flow**。命令面板(⌘P)里有:
 - `Deal Flow: 新建项目`
 - `Deal Flow: 新建跟进`:选项目、选基金(只能从 `设置/基金.md` 的列表里选),生成一条「线索」跟进
+- `Deal Flow: 登记材料夹`:选项目,粘贴材料夹的绝对路径(Finder 里右键文件夹 → 拷贝为路径名);只记录路径,绝不复制、移动或修改文件夹里的内容
 - `Deal Flow: 打开项目台账`
 
 ## 数据放在哪
