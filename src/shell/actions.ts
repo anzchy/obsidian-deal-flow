@@ -70,13 +70,15 @@ export function createEngagementAndOpen(
 }
 
 /** 登记默认材料夹:先核实它是存在的目录,再只改项目笔记上的 default_folder 一行。不接触材料夹本身。 */
-export async function registerFolder(app: App, dealId: string, rawPath: string, port: FolderPort = systemFolderPort): Promise<string> {
-  const path = normalizeFolderPath(rawPath);
-  const deal = listDeals(await readVaultFiles(app)).find(d => d.id === dealId);
-  if (!deal) throw new Error('找不到这个项目,请重新选择。');
-  port.assertDirectory(path);
-  await modifyNote(app, deal.path, c => setDefaultFolder(c, path));
-  return path;
+export function registerFolder(app: App, dealId: string, rawPath: string, port: FolderPort = systemFolderPort): Promise<string> {
+  return serialized(async () => {
+    const path = normalizeFolderPath(rawPath);
+    const deal = listDeals(await readVaultFiles(app)).find(d => d.id === dealId);
+    if (!deal) throw new Error('找不到这个项目,请重新选择。');
+    port.assertDirectory(path);
+    await modifyNote(app, deal.path, c => setDefaultFolder(c, path));
+    return path;
+  });
 }
 
 export async function openLedger(app: App): Promise<void> {

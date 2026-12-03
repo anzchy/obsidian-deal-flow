@@ -27,8 +27,15 @@ export class NewEngagementModal extends Modal {
     const fundSelect = contentEl.createEl('select');
     for (const f of this.funds) fundSelect.createEl('option', { text: f, value: f });
     fundSelect.value = this.funds[0] ?? '';
+    const error = contentEl.createDiv({ cls: 'deal-flow-error' });
     const button = contentEl.createEl('button', { text: '新建跟进', cls: 'mod-cta' });
-    button.addEventListener('click', () => { this.close(); void this.onSubmit(dealSelect.value, fundSelect.value); });
+    let busy = false;
+    // 先执行,成功才关闭;失败时弹窗保持打开,原因显示在弹窗里。
+    button.addEventListener('click', () => {
+      if (busy) return;
+      busy = true; error.setText('');
+      void this.onSubmit(dealSelect.value, fundSelect.value).then(() => { busy = false; this.close(); }, (e: unknown) => { busy = false; error.setText(e instanceof Error ? e.message : String(e)); });
+    });
   }
 
   override onClose(): void { this.contentEl.empty(); }

@@ -50,3 +50,12 @@ describe('parseFrontmatter: audit regressions', () => {
     expect(parseFrontmatter('﻿--- \na: 1\n--- \n正文\n')).toEqual({ data: { a: '1' }, body: '正文\n' });
   });
 });
+
+describe('parseFrontmatter: re-audit regressions', () => {
+  it('keeps reading a block list across blank lines and comment lines', () => {
+    expect(parseFrontmatter('---\nfunds:\n  - 主基金\n\n  # 备注\n  - 专项基金A\nz: 1\n---\n').data).toEqual({ funds: ['主基金', '专项基金A'], z: '1' });
+  });
+  it("does not treat an apostrophe inside a bare word as a quote", () => {
+    expect(parseFrontmatter("---\nl: [O'Reilly, 专项基金A]\nname: O'Reilly # 备注\n---\n").data).toEqual({ l: ["O'Reilly", '专项基金A'], name: "O'Reilly" });
+  });
+});

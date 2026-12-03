@@ -10,17 +10,21 @@ export const DEFAULT_FUNDS: readonly string[] = ['主基金'];
 export function parseFunds(vault: VaultFiles): string[] {
   const content = vault.get(FUNDS_PATH);
   const out: string[] = [];
+  let unreadable = false;
   if (content !== undefined) {
     const { data } = parseFrontmatter(content);
-    if (Array.isArray(data.funds)) {
-      for (const f of data.funds) {
+    const v = data.funds;
+    if (Array.isArray(v)) {
+      for (const f of v) {
         if (typeof f !== 'string') continue;
         const t = f.trim();
         if (t !== '' && !out.includes(t)) out.push(t);
       }
+    } else if (typeof v === 'string' && v.trim() !== '') {
+      unreadable = true; // 写了值但不是列表,例如 funds: 主基金 专项基金A
     }
   }
-  if (out.length === 0 && content !== undefined && /^\s*funds\s*:\s*\S/m.test(content) && !/^\s*funds\s*:\s*\[\s*\]\s*$/m.test(content)) {
+  if (out.length === 0 && unreadable) {
     throw new EngagementError('fund-not-in-list', `「${FUNDS_PATH}」里的 funds 没能解析出任何基金。请写成 funds: [主基金, 专项基金A] 的形式。`);
   }
   return out.length > 0 ? out : [...DEFAULT_FUNDS];

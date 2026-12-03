@@ -31,7 +31,7 @@ function splitInline(inner: string): string[] {
       else if (ch === quote) {
         if (quote === "'" && inner[i + 1] === "'") { cur += "'"; i++; } else quote = null;
       }
-    } else if (ch === '"' || ch === "'") { quote = ch; cur += ch; }
+    } else if ((ch === '"' || ch === "'") && cur.trim() === '') { quote = ch; cur += ch; } // 引号只在 token 开头才算(O'Reilly 里的 ' 不是)
     else if (ch === ',') { out.push(cur); cur = ''; }
     else cur += ch;
   }
@@ -66,7 +66,7 @@ function stripComment(s: string): string {
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
     if (q) { if (c === '\\' && q === '"') i++; else if (c === q) q = null; }
-    else if (c === '"' || c === "'") q = c;
+    else if ((c === '"' || c === "'") && (i === 0 || /[\s\[,:]/.test(s[i - 1]!))) q = c;
     else if (c === '#' && (i === 0 || /\s/.test(s[i - 1]!))) return s.slice(0, i).trimEnd();
   }
   return s;
@@ -90,11 +90,14 @@ export function parseFrontmatter(text: string): { data: Frontmatter; body: strin
     } else if (rest === '') {
       const items: Scalar[] = [];
       let j = i + 1;
-      while (j < lines.length && /^\s*-(\s|$)/.test(lines[j] ?? '')) {
-        items.push(parseScalar(stripComment((lines[j] ?? '').replace(/^\s*-\s*/, ''))));
-        j++;
+      let last = i;
+      while (j < lines.length) {
+        const l = lines[j] ?? '';
+        if (/^\s*-(\s|$)/.test(l)) { items.push(parseScalar(stripComment(l.replace(/^\s*-\s*/, '')))); last = j; j++; }
+        else if (l.trim() === '' || /^\s*#/.test(l)) j++; // 块列表里允许空行和注释行
+        else break;
       }
-      if (items.length > 0) { data[key] = items; i = j - 1; } else data[key] = null;
+      if (items.length > 0) { data[key] = items; i = last; } else data[key] = null;
     } else {
       data[key] = parseScalar(rest);
     }

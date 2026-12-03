@@ -115,3 +115,11 @@ describe('sanitizeFileName hardening (audit #6)', () => {
     expect(new TextEncoder().encode(sanitizeFileName('长'.repeat(200))).length).toBeLessThanOrEqual(200);
   });
 });
+
+describe('sanitizeFileName: dots mixed with spaces (re-audit #5)', () => {
+  it('does not leave a leading dot behind', async () => {
+    const { sanitizeFileName } = await import('../../src/core/paths');
+    expect(sanitizeFileName('. .hidden')).toBe('hidden');
+    expect(sanitizeFileName(' . ')).toBe('');
+  });
+});

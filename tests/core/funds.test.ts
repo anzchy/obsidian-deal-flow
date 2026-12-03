@@ -46,3 +46,11 @@ describe('normalizeFund', () => {
     catch (e) { expect((e as EngagementError).code).toBe('fund-not-in-list'); }
   });
 });
+
+describe('parseFunds on valid but unusual input (re-audit #1)', () => {
+  it('does not throw for an empty funds key, a list with a comment, or a body line starting with "funds:"', () => {
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\nfunds:\n---\n' }))).toEqual(DEFAULT_FUNDS);
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\nfunds: [] # 备注\n---\n' }))).toEqual(DEFAULT_FUNDS);
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\nfunds: [主基金]\n---\nfunds: 正文里的一行\n' }))).toEqual(['主基金']);
+  });
+});
