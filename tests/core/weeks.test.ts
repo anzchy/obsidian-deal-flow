@@ -30,3 +30,17 @@ describe('author and report path', () => {
     expect(() => authorKey('  ')).toThrow();
   });
 });
+
+describe('strict date and author checks (audit fixes)', () => {
+  it('isValidDate round-trips the calendar', async () => {
+    const { isValidDate } = await import('../../src/core/weeks');
+    expect(isValidDate('2026-12-03')).toBe(true);
+    expect(isValidDate('2024-02-29')).toBe(true);
+    for (const d of ['2026-02-29', '2026-11-31', '2026-12-00', '26-12-03', 'x']) expect(isValidDate(d)).toBe(false);
+  });
+  it('refuses an author made only of dots', () => {
+    expect(() => authorKey('..')).toThrow();
+    expect(() => authorKey('.')).toThrow();
+    expect(authorKey('My..Vault')).toBe('My..Vault');
+  });
+});

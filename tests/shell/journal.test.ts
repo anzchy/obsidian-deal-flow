@@ -61,17 +61,57 @@ describe('recoverPending (simulated crash)', () => {
     const { fake } = await seed();
     expect(await recoverPending(fake.app as never)).toBe(0);
   });
-  it('survives a corrupt journal without deleting anything else', async () => {
+  it('keeps a corrupt journal and reports it instead of silently discarding it', async () => {
     const { fake, deal } = await seed();
     fake.store.set(JOURNAL_PATH, '不是 json');
-    await recoverPending(fake.app as never);
+    await expect(recoverPending(fake.app as never)).rejects.toThrow('无法读取');
     expect(fake.store.has(deal.path)).toBe(true);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(true);
   });
   it('never deletes a path outside 事件/ and 周报/ even if the journal lists it', async () => {
     const { fake, deal } = await seed();
     fake.store.set(JOURNAL_PATH, JSON.stringify({ created: [deal.path, '设置/基金.md'] }));
-    await recoverPending(fake.app as never);
+    await expect(recoverPending(fake.app as never)).rejects.toThrow('没能回滚');
     expect(fake.store.has(deal.path)).toBe(true);
     expect(fake.store.has('设置/基金.md')).toBe(true);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(true);
+  });
+});
+
+describe('saveReport never touches files that already exist', () => {
+  it('picks other event ids around an existing file (even with different letter case) and leaves it intact', async () => {
+    const { fake, deal } = await seed();
+    fake.store.set('事件/EV-10000000.md', '用户自己的文件');
+    const { plan } = await saveReport(fake.app as never, input(deal.id), rng());
+    expect(plan.add.map(a => a.id)).not.toContain('ev-10000000');
+    expect(fake.store.get('事件/EV-10000000.md')).toBe('用户自己的文件');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+  it('writeAtomically itself refuses a target that already exists, so a rollback can never remove user files', async () => {
+    const { writeAtomically } = await import('../../src/shell/journal');
+    const { fake } = await seed();
+    fake.store.set('事件/ev-1.md', '用户自己的文件');
+    await expect(writeAtomically(fake.app as never, [{ path: '事件/EV-1.md', content: 'x' }])).rejects.toThrow('已存在');
+    expect(fake.store.get('事件/ev-1.md')).toBe('用户自己的文件');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+  it('a rollback that cannot finish keeps the journal for the next start', async () => {
+    const { fake, deal } = await seed();
+    let n = 0;
+    fake.failOn.create = p => (p.startsWith('事件/') && ++n === 2 ? new Error('磁盘已满') : undefined);
+    fake.failOn.delete = () => new Error('无法删除');
+    await expect(saveReport(fake.app as never, input(deal.id), rng())).rejects.toThrow('磁盘已满');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(true);
+  });
+  it('rejects a second save that starts while the first is still running', async () => {
+    const { fake, deal } = await seed();
+    const a = saveReport(fake.app as never, input(deal.id), rng());
+    await expect(saveReport(fake.app as never, { ...input(deal.id), author: '作者乙' }, rng())).rejects.toThrow('还在进行');
+    await a;
+  });
+  it('refuses to start while an unrecovered journal exists', async () => {
+    const { fake, deal } = await seed();
+    fake.store.set(JOURNAL_PATH, JSON.stringify({ created: [] }));
+    await expect(saveReport(fake.app as never, input(deal.id), rng())).rejects.toThrow('未完成');
   });
 });

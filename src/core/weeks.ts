@@ -1,6 +1,13 @@
 import { FOLDERS, sanitizeFileName } from './paths';
 
 const toUtc = (d: string): Date => new Date(`${d}T00:00:00Z`);
+
+/** 严格的 YYYY-MM-DD:格式正确且是真实存在的日期(拒绝 2026-11-31、2026-12-00)。 */
+export function isValidDate(d: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  const t = toUtc(d);
+  return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+}
 const fmt = (t: Date): string => t.toISOString().slice(0, 10);
 
 /** 日期所在周的周一(YYYY-MM-DD)。 */
@@ -27,7 +34,7 @@ export function isoWeekKey(date: string): string {
 
 export function authorKey(author: string): string {
   const k = sanitizeFileName(author);
-  if (k === '') throw new Error('作者不能为空');
+  if (k === '' || /^\.+$/.test(k)) throw new Error('作者不能为空,也不能只由点号组成');
   return k;
 }
 

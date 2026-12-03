@@ -77,13 +77,15 @@ export default class DealFlowPlugin extends Plugin {
         const files = await readVaultFiles(this.app, true);
         const today = localToday();
         const week = mondayOf(today);
-        const author = this.app.vault.getName();
-        new ReportModal(this.app, listDeals(files), week, today, author,
-          rows => previewReport(this.app, { author, week, rows }),
-          rows => reportErrors(async () => {
+        const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
+        new ReportModal(this.app, listDeals(files), week, today, remembered,
+          (rows, author) => previewReport(this.app, { author, week, rows }),
+          async (rows, author) => {
+            // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开、草稿保留。
             const { plan, path } = await saveReport(this.app, { author, week, rows });
+            await this.saveData({ author });
             new Notice(`已保存周报:${plan.add.length} 条事件(${path})`);
-          }),
+          },
         ).open();
       }),
     });
