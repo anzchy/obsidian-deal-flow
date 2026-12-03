@@ -1,7 +1,10 @@
 import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
-import { createDealAndOpen, ensureViews, openLedger } from './shell/actions';
+import { listDeals } from './core/deals';
+import { parseFunds } from './core/funds';
+import { createDealAndOpen, createEngagementAndOpen, ensureScaffold, openLedger } from './shell/actions';
 import { NewDealModal } from './shell/NewDealModal';
+import { NewEngagementModal } from './shell/NewEngagementModal';
 import { readVaultFiles } from './shell/vault-port';
 import { reportErrors } from './shell/report';
 
@@ -27,8 +30,23 @@ export default class DealFlowPlugin extends Plugin {
         })).open();
       }),
     });
+    this.addCommand({
+      id: 'new-engagement',
+      name: '新建跟进',
+      callback: () => reportErrors(async () => {
+        await ensureScaffold(this.app);
+        const files = await readVaultFiles(this.app);
+        const deals = listDeals(files);
+        const activePath = this.app.workspace.getActiveFile()?.path;
+        const preselect = deals.find(d => d.path === activePath)?.id ?? null;
+        new NewEngagementModal(this.app, deals, parseFunds(files), preselect, (dealId, fund) => reportErrors(async () => {
+          const { engagement } = await createEngagementAndOpen(this.app, { dealId, fund });
+          new Notice(`已新建跟进:${engagement.fund} · ${engagement.stage ?? '线索'}`);
+        })).open();
+      }),
+    });
     this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openLedger(this.app)) });
 
-    this.app.workspace.onLayoutReady(() => { void reportErrors(() => ensureViews(this.app)); });
+    this.app.workspace.onLayoutReady(() => { void reportErrors(() => ensureScaffold(this.app)); });
   }
 }

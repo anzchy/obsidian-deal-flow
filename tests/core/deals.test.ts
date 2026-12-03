@@ -15,9 +15,10 @@ describe('createDeal', () => {
     const w = r.writes[0]!;
     expect(w.path).toBe('项目/示例项目甲.md');
     const { data, body } = parseFrontmatter(w.content);
-    expect(data).toEqual({ deal_id: 'd-a1b2c3d4', name: '示例项目甲', aliases: [], tags: ['deal'] });
+    expect(data).toEqual({ deal_id: 'd-a1b2c3d4', name: '示例项目甲', aliases: [], tags: ['deal'], engagement_summary: [] });
     expect(body).toContain('# 示例项目甲');
     expect(body).toContain('![[事件.base]]');
+    expect(body).toContain('![[跟进.base]]');
     expect(r.deal.id).toBe('d-a1b2c3d4');
   });
 
@@ -78,19 +79,23 @@ describe('listDeals / checkNewDeal', () => {
 describe('ensureBaseFiles', () => {
   it('creates the project and event bases when missing', () => {
     const w = ensureBaseFiles(files());
-    expect(w.map(x => x.path).sort()).toEqual(['视图/事件.base', '视图/项目.base']);
+    expect(w.map(x => x.path).sort()).toEqual(['视图/事件.base', '视图/跟进.base', '视图/项目.base']);
+    const eng = w.find(x => x.path === '视图/跟进.base')!.content;
+    expect(eng).toContain("'deal_id == this.deal_id'");
+    expect(eng).toContain('file.inFolder("跟进")');
     const events = w.find(x => x.path === '视图/事件.base')!.content;
     expect(events).toContain("'deal_id == this.deal_id'");
     expect(events).toContain('file.inFolder("事件")');
     expect(w.find(x => x.path === '视图/项目.base')!.content).toContain('file.hasTag("deal")');
+    expect(w.find(x => x.path === '视图/项目.base')!.content).toContain('note.engagement_summary');
   });
 
   it('never overwrites an existing base', () => {
     const w = ensureBaseFiles(files({ '视图/项目.base': '用户改过的内容' }));
-    expect(w.map(x => x.path)).toEqual(['视图/事件.base']);
+    expect(w.map(x => x.path).sort()).toEqual(['视图/事件.base', '视图/跟进.base']);
   });
 
   it('writes nothing when both exist', () => {
-    expect(ensureBaseFiles(files({ '视图/项目.base': 'x', '视图/事件.base': 'y' }))).toEqual([]);
+    expect(ensureBaseFiles(files({ '视图/项目.base': 'x', '视图/事件.base': 'y', '视图/跟进.base': 'z' }))).toEqual([]);
   });
 });

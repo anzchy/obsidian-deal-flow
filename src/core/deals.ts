@@ -49,7 +49,7 @@ export function createDeal(vault: VaultFiles, input: NewDealInput, random: () =>
   const aliases = (input.aliases ?? []).map(a => a.trim()).filter(a => a !== '');
   const id = newDealId(new Set(listDeals(vault).map(d => d.id)), random);
   const path = uniqueNotePath(FOLDERS.deals, fileBase, p => vault.has(p));
-  const content = serializeFrontmatter({ deal_id: id, name, aliases, tags: ['deal'] })
-    + `# ${name}\n\n## 时间线\n\n![[事件.base]]\n`;
+  const content = serializeFrontmatter({ deal_id: id, name, aliases, tags: ['deal'], engagement_summary: [] })
+    + `# ${name}\n\n## 跟进\n\n![[跟进.base]]\n\n## 时间线\n\n![[事件.base]]\n`;
   return { deal: { id, name, aliases, path }, writes: [{ path, content }] };
 }

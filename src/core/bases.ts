@@ -5,6 +5,7 @@ export type VaultFiles = ReadonlyMap<string, string>;
 
 export const PROJECT_BASE_PATH = `${FOLDERS.views}/项目.base`;
 export const EVENT_BASE_PATH = `${FOLDERS.views}/事件.base`;
+export const ENGAGEMENT_BASE_PATH = `${FOLDERS.views}/跟进.base`;
 
 // 与 S0 验证的写法一致:项目页内嵌事件.base,`this` 即内嵌它的项目笔记(docs/validation/S0-2026-12-03.md)。
 const PROJECT_BASE = `filters:
@@ -17,6 +18,22 @@ views:
       - file.name
       - note.deal_id
       - note.aliases
+      - note.engagement_summary
+`;
+
+const ENGAGEMENT_BASE = `filters:
+  and:
+    - file.inFolder("${FOLDERS.engagements}")
+    - 'deal_id == this.deal_id'
+views:
+  - type: table
+    name: 跟进
+    order:
+      - file.name
+      - note.fund_id
+      - note.stage
+      - note.outcome
+      - note.started
 `;
 
 const EVENT_BASE = `filters:
@@ -37,6 +54,7 @@ views:
 export function ensureBaseFiles(vault: VaultFiles): Write[] {
   const out: Write[] = [];
   if (!vault.has(PROJECT_BASE_PATH)) out.push({ path: PROJECT_BASE_PATH, content: PROJECT_BASE });
+  if (!vault.has(ENGAGEMENT_BASE_PATH)) out.push({ path: ENGAGEMENT_BASE_PATH, content: ENGAGEMENT_BASE });
   if (!vault.has(EVENT_BASE_PATH)) out.push({ path: EVENT_BASE_PATH, content: EVENT_BASE });
   return out;
 }

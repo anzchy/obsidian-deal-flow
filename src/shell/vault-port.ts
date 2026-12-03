@@ -2,7 +2,7 @@ import { type App, TFile } from 'obsidian';
 import type { Write, VaultFiles } from '../core/bases';
 import { FOLDERS } from '../core/paths';
 
-const WATCHED = [`${FOLDERS.deals}/`, `${FOLDERS.views}/`];
+const WATCHED = [`${FOLDERS.deals}/`, `${FOLDERS.engagements}/`, `${FOLDERS.settings}/`, `${FOLDERS.views}/`];
 
 /** 读出核心需要的文件:项目与视图目录下的 md/base 内容,其余只占位。 */
 export async function readVaultFiles(app: App): Promise<Map<string, string>> {
@@ -31,6 +31,13 @@ export async function applyWrites(app: App, writes: readonly Write[]): Promise<T
     created.push(await app.vault.create(w.path, w.content));
   }
   return created;
+}
+
+/** 原子地读-改-写一篇已有笔记(Obsidian 的 process)。 */
+export async function modifyNote(app: App, path: string, fn: (content: string) => string): Promise<void> {
+  const f = asFile(app, path);
+  if (!f) throw new Error(`找不到笔记:${path}`);
+  await app.vault.process(f, fn);
 }
 
 export function asFile(app: App, path: string): TFile | null {
