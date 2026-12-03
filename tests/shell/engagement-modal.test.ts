@@ -1,0 +1,35 @@
+import { describe, it, expect } from 'vitest';
+import { NewEngagementModal } from '../../src/shell/NewEngagementModal';
+import type { FakeEl } from '../mocks/obsidian';
+
+const deals = [
+  { id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' },
+  { id: 'd-2', name: '示例项目乙', aliases: [], path: '项目/乙.md' },
+];
+const open = (ds: typeof deals, funds: string[], pre: string | null, out: Array<[string, string]>) => {
+  const m = new NewEngagementModal({} as never, ds, funds, pre, async (d, f) => { out.push([d, f]); });
+  m.open();
+  const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+  return { el, selects: el.children.filter(c => c.tag === 'select'), button: el.find('button')! };
+};
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+describe('NewEngagementModal', () => {
+  it('lists only the funds from the controlled list', () => {
+    const { selects } = open(deals, ['主基金', '专项基金A'], null, []);
+    expect(selects[1]!.children.map(o => o.value)).toEqual(['主基金', '专项基金A']);
+  });
+  it('preselects the project of the open note and submits the selected values', async () => {
+    const out: Array<[string, string]> = [];
+    const { selects, button } = open(deals, ['主基金', '专项基金A'], 'd-2', out);
+    expect(selects[0]!.value).toBe('d-2');
+    selects[1]!.value = '专项基金A';
+    button.fire('click'); await tick();
+    expect(out).toEqual([['d-2', '专项基金A']]);
+  });
+  it('tells the user to create a project first when there are none', () => {
+    const { el, button } = open([], ['主基金'], null, []);
+    expect(button).toBeUndefined();
+    expect(el.children.some(c => c.text.includes('新建项目'))).toBe(true);
+  });
+});

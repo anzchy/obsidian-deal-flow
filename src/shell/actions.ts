@@ -1,21 +1,31 @@
 import type { App } from 'obsidian';
 import { ensureBaseFiles, PROJECT_BASE_PATH } from '../core/bases';
 import { createDeal, type Deal, type NewDealInput } from '../core/deals';
-import { applyWrites, asFile, readVaultFiles } from './vault-port';
+import { createEngagement, type Engagement, type NewEngagementInput } from '../core/engagements';
+import { setFrontmatterKey } from '../core/frontmatter';
+import { ensureFundsFile } from '../core/funds';
+import { applyWrites, asFile, modifyNote, readVaultFiles } from './vault-port';
 
-/** 8 位十六进制随机串(Web Crypto),用作项目 ID 的随机部分。 */
+/** 8 位十六进制随机串(Web Crypto),用作 ID 的随机部分。 */
 export function randomHex(): string {
   return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** 确保项目表和事件时间线这两个 .base 存在;已有的不动。返回新建的数量。 */
-export async function ensureViews(app: App): Promise<number> {
-  const writes = ensureBaseFiles(await readVaultFiles(app));
+/** 本地日期 YYYY-MM-DD。 */
+export function localToday(now: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+
+/** 确保 .base 视图和基金列表存在;已有的(哪怕被用户改过)不动。返回新建的数量。 */
+export async function ensureScaffold(app: App): Promise<number> {
+  const files = await readVaultFiles(app);
+  const writes = [...ensureBaseFiles(files), ...ensureFundsFile(files)];
   await applyWrites(app, writes);
   return writes.length;
 }
 
-/** 新建项目并打开它。项目页内嵌的事件.base 也一并保证存在。 */
+/** 新建项目并打开它。项目页内嵌的 .base 也一并保证存在。 */
 export async function createDealAndOpen(app: App, input: NewDealInput, random: () => string = randomHex): Promise<Deal> {
   const files = await readVaultFiles(app);
   const { deal, writes } = createDeal(files, input, random);
@@ -25,8 +35,22 @@ export async function createDealAndOpen(app: App, input: NewDealInput, random: (
   return deal;
 }
 
+/** 新建跟进:写跟进笔记,并只改项目笔记上的 engagement_summary 一行;然后打开项目页。 */
+export async function createEngagementAndOpen(
+  app: App, input: NewEngagementInput, random: () => string = randomHex, today: string = localToday(),
+): Promise<{ engagement: Engagement; dealPath: string }> {
+  const files = await readVaultFiles(app);
+  const { engagement, writes, patches } = createEngagement(files, input, random, today);
+  await applyWrites(app, [...ensureBaseFiles(files), ...ensureFundsFile(files), ...writes]);
+  for (const p of patches) await modifyNote(app, p.path, c => setFrontmatterKey(c, p.key, p.value));
+  const dealPath = patches[0]?.path ?? '';
+  const note = asFile(app, dealPath);
+  if (note) await app.workspace.getLeaf(false).openFile(note);
+  return { engagement, dealPath };
+}
+
 export async function openLedger(app: App): Promise<void> {
-  await ensureViews(app);
+  await ensureScaffold(app);
   const base = asFile(app, PROJECT_BASE_PATH);
   if (base) await app.workspace.getLeaf(false).openFile(base);
 }

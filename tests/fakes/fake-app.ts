@@ -7,6 +7,7 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
   const opened: string[] = [];
   let layoutCallbacks: Array<() => void> = [];
   const failOn: { create?: (path: string) => Error | undefined } = {};
+  const state: { active?: string } = {};
   const files = () => [...store.keys()].map(p => new TFile(p));
 
   const app = {
@@ -19,15 +20,17 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
         store.set(path, content); return new TFile(path);
       },
       createFolder: async (path: string) => { folders.add(path); },
+      process: async (f: TFile, fn: (c: string) => string) => { const next = fn(store.get(f.path) ?? ''); store.set(f.path, next); return next; },
       getAbstractFileByPath: (path: string) => (store.has(path) ? new TFile(path) : folders.has(path) ? { path } : null),
     },
     workspace: {
       onLayoutReady: (cb: () => void) => { layoutCallbacks.push(cb); },
+      getActiveFile: () => (state.active ? new TFile(state.active) : null),
       getLeaf: () => ({ openFile: async (f: TFile) => { opened.push(f.path); } }),
     },
   };
   return {
-    app, store, folders, opened, failOn,
+    app, store, folders, opened, failOn, state,
     runLayoutReady: async () => { const cbs = layoutCallbacks; layoutCallbacks = []; cbs.forEach(c => c()); await new Promise(r => setTimeout(r, 0)); },
   };
 }

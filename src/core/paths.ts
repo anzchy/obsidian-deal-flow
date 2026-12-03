@@ -1,4 +1,4 @@
-export const FOLDERS = { deals: '项目', engagements: '跟进', reports: '周报', events: '事件', views: '视图' } as const;
+export const FOLDERS = { deals: '项目', engagements: '跟进', reports: '周报', events: '事件', views: '视图', settings: '设置' } as const;
 
 const ILLEGAL = /[\\/:*?"<>|#^[\]]/g;
 
