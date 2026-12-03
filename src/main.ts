@@ -5,6 +5,10 @@ import { parseFunds } from './core/funds';
 import { createDealAndOpen, createEngagementAndOpen, ensureScaffold, openLedger, registerFolder } from './shell/actions';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
+import { ReportModal } from './shell/ReportModal';
+import { recoverPending } from './shell/journal';
+import { previewReport, saveReport, localToday } from './shell/actions';
+import { mondayOf } from './core/weeks';
 import { NewDealModal } from './shell/NewDealModal';
 import { NewEngagementModal } from './shell/NewEngagementModal';
 import { readVaultFiles } from './shell/vault-port';
@@ -65,8 +69,32 @@ export default class DealFlowPlugin extends Plugin {
         })).open();
       }),
     });
+    this.addCommand({
+      id: 'write-report',
+      name: '写周报',
+      callback: () => reportErrors(async () => {
+        await ensureScaffold(this.app);
+        const files = await readVaultFiles(this.app, true);
+        const today = localToday();
+        const week = mondayOf(today);
+        const author = this.app.vault.getName();
+        new ReportModal(this.app, listDeals(files), week, today, author,
+          rows => previewReport(this.app, { author, week, rows }),
+          rows => reportErrors(async () => {
+            const { plan, path } = await saveReport(this.app, { author, week, rows });
+            new Notice(`已保存周报:${plan.add.length} 条事件(${path})`);
+          }),
+        ).open();
+      }),
+    });
     this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openLedger(this.app)) });
 
-    this.app.workspace.onLayoutReady(() => { void reportErrors(() => ensureScaffold(this.app)); });
+    this.app.workspace.onLayoutReady(() => {
+      void reportErrors(async () => {
+        const n = await recoverPending(this.app);
+        if (n > 0) new Notice(`上次保存周报时中断,已回滚 ${n} 个未完成的文件,请重新保存。`, 10000);
+        await ensureScaffold(this.app);
+      });
+    });
   }
 }

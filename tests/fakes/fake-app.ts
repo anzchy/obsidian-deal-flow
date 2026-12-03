@@ -20,6 +20,7 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
         store.set(path, content); return new TFile(path);
       },
       createFolder: async (path: string) => { folders.add(path); },
+      delete: async (f: TFile) => { store.delete(f.path); },
       process: async (f: TFile, fn: (c: string) => string) => { const next = fn(store.get(f.path) ?? ''); store.set(f.path, next); return next; },
       getAbstractFileByPath: (path: string) => (store.has(path) ? new TFile(path) : folders.has(path) ? { path } : null),
     },

@@ -25,6 +25,7 @@ describe('plugin shell', () => {
     expect(cmd('open-ledger').name).toBe('打开项目台账');
     expect(cmd('new-engagement').name).toBe('新建跟进');
     expect(cmd('register-folder').name).toBe('登记材料夹');
+    expect(cmd('write-report').name).toBe('写周报');
     expect([...fake.store.keys()].sort()).toEqual(['视图/事件.base', '视图/跟进.base', '视图/项目.base', '设置/基金.md']);
   });
 

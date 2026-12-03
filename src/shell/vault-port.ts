@@ -3,12 +3,14 @@ import type { Write, VaultFiles } from '../core/bases';
 import { FOLDERS } from '../core/paths';
 
 const WATCHED = [`${FOLDERS.deals}/`, `${FOLDERS.engagements}/`, `${FOLDERS.settings}/`, `${FOLDERS.views}/`];
+const WATCHED_FOR_REPORTS = [...WATCHED, `${FOLDERS.events}/`, `${FOLDERS.reports}/`];
 
 /** 读出核心需要的文件:项目与视图目录下的 md/base 内容,其余只占位。 */
-export async function readVaultFiles(app: App): Promise<Map<string, string>> {
+export async function readVaultFiles(app: App, withReports = false): Promise<Map<string, string>> {
   const out = new Map<string, string>();
+  const roots = withReports ? WATCHED_FOR_REPORTS : WATCHED;
   for (const f of app.vault.getFiles()) {
-    if (!WATCHED.some(p => f.path.startsWith(p))) continue;
+    if (!roots.some(p => f.path.startsWith(p))) continue;
     out.set(f.path, f.extension === 'md' || f.extension === 'base' ? await app.vault.cachedRead(f) : '');
   }
   return out;

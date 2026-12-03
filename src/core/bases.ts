@@ -47,7 +47,8 @@ views:
       - file.name
       - note.day
       - note.type
-      - note.engagement_id
+      - note.author
+      - note.source
 `;
 
 /** 返回需要创建的 .base 文件;已存在的(哪怕被用户改过)绝不覆盖。 */

@@ -19,6 +19,7 @@ Obsidian 插件:把投资例会/周报与项目台账连成一条时间线(Base 
 - 命令:`npm install`、`npm run check`(类型检查 + 测试 + 构建)、`npm test`。
 - 核心(`src/core/`)不得引用 `obsidian`;外壳(`src/shell/`、`src/main.ts`)保持很薄。测试放 `tests/core/`、`tests/shell/`,用虚构数据。
 - 插件源码不得出现网络 API(`tests/meta.test.ts` 会检查);AI 整理是 v1.1 的受限例外,见 ADR-0004。
+- **交付流程(用户规定)**:每次写完代码 → 运行 `npm run check` → 交给 Agy 审计(`/cc-suite:agy`,只读)→ 修完所有 critical/high 发现 → 才请用户做真机测试。有 critical/high 未修时不得请用户测试。
 - 改变用户可见行为的提交,同时改账簿对应行;状态升级为 `Shipped` 需要真机记录,实现者不能自己出记录。
 
 ## Agent skills
