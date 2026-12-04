@@ -138,7 +138,7 @@
 
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
 |---|---|---|---|---|---|---|---|
-| VIEW-01 | 项目时间线 | Partial | 集成 | S3 | US32、US33、US34 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 项目页内嵌的时间线按时间排序列出该项目的事件;每条能跳回来源周报;阶段变化与结局有标记 限制：真机已验(含同名项目分流);事件.base 在项目页内嵌并显示日期、类型、作者、来源;阶段变化标记属 #8 |
+| VIEW-01 | 项目时间线 | Partial | 集成 | S3 | US32、US33、US34 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 项目页内嵌的时间线按时间排序列出该项目的事件;每条能跳回来源周报;阶段变化与结局有标记 限制：真机已验(含同名项目分流);事件.base 在项目页内嵌并显示日期、类型、作者、来源;阶段变化标记属 #8;真机另发现事件的 `source` 是纯文本、不可点击,「跳回周报」未满足([SKELETON-J1J2-2026-12-04](validation/SKELETON-J1J2-2026-12-04.md)) |
 | VIEW-02 | 项目表格 | Partial | 真机 | S3 | US35 | `src/core/bases.ts` | `项目.base` 的表格视图列出全部项目、并行状态与最近一次;可按列排序、筛选 限制：`项目.base` 在真实 Obsidian 里渲染并列出项目([T02-2026-12-03](validation/T02-project-create-2026-12-03.md));并行状态与最近一次两列未做(DEAL-04、VIEW-06),排序与筛选未专门验证 |
 | VIEW-03 | 跟进看板 | Absent | 无 | S3 | US36 | — | 看板按阶段分列,一张卡片是一条进行中的跟进;拖拽无法改变阶段;阶段只能经校验动作变化 |
 | VIEW-04 | 超期未动 | Absent | 无 | S3 | US37、US38 | — | 距归属于它的最近一条进展或决策超过 30 天的进行中跟进被列出;新建待办、安排计划日期、仅归属项目的事件都不重置计时;已有结局的跟进不出现 |
