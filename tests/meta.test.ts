@@ -55,7 +55,9 @@ describe('desktop-only guard works (UI-05)', () => {
     };
     const mod = { exports: {} as { default?: unknown } };
     // 执行产物:模块加载期间发生的每一次 require 都会经过 fakeRequire,不管它写在哪一行、缩进多少
-    new Function('require', 'module', 'exports', text)(fakeRequire, mod, mod.exports);
+    // 遮蔽 process/globalThis.require 之类的旁路(process.getBuiltinModule、process.binding):加载期不许碰它们
+    new Function('require', 'module', 'exports', 'process', text)(fakeRequire, mod, mod.exports, undefined);
+    await new Promise<void>(r => setImmediate(r));                // 让加载期发起的动态 import() 等微任务也跑完再断言
     expect(requested).toContain('obsidian');                       // 防止什么都没执行到
     expect(requested.filter(m => !ALLOWED_AT_LOAD.includes(m))).toEqual([]);
     expect(typeof mod.exports.default).toBe('function');           // 插件类确实导出了
@@ -110,7 +112,7 @@ function staticNodeImports(source: string): string[] {
 
 describe('local only (DATA-02)', () => {
   const sources = walk('src').filter(f => f.endsWith('.ts'));
-  const banned = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /\bajax(Promise)?\b/, /sendBeacon/, /\bEventSource\b/, /navigator\.connection/, /https?:\/\//, /from ['"](node:)?(http|https|net|dgram|tls)['"]/, /requestUrl/];
+  const banned = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /\bajax(Promise)?\b/, /sendBeacon/, /\bEventSource\b/, /navigator\.connection/, /https?:\/\//, /(?:from\s+|require\(\s*)['"](node:)?(http|https|http2|net|dgram|tls|dns)['"]/, /requestUrl/];
   it('has no network access in plugin source', () => {
     for (const f of sources) {
       const text = readFileSync(f, 'utf8');
