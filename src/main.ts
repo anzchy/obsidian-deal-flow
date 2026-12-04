@@ -1,6 +1,6 @@
 import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
-import { dealLabels, listDeals } from './core/deals';
+import { dealLabels, dealSuggestionLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
 import { BASE_SPECS, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
@@ -12,6 +12,8 @@ import { ReportModal } from './shell/ReportModal';
 import { recoverPending } from './shell/journal';
 import { authorKey, mondayOf } from './core/weeks';
 import { NewDealModal } from './shell/NewDealModal';
+import { DealIdentityModal } from './shell/DealIdentityModal';
+import { addAliasToDeal, renameDealNote } from './shell/deal-identity';
 import { NewEngagementModal } from './shell/NewEngagementModal';
 import { readVaultFiles } from './shell/vault-port';
 import { reportErrors } from './shell/report';
@@ -50,11 +52,39 @@ export default class DealFlowPlugin extends Plugin {
       callback: () => reportErrors(async () => {
         const files = await readVaultFiles(this.app);
         // 失败要抛给弹窗:弹窗保持打开、输入保留,原因显示在弹窗里。
-        new NewDealModal(this.app, files, async name => {
-          const deal = await createDealAndOpen(this.app, { name });
+        new NewDealModal(this.app, files, async (name, sector) => {
+          const deal = await createDealAndOpen(this.app, { name, ...(sector ? { sector } : {}) });
           const file = deal.path.replace(/^.*\//, '').replace(/\.md$/, '');
           new Notice(file === deal.name ? `已新建项目「${deal.name}」` : `已新建项目「${deal.name}」(笔记:${file})`);
         }).open();
+      }),
+    });
+    this.addCommand({
+      id: 'add-alias',
+      name: '为项目添加别名',
+      callback: () => reportErrors(async () => {
+        const files = await readVaultFiles(this.app);
+        const deals = listDeals(files);
+        const activePath = this.app.workspace.getActiveFile()?.path;
+        const preselect = deals.find(d => d.path === activePath)?.id ?? null;
+        new DealIdentityModal(this.app, 'alias', deals, preselect, async (dealId, alias) => {
+          const r = await addAliasToDeal(this.app, dealId, alias);
+          new Notice(`已为「${r.deal.name}」添加别名「${r.aliases.at(-1)}」`);
+        }, listEngagements(files)).open();
+      }),
+    });
+    this.addCommand({
+      id: 'rename-deal',
+      name: '重命名项目',
+      callback: () => reportErrors(async () => {
+        const files = await readVaultFiles(this.app);
+        const deals = listDeals(files);
+        const activePath = this.app.workspace.getActiveFile()?.path;
+        const preselect = deals.find(d => d.path === activePath)?.id ?? null;
+        new DealIdentityModal(this.app, 'rename', deals, preselect, async (dealId, name) => {
+          const p = await renameDealNote(this.app, dealId, name);
+          new Notice(`已把「${p.oldName}」改名为「${p.newName}」,旧名保留为别名`);
+        }, listEngagements(files)).open();
       }),
     });
     this.addCommand({

@@ -98,8 +98,8 @@
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
 |---|---|---|---|---|---|---|---|
 | DEAL-01 | 新建项目 | Shipped | 真机 | S1、S2 | US1、US19 | `src/core/deals.ts`、`src/shell/actions.ts`、`src/shell/NewDealModal.ts`、`src/main.ts` | 在周报的项目联想里输入一个新公司名并选「新建项目」(或命令面板「新建项目」):台账出现该项目,有不透明的 `deal_id`;重启 Obsidian 后仍在 范围说明:命令面板入口与重启后仍在已真机通过([T02-2026-12-03](validation/T02-project-create-2026-12-03.md));周报里联想「新建项目」的入口未做(#5、DEAL-02);同名项目只提示、不合并;骨架 J1+J2 真机复验通过([SKELETON-J1J2-2026-12-04](validation/SKELETON-J1J2-2026-12-04.md)) |
-| DEAL-02 | 别名与联想 | Absent | 无 | S2 | US2、US3、US17 | — | 给项目加一个别名,在周报里输入别名能联想到它;联想项显示「正式名 + 赛道 + 首次接触年份」;两家重名公司能被区分 |
-| DEAL-03 | 项目身份稳定 | Absent | 无 | S1 | US1 | — | 给项目改名后,旧名自动成为别名;`deal_id` 不变;旧周报里的链接仍指向该项目 |
+| DEAL-02 | 别名与联想 | Partial | 集成 | S2 | US2、US3、US17 | `src/core/deals.ts`、`src/shell/deal-identity.ts`、`src/shell/DealIdentityModal.ts`、`src/shell/ReportModal.ts`、`src/shell/NewDealModal.ts`、`tests/core/alias-identity.test.ts`、`tests/shell/alias-identity.test.ts` | 给项目加一个别名,在周报里输入别名能联想到它;联想项显示「正式名 + 赛道 + 首次接触年份」;两家重名公司能被区分 范围说明:加别名用命令面板「为项目添加别名」;写周报每行有一个「输入名字或别名…」筛选框,下拉里按字面匹配(正式名或别名,忽略大小写与空白,完全相等 > 前缀 > 包含,不做模糊猜测),别名命中的注明是哪个别名,回车选第一个匹配项(没输入时不选);赛道是项目笔记上可选的 `sector` 一行,新建项目时可填,**还没有改赛道的入口**(手改笔记即可);首次接触年份取名下最早一条跟进的开始日期,没有跟进则不显示;同名同赛道同年份时追加笔记文件名与 ID;别名与别家项目重名只提示(两家都列出),不阻止;**未真机验证**;「周报里联想不到时直接新建项目」的入口未做 |
+| DEAL-03 | 项目身份稳定 | Partial | 集成 | S1 | US1 | `src/core/deals.ts`、`src/shell/deal-identity.ts`、`src/shell/DealIdentityModal.ts`、`tests/core/alias-identity.test.ts`、`tests/shell/alias-identity.test.ts` | 给项目改名后,旧名自动成为别名;`deal_id` 不变;旧周报里的链接仍指向该项目 范围说明:用命令面板「重命名项目」;改 `name`、`aliases` 与正文里的 `# 旧名` 标题(只改这三处,其余字节不动),并用 Obsidian 的文件管理器把笔记改成新名,别处指向它的链接由 Obsidian 自动更新(依赖用户开着「自动更新内部链接」,默认开);只在笔记文件名是按旧名起的(含「(2)」变体)时才改文件名,用户自己起的文件名不动;新文件名被占用时用「(2)」;事件笔记按 `deal_id` 指向项目,改名不动它们(单元测试已证明字节不变);改名中途名字被别处改过则停止;文件改名失败时名字与别名已更新,错误里说明且 ID 不变;**「旧周报里的链接仍指向该项目」依赖真 Obsidian 的链接更新,单元测试替身不更新链接,未真机验证**;手工在 Obsidian 里直接改名不会自动把旧名加进别名 |
 | DEAL-04 | 并行状态显示 | Absent | 无 | S3 | US12、US83 | — | 一个项目有「已投」和「尽调中」两条跟进时,项目行同时显示两者,并指出哪条超期;没有跟进的项目显示「未接触」 |
 
 ### 跟进
