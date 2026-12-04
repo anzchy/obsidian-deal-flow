@@ -6,19 +6,26 @@ import type { VaultFiles, Write } from './bases';
 export const FUNDS_PATH = `${FOLDERS.settings}/基金.md`;
 export const DEFAULT_FUNDS: readonly string[] = ['主基金'];
 
-/** 读取 vault 里的基金受控列表;笔记缺失或为空时用默认值。 */
+/** 读取 vault 里的基金受控列表;笔记缺失或没有 funds 这一行时用默认值;写了 funds 却解析不出任何基金时报错,不静默回退。 */
 export function parseFunds(vault: VaultFiles): string[] {
   const content = vault.get(FUNDS_PATH);
   const out: string[] = [];
+  let unreadable = false;
   if (content !== undefined) {
     const { data } = parseFrontmatter(content);
-    if (Array.isArray(data.funds)) {
-      for (const f of data.funds) {
+    const v = data.funds;
+    if (Array.isArray(v)) {
+      for (const f of v) {
         if (typeof f !== 'string') continue;
         const t = f.trim();
         if (t !== '' && !out.includes(t)) out.push(t);
       }
+    } else if (typeof v === 'string' && v.trim() !== '') {
+      unreadable = true; // 写了值但不是列表,例如 funds: 主基金 专项基金A
     }
+  }
+  if (out.length === 0 && unreadable) {
+    throw new EngagementError('fund-not-in-list', `「${FUNDS_PATH}」里的 funds 没能解析出任何基金。请写成 funds: [主基金, 专项基金A] 的形式。`);
   }
   return out.length > 0 ? out : [...DEFAULT_FUNDS];
 }

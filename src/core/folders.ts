@@ -10,8 +10,10 @@ export const FOLDER_KEY = 'default_folder';
 export function normalizeFolderPath(input: string): string {
   const t = input.trim();
   if (t === '') throw new FolderError('路径不能为空。');
-  if (/[\r\n]/.test(t)) throw new FolderError('路径里不能有换行。');
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(t)) throw new FolderError('路径里不能有换行或控制字符。');
   if (!t.startsWith('/')) throw new FolderError('请使用绝对路径(以 / 开头),不支持 ~ 或相对路径。');
+  if (t.split('/').some(seg => seg === '..' || seg === '.')) throw new FolderError('路径里不能含有 . 或 .. 段,请使用完整的绝对路径。');
   const stripped = t.replace(/\/+$/, '');
   return stripped === '' ? '/' : stripped;
 }

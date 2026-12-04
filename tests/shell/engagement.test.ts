@@ -50,3 +50,43 @@ describe('createEngagementAndOpen', () => {
     expect(after).toContain('engagement_summary: [主基金 · 线索]');
   });
 });
+
+describe('createEngagementAndOpen: audit #4', () => {
+  it('rolls back the new engagement note when patching the project note fails (no orphan)', async () => {
+    const { fake, deal } = await seed();
+    const before = [...fake.store.keys()].sort();
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async () => { throw new Error('项目笔记已被删除'); };
+    await expect(createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '主基金' }, () => '11111111', '2026-12-03')).rejects.toThrow('项目笔记已被删除');
+    fake.app.vault.process = orig;
+    expect([...fake.store.keys()].sort()).toEqual(before);
+  });
+
+  it('two engagements created at the same time both end up in the summary', async () => {
+    const { fake, deal } = await seed();
+    fake.store.set('设置/基金.md', '---\nfunds: [主基金, 专项基金A]\n---\n');
+    let n = 0; const rnd = () => String(20000000 + n++);
+    await Promise.all([
+      createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '主基金' }, rnd, '2026-12-03'),
+      createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '专项基金A' }, rnd, '2026-12-03'),
+    ]);
+    expect(parseFrontmatter(fake.store.get(deal.path)!).data.engagement_summary).toHaveLength(2);
+    expect([...fake.store.keys()].filter(k => k.startsWith('跟进/'))).toHaveLength(2);
+  });
+
+  it('reads live file contents, not a stale cache, when computing the summary', async () => {
+    const { fake, deal } = await seed();
+    fake.store.set('跟进/eng-99999999.md', '---\nengagement_id: eng-99999999\ndeal_id: ' + deal.id + '\nfund_id: 主基金\nstage: 初聊\noutcome:\nstarted: 2026-01-01\n---\n');
+    fake.app.vault.cachedRead = async () => '过期的缓存内容';
+    await createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '主基金' }, () => '11111111', '2026-12-03');
+    expect(parseFrontmatter(fake.store.get(deal.path)!).data.engagement_summary).toEqual(['主基金 · 初聊', '主基金 · 线索']);
+  });
+});
+
+describe('scaffold races (audit #8)', () => {
+  it('two ensureScaffold calls at once neither fail nor duplicate', async () => {
+    const fake = makeFakeApp();
+    await Promise.all([ensureScaffold(fake.app as never), ensureScaffold(fake.app as never), ensureScaffold(fake.app as never)]);
+    expect([...fake.store.keys()].sort()).toEqual(['视图/事件.base', '视图/跟进.base', '视图/项目.base', '设置/基金.md']);
+  });
+});

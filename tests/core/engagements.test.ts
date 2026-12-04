@@ -63,3 +63,10 @@ describe('summarize', () => {
   });
   it('is empty for a deal without engagements', () => { expect(summarize([])).toEqual([]); });
 });
+
+describe('engagement id vs existing files (audit #7)', () => {
+  it('skips an id whose file already exists even without frontmatter, case-insensitively', () => {
+    const v = vault({ '跟进/ENG-aaaaaaaa.md': '用户随手建的文件' });
+    expect(createEngagement(v, { dealId: 'd-1', fund: '主基金' }, rng('aaaaaaaa', 'bbbbbbbb'), TODAY).engagement.id).toBe('eng-bbbbbbbb');
+  });
+});

@@ -143,3 +143,14 @@ describe('write failures', () => {
     expect([...fake.store.keys()].some(k => k.startsWith('项目/'))).toBe(false);
   });
 });
+
+describe('reportErrors (audit #12)', () => {
+  it('shows EngagementError and FolderError messages without the generic prefix', async () => {
+    const { EngagementError } = await import('../../src/core/engagement-error');
+    const { FolderError } = await import('../../src/core/folders');
+    const { reportErrors } = await import('../../src/shell/report');
+    await reportErrors(async () => { throw new EngagementError('fund-not-in-list', '基金不在列表里'); });
+    await reportErrors(async () => { throw new FolderError('路径不存在'); });
+    expect(Notice.messages).toEqual(['基金不在列表里', '路径不存在']);
+  });
+});

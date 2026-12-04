@@ -99,3 +99,27 @@ describe('ensureBaseFiles', () => {
     expect(ensureBaseFiles(files({ '视图/项目.base': 'x', '视图/事件.base': 'y', '视图/跟进.base': 'z' }))).toEqual([]);
   });
 });
+
+describe('createDeal on a case-insensitive filesystem (audit #3)', () => {
+  it('adds a suffix when only the letter case differs', () => {
+    const existing = files({ '项目/ABC.md': note('d-11111111', 'ABC') });
+    expect(createDeal(existing, { name: 'abc' }, rng('22222222')).writes[0]!.path).toBe('项目/abc (2).md');
+  });
+});
+describe('sanitizeFileName hardening (audit #6)', () => {
+  it('drops leading dots and control characters and caps the length', async () => {
+    const { sanitizeFileName } = await import('../../src/core/paths');
+    expect(sanitizeFileName('..隐藏')).toBe('隐藏');
+    expect(sanitizeFileName('.')).toBe('');
+    expect(sanitizeFileName('a\u0000b\u001fc')).toBe('abc');
+    expect(new TextEncoder().encode(sanitizeFileName('长'.repeat(200))).length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('sanitizeFileName: dots mixed with spaces (re-audit #5)', () => {
+  it('does not leave a leading dot behind', async () => {
+    const { sanitizeFileName } = await import('../../src/core/paths');
+    expect(sanitizeFileName('. .hidden')).toBe('hidden');
+    expect(sanitizeFileName(' . ')).toBe('');
+  });
+});

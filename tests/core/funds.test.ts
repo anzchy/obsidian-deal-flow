@@ -22,6 +22,20 @@ describe('funds list', () => {
   });
 });
 
+describe('parseFunds: unreadable list is an error, not a silent default (audit #5)', () => {
+  it('reads zero-indent block lists and lists with a trailing comment', () => {
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\nfunds:\n- 主基金\n- 专项基金A\n---\n' }))).toEqual(['主基金', '专项基金A']);
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\nfunds: [主基金, 专项基金A] # 备注\n---\n' }))).toEqual(['主基金', '专项基金A']);
+  });
+  it('throws when funds is written but cannot be parsed into any fund', () => {
+    expect(() => parseFunds(files({ [FUNDS_PATH]: '---\nfunds: 主基金 专项基金A\n---\n' }))).toThrow('没能解析出任何基金');
+  });
+  it('still falls back to the default for an empty list or a missing key', () => {
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\nfunds: []\n---\n' }))).toEqual(DEFAULT_FUNDS);
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\n其他: 1\n---\n' }))).toEqual(DEFAULT_FUNDS);
+  });
+});
+
 describe('normalizeFund', () => {
   const list = ['主基金', '专项基金A'];
   it('returns the canonical spelling from the list', () => {
@@ -30,5 +44,13 @@ describe('normalizeFund', () => {
   it('rejects anything not in the list so one fund is never split in two', () => {
     try { normalizeFund('专项 基金A', list); expect.unreachable(); }
     catch (e) { expect((e as EngagementError).code).toBe('fund-not-in-list'); }
+  });
+});
+
+describe('parseFunds on valid but unusual input (re-audit #1)', () => {
+  it('does not throw for an empty funds key, a list with a comment, or a body line starting with "funds:"', () => {
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\nfunds:\n---\n' }))).toEqual(DEFAULT_FUNDS);
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\nfunds: [] # 备注\n---\n' }))).toEqual(DEFAULT_FUNDS);
+    expect(parseFunds(files({ [FUNDS_PATH]: '---\nfunds: [主基金]\n---\nfunds: 正文里的一行\n' }))).toEqual(['主基金']);
   });
 });

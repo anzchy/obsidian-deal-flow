@@ -26,10 +26,11 @@ export default class DealFlowPlugin extends Plugin {
       name: '新建项目',
       callback: () => reportErrors(async () => {
         const files = await readVaultFiles(this.app);
-        new NewDealModal(this.app, files, name => reportErrors(async () => {
+        // 失败要抛给弹窗:弹窗保持打开、输入保留,原因显示在弹窗里。
+        new NewDealModal(this.app, files, async name => {
           const deal = await createDealAndOpen(this.app, { name });
           new Notice(`已新建项目「${deal.name}」`);
-        })).open();
+        }).open();
       }),
     });
     this.addCommand({
@@ -41,10 +42,10 @@ export default class DealFlowPlugin extends Plugin {
         const deals = listDeals(files);
         const activePath = this.app.workspace.getActiveFile()?.path;
         const preselect = deals.find(d => d.path === activePath)?.id ?? null;
-        new NewEngagementModal(this.app, deals, parseFunds(files), preselect, (dealId, fund) => reportErrors(async () => {
+        new NewEngagementModal(this.app, deals, parseFunds(files), preselect, async (dealId, fund) => {
           const { engagement } = await createEngagementAndOpen(this.app, { dealId, fund });
           new Notice(`已新建跟进:${engagement.fund} · ${engagement.stage ?? '线索'}`);
-        })).open();
+        }).open();
       }),
     });
     this.addCommand({
@@ -59,10 +60,10 @@ export default class DealFlowPlugin extends Plugin {
           const d = deals.find(x => x.id === id);
           return d ? getDefaultFolder(files.get(d.path) ?? '') : null;
         };
-        new FolderModal(this.app, deals, preselect, current, (dealId, path) => reportErrors(async () => {
+        new FolderModal(this.app, deals, preselect, current, async (dealId, path) => {
           const saved = await registerFolder(this.app, dealId, path);
           new Notice(`已登记材料夹:${saved}`);
-        })).open();
+        }).open();
       }),
     });
     this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openLedger(this.app)) });

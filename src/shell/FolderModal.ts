@@ -23,6 +23,7 @@ export class FolderModal extends Modal {
     contentEl.createDiv({ text: '材料夹的绝对路径(在 Finder 里右键文件夹 → 拷贝为路径名)' });
     const input = contentEl.createEl('input', { type: 'text', placeholder: '/Users/你/Documents/…/示例项目甲' });
     const hint = contentEl.createDiv({ cls: 'deal-flow-hint' });
+    const error = contentEl.createDiv({ cls: 'deal-flow-error' });
     const refresh = (): void => {
       const cur = this.currentPath(dealSelect.value);
       hint.setText(cur ? `当前已登记:${cur}(新路径会替换它;只记录路径,不会改动文件夹里的任何东西)` : '只记录路径,不会复制、移动或修改文件夹里的任何东西。');
@@ -30,7 +31,13 @@ export class FolderModal extends Modal {
     dealSelect.addEventListener('change', refresh);
     refresh();
     const button = contentEl.createEl('button', { text: '登记', cls: 'mod-cta' });
-    const submit = (): void => { this.close(); void this.onSubmit(dealSelect.value, input.value); };
+    let busy = false;
+    // 先执行并校验,成功才关闭;失败时弹窗保持打开、输入保留,原因显示在弹窗里。
+    const submit = (): void => {
+      if (busy) return;
+      busy = true; error.setText('');
+      void this.onSubmit(dealSelect.value, input.value).then(() => { busy = false; this.close(); }, (e: unknown) => { busy = false; error.setText(e instanceof Error ? e.message : String(e)); });
+    };
     button.addEventListener('click', submit);
     input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter') submit(); });
   }

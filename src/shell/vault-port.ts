@@ -9,7 +9,8 @@ export async function readVaultFiles(app: App): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (const f of app.vault.getFiles()) {
     if (!WATCHED.some(p => f.path.startsWith(p))) continue;
-    out.set(f.path, f.extension === 'md' || f.extension === 'base' ? await app.vault.cachedRead(f) : '');
+    // 用 read 而不是 cachedRead:这些内容会被用来计算并写回,必须是磁盘上的最新内容。
+    out.set(f.path, f.extension === 'md' || f.extension === 'base' ? await app.vault.read(f) : '');
   }
   return out;
 }
@@ -19,7 +20,10 @@ async function ensureFolder(app: App, path: string): Promise<void> {
   let cur = '';
   for (const p of parts) {
     cur = cur ? `${cur}/${p}` : p;
-    if (!app.vault.getAbstractFileByPath(cur)) await app.vault.createFolder(cur);
+    if (!app.vault.getAbstractFileByPath(cur)) {
+      try { await app.vault.createFolder(cur); }
+      catch (e) { if (!app.vault.getAbstractFileByPath(cur)) throw e; /* 别处刚建好了,视为成功 */ }
+    }
   }
 }
 

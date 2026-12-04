@@ -1,5 +1,5 @@
 import { parseFrontmatter, serializeFrontmatter } from './frontmatter';
-import { FOLDERS, sanitizeFileName, uniqueNotePath } from './paths';
+import { FOLDERS, pathSet, sanitizeFileName, uniqueNotePath } from './paths';
 import type { VaultFiles, Write } from './bases';
 
 export interface Deal { id: string; name: string; aliases: string[]; path: string }
@@ -48,7 +48,7 @@ export function createDeal(vault: VaultFiles, input: NewDealInput, random: () =>
   if (fileBase === '') throw new DealError('name-unusable', '项目名里没有可用于文件名的字符');
   const aliases = (input.aliases ?? []).map(a => a.trim()).filter(a => a !== '');
   const id = newDealId(new Set(listDeals(vault).map(d => d.id)), random);
-  const path = uniqueNotePath(FOLDERS.deals, fileBase, p => vault.has(p));
+  const path = uniqueNotePath(FOLDERS.deals, fileBase, pathSet(vault.keys()));
   const content = serializeFrontmatter({ deal_id: id, name, aliases, tags: ['deal'], engagement_summary: [] })
     + `# ${name}\n\n## 跟进\n\n![[跟进.base]]\n\n## 时间线\n\n![[事件.base]]\n`;
   return { deal: { id, name, aliases, path }, writes: [{ path, content }] };

@@ -33,6 +33,14 @@ describe('NewDealModal', () => {
     expect(out).toEqual(['甲']);
   });
 
+  it('keeps the dialog open and shows the reason when creating fails (audit #11)', async () => {
+    const m = new NewDealModal({} as never, new Map(), async () => { throw new Error('项目名里没有可用于文件名的字符'); });
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    el.find('input')!.value = '...'; el.find('button')!.fire('click'); await tick();
+    expect((m as unknown as { opened: boolean }).opened).toBe(true);
+    expect(el.find('div', 'deal-flow-warning')!.text).toContain('没有可用于文件名');
+  });
   it('submits on Enter', async () => {
     const out: string[] = []; const { input } = open({}, out);
     type(input, '示例项目丙'); input.fire('keydown', { key: 'Enter' }); await tick();

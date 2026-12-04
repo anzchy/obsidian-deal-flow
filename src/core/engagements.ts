@@ -1,5 +1,5 @@
 import { parseFrontmatter, serializeFrontmatter, type Value } from './frontmatter';
-import { FOLDERS } from './paths';
+import { FOLDERS, pathSet } from './paths';
 import { listDeals } from './deals';
 import { normalizeFund, parseFunds } from './funds';
 import { EngagementError } from './engagement-error';
@@ -37,10 +37,10 @@ export function summarize(es: readonly Engagement[]): string[] {
     .map(e => `${e.fund} · ${e.outcome ?? e.stage ?? '线索'}`);
 }
 
-function newEngagementId(taken: Set<string>, random: () => string): string {
+function newEngagementId(taken: Set<string>, pathTaken: (p: string) => boolean, random: () => string): string {
   for (let i = 0; i < 20; i++) {
     const id = `eng-${random()}`;
-    if (!taken.has(id)) return id;
+    if (!taken.has(id) && !pathTaken(`${FOLDERS.engagements}/${id}.md`)) return id;
   }
   throw new EngagementError('id-exhausted', '无法生成不重复的跟进 ID');
 }
@@ -56,7 +56,7 @@ export function createEngagement(
   if (!deal) throw new EngagementError('deal-not-found', '找不到这个项目,请重新选择。');
   const fund = normalizeFund(input.fund, parseFunds(vault));
   const existing = listEngagements(vault);
-  const id = newEngagementId(new Set(existing.map(e => e.id)), random);
+  const id = newEngagementId(new Set(existing.map(e => e.id)), pathSet(vault.keys()), random);
   const path = `${FOLDERS.engagements}/${id}.md`;
   const engagement: Engagement = { id, dealId: deal.id, fund, stage: '线索', outcome: null, started: today, path };
   const content = serializeFrontmatter({

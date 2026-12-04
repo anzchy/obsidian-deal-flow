@@ -33,3 +33,18 @@ describe('NewEngagementModal', () => {
     expect(el.children.some(c => c.text.includes('新建项目'))).toBe(true);
   });
 });
+
+describe('NewEngagementModal failure handling (re-audit #4)', () => {
+  it('stays open and shows the reason when creating fails, closes only on success', async () => {
+    const fail = new NewEngagementModal({} as never, deals, ['主基金'], null, async () => { throw new Error('基金列表读不出来'); });
+    fail.open();
+    const el = (fail as unknown as { contentEl: FakeEl }).contentEl;
+    el.find('button')!.fire('click'); await tick();
+    expect((fail as unknown as { opened: boolean }).opened).toBe(true);
+    expect(el.find('div', 'deal-flow-error')!.text).toBe('基金列表读不出来');
+    const ok = new NewEngagementModal({} as never, deals, ['主基金'], null, async () => undefined);
+    ok.open();
+    (ok as unknown as { contentEl: FakeEl }).contentEl.find('button')!.fire('click'); await tick();
+    expect((ok as unknown as { opened: boolean }).opened).toBe(false);
+  });
+});
