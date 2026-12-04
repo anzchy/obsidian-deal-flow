@@ -120,3 +120,82 @@ describe('buttons are disabled while a save or preview is running (audit low)', 
     expect(el().find('div', 'deal-flow-msg')!.text).toBe('磁盘已满');
   });
 });
+
+describe('modal state under async races (audit high, round 2)', () => {
+  const plan = { add: [{ id: 'ev-1', dealName: '甲', type: '进展' as const, text: 'x', day: '2026-12-03' }], keep: [], remove: [], files: ['周报/2026-W49-作者甲.md'] };
+  const mk = (preview: () => Promise<typeof plan>, save: () => Promise<void> = async () => undefined) => {
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲', preview, save);
+    m.open();
+    const el = () => (m as unknown as { contentEl: FakeEl }).contentEl;
+    return { m, el, row: () => el().find('div', 'deal-flow-rows')!.children[0]! };
+  };
+  const deferred = <T,>() => { let res!: (v: T) => void; let rej!: (e: Error) => void; const p = new Promise<T>((a, b) => { res = a; rej = b; }); return { p, res, rej }; };
+
+  it('disables every control while a preview is running, then re-enables them', async () => {
+    const d = deferred<typeof plan>();
+    const { el, row } = mk(() => d.p);
+    el().find('button', 'preview')!.fire('click');
+    for (const c of [el().find('input', 'author')!, row().find('select', 'deal')!, row().find('select', 'type')!, row().find('input', 'text')!, row().find('select', 'day')!, row().find('button', 'del')!, el().find('button', 'add')!, el().find('button', 'preview')!, el().find('button', 'save')!]) {
+      expect(c.disabled).toBe(true);
+    }
+    d.res(plan); await tick();
+    expect(el().find('input', 'author')!.disabled).toBe(false);
+    expect(el().find('button', 'preview')!.disabled).toBe(false);
+  });
+
+  it('discards a preview that comes back after the content changed (edit-revision check)', async () => {
+    const d = deferred<typeof plan>();
+    const { m, el } = mk(() => d.p);
+    el().find('button', 'preview')!.fire('click');
+    (m as unknown as { clearPlan(): void }).clearPlan(); // 模拟期间内容变了
+    d.res(plan); await tick();
+    expect(el().find('div', 'deal-flow-plan')).toBeUndefined();
+  });
+
+  it('shows a preview that comes back with no edits in between', async () => {
+    const d = deferred<typeof plan>();
+    const { el } = mk(() => d.p);
+    el().find('button', 'preview')!.fire('click'); d.res(plan); await tick();
+    expect(el().find('div', 'deal-flow-plan')).toBeDefined();
+  });
+
+  it('add and delete clear a visible preview', async () => {
+    const { el, row } = mk(async () => plan);
+    el().find('button', 'preview')!.fire('click'); await tick();
+    expect(el().find('div', 'deal-flow-plan')).toBeDefined();
+    el().find('button', 'add')!.fire('click');
+    expect(el().find('div', 'deal-flow-plan')).toBeUndefined();
+    el().find('button', 'preview')!.fire('click'); await tick();
+    row().find('button', 'del')!.fire('click');
+    expect(el().find('div', 'deal-flow-plan')).toBeUndefined();
+  });
+
+  it('re-enables both buttons after a failed save', async () => {
+    const d = deferred<void>();
+    const { el } = mk(async () => plan, () => d.p);
+    el().find('button', 'save')!.fire('click'); d.rej(new Error('磁盘已满')); await tick();
+    expect(el().find('button', 'save')!.disabled).toBe(false);
+    expect(el().find('button', 'preview')!.disabled).toBe(false);
+  });
+
+  it('a preview that returns after the dialog was closed neither draws nor throws', async () => {
+    const d = deferred<typeof plan>();
+    const { m, el } = mk(() => d.p);
+    el().find('button', 'preview')!.fire('click');
+    m.close();
+    d.res(plan); await tick();
+    expect(el().children).toHaveLength(0);
+  });
+
+  it('a save that fails after the dialog was closed tells the user with a notice instead of drawing into a hidden dialog', async () => {
+    const { Notice } = await import('../mocks/obsidian');
+    Notice.reset();
+    const d = deferred<void>();
+    const { m, el } = mk(async () => plan, () => d.p);
+    el().find('button', 'save')!.fire('click');
+    m.close();
+    d.rej(new Error('磁盘已满')); await tick();
+    expect(Notice.messages.join('\n')).toContain('磁盘已满');
+    expect(el().children).toHaveLength(0);
+  });
+});
