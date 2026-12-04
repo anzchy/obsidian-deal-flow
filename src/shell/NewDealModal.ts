@@ -1,6 +1,7 @@
 import { Modal, type App } from 'obsidian';
 import { checkNewDeal, dealLabels, listDeals } from '../core/deals';
 import type { VaultFiles } from '../core/bases';
+import { dialogActions, dialogField, dialogHead, styleModal } from './dialog';
 
 /** 新建项目的小窗:输入公司名;遇到同名/同别名项目时先提示,再点一次才真正新建(绝不自动合并)。 */
 export class NewDealModal extends Modal {
@@ -9,15 +10,19 @@ export class NewDealModal extends Modal {
 
   constructor(app: App, private readonly files: VaultFiles, private readonly onSubmit: (name: string) => Promise<void>) {
     super(app);
+    styleModal(this);
   }
 
   override onOpen(): void {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl('h3', { text: '新建项目' });
-    const input = contentEl.createEl('input', { type: 'text', placeholder: '公司名称' });
-    const warning = contentEl.createDiv({ cls: 'deal-flow-warning' });
-    const button = contentEl.createEl('button', { text: '新建', cls: 'mod-cta' });
+    dialogHead(contentEl, '新建项目');
+    const body = contentEl.createDiv({ cls: 'df-body' });
+    const field = dialogField(body, '公司名称');
+    const input = field.createEl('input', { type: 'text', placeholder: '公司名称' });
+    field.createDiv({ cls: 'df-hint', text: '只建一个项目笔记,不会改动你的任何文件夹。' });
+    const warning = body.createDiv({ cls: 'df-msg deal-flow-warning' });
+    const button = dialogActions(contentEl, '新建', () => this.close());
 
     const submit = async (): Promise<void> => {
       const name = input.value.trim();
