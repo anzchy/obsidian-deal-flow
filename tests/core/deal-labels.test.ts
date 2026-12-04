@@ -14,9 +14,20 @@ describe('dealLabels: same-name projects must be distinguishable in pickers', ()
     expect(l['d-4e443730']).toContain('4e443730');
     expect(l['d-4e443730']).toContain('示例项目庚 (2)');
   });
-  it('treats names that differ only by case or spaces as the same name', () => {
+  it('treats names that differ only by case or surrounding spaces as the same name (both get a disambiguating suffix)', () => {
     const l = dealLabels([d('d-aaaa1111', 'Abc', '项目/Abc.md'), d('d-bbbb2222', ' abc ', '项目/abc (2).md')]);
+    expect(l['d-aaaa1111']).toContain('aaaa1111');
+    expect(l['d-bbbb2222']).toContain('bbbb2222');
     expect(l['d-aaaa1111']).not.toBe(l['d-bbbb2222']);
+  });
+  it('treats names that differ only in internal spacing as the same name', () => {
+    const l = dealLabels([d('d-aaaa1111', '示例  项目', '项目/一.md'), d('d-bbbb2222', '示例 项目', '项目/二.md')]);
+    expect(l['d-aaaa1111']).toContain('aaaa1111');
+    expect(l['d-bbbb2222']).toContain('bbbb2222');
+  });
+  it('does not add a suffix to a name that is unique even when others look similar', () => {
+    const l = dealLabels([d('d-aaaa1111', '甲', '项目/甲.md'), d('d-bbbb2222', '甲乙', '项目/甲乙.md')]);
+    expect(l).toEqual({ 'd-aaaa1111': '甲', 'd-bbbb2222': '甲乙' });
   });
   it('keeps every label unique for three projects sharing one name', () => {
     const l = dealLabels([d('d-aaaaaaaa', '甲', '项目/甲.md'), d('d-bbbbbbbb', '甲', '项目/甲 (2).md'), d('d-cccccccc', '甲', '项目/甲 (3).md')]);

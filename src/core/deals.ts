@@ -10,7 +10,7 @@ export class DealError extends Error {
   constructor(public readonly code: DealErrorCode, message: string) { super(message); this.name = 'DealError'; }
 }
 
-const norm = (s: string) => s.trim().toLowerCase();
+const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 
 /** 项目目录下带 deal_id 的笔记即项目;其余笔记忽略。 */
 export function listDeals(vault: VaultFiles): Deal[] {

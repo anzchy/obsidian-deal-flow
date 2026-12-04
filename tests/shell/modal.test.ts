@@ -47,3 +47,19 @@ describe('NewDealModal', () => {
     expect(out).toEqual(['示例项目丙']);
   });
 });
+
+describe('NewDealModal duplicate warning with several same-name projects (audit medium)', () => {
+  it('names each existing project unambiguously', async () => {
+    const files = new Map([
+      ['项目/甲.md', '---\ndeal_id: d-1aaaaaaa\nname: 示例项目庚\naliases: []\n---\n'],
+      ['项目/甲 (2).md', '---\ndeal_id: d-2bbbbbbb\nname: 示例项目庚\naliases: []\n---\n'],
+    ]);
+    const m = new NewDealModal({} as never, files, async () => undefined);
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    el.find('input')!.value = '示例项目庚'; el.find('button')!.fire('click'); await tick();
+    const text = el.find('div', 'deal-flow-warning')!.text;
+    expect(text).toContain('1aaaaaaa');
+    expect(text).toContain('2bbbbbbb');
+  });
+});
