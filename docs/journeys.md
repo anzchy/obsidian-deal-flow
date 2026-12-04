@@ -129,7 +129,7 @@
 
 ## J9 升级插件后更新视图
 
-> 账簿行 `VIEW-12` 随 [#33 / PR #41](https://github.com/anzchy/obsidian-deal-flow/pull/41) 引入;在它合并前,账簿里还没有这一行,本旅程描述的是目标体验。
+> 对应账簿行 `VIEW-12`([#33 / PR #41](https://github.com/anzchy/obsidian-deal-flow/pull/41))。
 
 插件按设计**绝不覆盖**你 vault 里已有的 `.base` 视图(你可能改过列和过滤)。所以升级后拿不到新版默认视图里的新列——除非插件主动、克制地问你一次。
 
@@ -179,7 +179,7 @@
 | **B 加厚 J2** | J2 全部支线 | S1、S2、S3 | DEAL-02、DEAL-03、DEAL-04、ENG-02、ENG-03、ENG-04、WEEK-04、WEEK-05、WEEK-06、WEEK-09、WEEK-10、WEEK-11、WEEK-12、WEEK-13、WEEK-16、DATA-03、DATA-04、VIEW-03、VIEW-04、VIEW-06 |
 | **C 例会** | J3 | S3 | VIEW-05、VIEW-07、VIEW-08、VIEW-09、VIEW-10、VIEW-11、UI-01、UI-02 |
 | **D 资料与再来** | J4 + J5 | S2、S4 | FOLD-02、FOLD-03、ENG-05 |
-| 加固 | J9 + J10 | S2、S3 | VIEW-12(随 #41)、WEEK-11 |
+| 加固 | J9 + J10 | S2、S3 | VIEW-12、WEEK-11 |
 | V1.1 | J6 + 打磨 + AI 整理 | — | TODO-01…04、FOLD-05、UI-03、UI-04、WEEK-14、WEEK-15 |
 | V1.5 | J7 + J8 | — | LAND-01…05、IMP-01…05 |
 

@@ -1,5 +1,5 @@
 import type { App } from 'obsidian';
-import { ensureBaseFiles, PROJECT_BASE_PATH } from '../core/bases';
+import { BASE_SPECS, ensureBaseFiles, findOutdatedBases, nextBackupPath, PROJECT_BASE_PATH, type BaseUpdate, type DismissedVersions } from '../core/bases';
 import { createDeal, type Deal, type NewDealInput } from '../core/deals';
 import { createEngagement, type Engagement, type NewEngagementInput } from '../core/engagements';
 import { setFrontmatterKey } from '../core/frontmatter';
@@ -105,4 +105,46 @@ export async function openLedger(app: App): Promise<void> {
   await ensureScaffold(app);
   const base = asFile(app, PROJECT_BASE_PATH);
   if (base) await app.workspace.getLeaf(false).openFile(base);
+}
+
+/** 只读检查 vault 中是否有版本低于默认模板的 `.base` 文件;绝不改动任何文件。 */
+export async function checkOutdatedBases(app: App, dismissed: DismissedVersions = {}): Promise<BaseUpdate[]> {
+  // 只读插件管理的那几个视图文件(ensureScaffold 刚读过整个 vault,这里不再读第二遍)
+  const files = new Map<string, string>();
+  for (const spec of BASE_SPECS) {
+    const f = asFile(app, spec.path);
+    if (f) files.set(spec.path, await app.vault.read(f));
+  }
+  return findOutdatedBases(files, dismissed);
+}
+
+const CHANGED_MSG = (path: string): string => `「${path}」在提示弹出之后被改动过(同步、别的编辑器或视图保存都可能),为避免覆盖你的改动,已停止更新。请重启 Obsidian 重新检查。`;
+
+/**
+ * 更新 `.base` 文件:先在同目录备份旧文件(不覆盖已有备份),再写入新版模板。
+ * `expectedContent` 是弹窗展示时看到的内容:磁盘上现在的内容不一样,说明文件在这期间被改过
+ * (可能已被用户改动而没走「你改过它」的二次确认,也可能已被同步升级到更新的版本),这时直接拒绝,
+ * 不建备份、不写文件。写入回调里再确认一次:只要备份之后文件又变了,就原样保留当前内容,绝不覆盖没备份到的东西。
+ */
+export function updateBaseWithBackup(app: App, path: string, latestContent: string, expectedContent: string): Promise<{ backupPath: string }> {
+  return serialized(async () => {
+    const file = asFile(app, path);
+    if (!file) throw new Error(`找不到视图文件:${path}`);
+    const oldContent = await app.vault.read(file);
+    if (oldContent !== expectedContent) throw new Error(CHANGED_MSG(path));
+    const existingPaths = app.vault.getFiles().map(f => f.path);
+    const backupPath = nextBackupPath(path, existingPaths);
+    await app.vault.create(backupPath, oldContent);
+    let changed = false;
+    await app.vault.process(file, current => {
+      if (current !== oldContent) { changed = true; return current; } // 备份之后又被改了:不动它
+      return latestContent;
+    });
+    if (changed) {
+      const stale = asFile(app, backupPath);
+      if (stale) { try { await app.vault.delete(stale); } catch { /* 过期备份留着也无害 */ } }
+      throw new Error(CHANGED_MSG(path));
+    }
+    return { backupPath };
+  });
 }

@@ -1,0 +1,194 @@
+import { describe, it, expect } from 'vitest';
+import {
+  BASE_SPECS,
+  ENGAGEMENT_BASE_PATH,
+  EVENT_BASE_PATH,
+  PROJECT_BASE_PATH,
+  ensureBaseFiles,
+  findOutdatedBases,
+  formatBaseDiff,
+  isBaseModified,
+  nextBackupPath,
+  parseBaseVersion,
+  readDismissedBaseVersions,
+  type BaseSpec,
+} from '../../src/core/bases';
+
+const OLD_V0_PROJECT_BASE = `filters:
+  and:
+    - file.hasTag("deal")
+views:
+  - type: table
+    name: 项目
+    order:
+      - file.name
+      - note.deal_id
+      - note.aliases
+`;
+
+describe('base version markers and default semantics', () => {
+  it('generates every .base with a version marker while keeping existing YAML semantics', () => {
+    const writes = ensureBaseFiles(new Map());
+    expect(writes.map(w => w.path).sort()).toEqual([EVENT_BASE_PATH, ENGAGEMENT_BASE_PATH, PROJECT_BASE_PATH].sort());
+    for (const w of writes) {
+      expect(parseBaseVersion(w.content)).toBeGreaterThanOrEqual(1);
+      expect(w.content.startsWith('# deal-flow-base-version: ')).toBe(true);
+    }
+    const proj = writes.find(w => w.path === PROJECT_BASE_PATH)!.content;
+    expect(proj).toContain('file.hasTag("deal")');
+    expect(proj).toContain('note.engagement_summary');
+  });
+
+  it('never returns a write for an existing .base', () => {
+    const vault = new Map([[PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE]]);
+    const writes = ensureBaseFiles(vault);
+    expect(writes.some(w => w.path === PROJECT_BASE_PATH)).toBe(false);
+  });
+
+  it('treats missing or invalid version markers as version 0', () => {
+    expect(parseBaseVersion(OLD_V0_PROJECT_BASE)).toBe(0);
+    expect(parseBaseVersion('# deal-flow-base-version: 0\nfilters: {}\n')).toBe(0);
+    expect(parseBaseVersion('# deal-flow-base-version: abc\nfilters: {}\n')).toBe(0);
+    expect(parseBaseVersion('# deal-flow-base-version: 2\nfilters: {}\n')).toBe(2);
+  });
+});
+
+describe('findOutdatedBases and user-modification detection', () => {
+  it('returns nothing when all .base files are already at the latest version', () => {
+    const vault = new Map(ensureBaseFiles(new Map()).map(w => [w.path, w.content]));
+    expect(findOutdatedBases(vault)).toEqual([]);
+  });
+
+  it('detects a version 0 unedited old 项目.base and flags modified=false', () => {
+    const vault = new Map([[PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE]]);
+    const updates = findOutdatedBases(vault);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      path: PROJECT_BASE_PATH,
+      currentVersion: 0,
+      latestVersion: 1,
+      modified: false,
+    });
+    expect(updates[0]!.whatsNew).toContain('engagement_summary');
+    expect(updates[0]!.latestContent).toContain('note.engagement_summary');
+  });
+
+  it('detects user edits on both version 0 and versioned .base files', () => {
+    const editedV0 = OLD_V0_PROJECT_BASE + '      - note.my_custom_col\n';
+    const vault = new Map([[PROJECT_BASE_PATH, editedV0]]);
+    const [u0] = findOutdatedBases(vault);
+    expect(u0!.currentVersion).toBe(0);
+    expect(u0!.modified).toBe(true);
+
+    const specV2: BaseSpec = {
+      ...BASE_SPECS[0]!,
+      version: 2,
+      content: '# deal-flow-base-version: 2\n' + OLD_V0_PROJECT_BASE,
+      historical: {
+        ...BASE_SPECS[0]!.historical,
+        1: [BASE_SPECS[0]!.content],
+      },
+    };
+    expect(isBaseModified(specV2, BASE_SPECS[0]!.content, 1)).toBe(false);
+    expect(isBaseModified(specV2, BASE_SPECS[0]!.content + '      - note.extra\n', 1)).toBe(true);
+  });
+
+  it('suppresses prompts for a dismissed version, but prompts again on the next version', () => {
+    const vault = new Map([[PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE]]);
+    expect(findOutdatedBases(vault, { [PROJECT_BASE_PATH]: 1 })).toEqual([]);
+
+    const specV2: BaseSpec = {
+      ...BASE_SPECS[0]!,
+      version: 2,
+      content: '# deal-flow-base-version: 2\n' + OLD_V0_PROJECT_BASE,
+      whatsNew: '新增第 2 版列',
+    };
+    const next = findOutdatedBases(vault, { [PROJECT_BASE_PATH]: 1 }, [specV2]);
+    expect(next).toHaveLength(1);
+    expect(next[0]!.latestVersion).toBe(2);
+  });
+
+  it('safely parses dismissedBaseVersions from arbitrary plugin data', () => {
+    expect(readDismissedBaseVersions(null)).toEqual({});
+    expect(readDismissedBaseVersions({ author: '作者甲' })).toEqual({});
+    expect(readDismissedBaseVersions({ dismissedBaseVersions: { [PROJECT_BASE_PATH]: 1, bad: -1, nope: '2' } }))
+      .toEqual({ [PROJECT_BASE_PATH]: 1 });
+  });
+});
+
+describe('nextBackupPath and formatBaseDiff', () => {
+  it('picks .bak first, then .bak.2 / .bak.3 without overwriting existing backups (case-insensitive)', () => {
+    expect(nextBackupPath(PROJECT_BASE_PATH, [PROJECT_BASE_PATH])).toBe('视图/项目.base.bak');
+    expect(nextBackupPath(PROJECT_BASE_PATH, [PROJECT_BASE_PATH, '视图/项目.base.bak'])).toBe('视图/项目.base.bak.2');
+    expect(nextBackupPath(PROJECT_BASE_PATH, [PROJECT_BASE_PATH, '视图/项目.base.BAK', '视图/项目.base.bak.2'])).toBe('视图/项目.base.bak.3');
+  });
+
+  it('formats a readable line diff showing added columns', () => {
+    const latest = BASE_SPECS.find(s => s.path === PROJECT_BASE_PATH)!.content;
+    const diff = formatBaseDiff(OLD_V0_PROJECT_BASE, latest);
+    expect(diff).toContain('+ # deal-flow-base-version: 1');
+    expect(diff).toContain('+       - note.engagement_summary');
+  });
+});
+
+describe('every file the plugin generated in the past is recognised as unmodified (no false 「你改过它」)', () => {
+  // 逐字取自历史版本:#26(首个版本)、#28(加跟进汇总列与跟进视图)、#36(时间线改为作者/来源)。
+  const EVENT_26 = `filters:\n  and:\n    - file.inFolder("事件")\n    - 'deal_id == this.deal_id'\nviews:\n  - type: table\n    name: 时间线\n    order:\n      - file.name\n      - note.day\n      - note.type\n      - note.engagement_id\n`;
+  const EVENT_36 = EVENT_26.replace('      - note.engagement_id\n', '      - note.author\n      - note.source\n');
+  const PROJECT_28 = OLD_V0_PROJECT_BASE + '      - note.engagement_summary\n';
+  const ENGAGEMENT_28 = `filters:\n  and:\n    - file.inFolder("跟进")\n    - 'deal_id == this.deal_id'\nviews:\n  - type: table\n    name: 跟进\n    order:\n      - file.name\n      - note.fund_id\n      - note.stage\n      - note.outcome\n      - note.started\n`;
+
+  it.each([
+    ['项目.base (#26)', PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE],
+    ['项目.base (#28)', PROJECT_BASE_PATH, PROJECT_28],
+    ['事件.base (#26/#28,最后一列是跟进)', EVENT_BASE_PATH, EVENT_26],
+    ['事件.base (#36 起,作者与来源)', EVENT_BASE_PATH, EVENT_36],
+    ['跟进.base (#28)', ENGAGEMENT_BASE_PATH, ENGAGEMENT_28],
+  ])('%s is version 0 and unmodified', (_label, path, content) => {
+    const [u] = findOutdatedBases(new Map([[path, content]]));
+    expect(u).toMatchObject({ path, currentVersion: 0, modified: false });
+  });
+
+  it('still flags a hand-edited 事件.base as modified', () => {
+    const edited = EVENT_26.replace('note.day', 'note.day\n      - note.week');
+    const [u] = findOutdatedBases(new Map([[EVENT_BASE_PATH, edited]]));
+    expect(u!.modified).toBe(true);
+  });
+
+  it('describes what actually changes for 事件.base: author and source columns, with the source clickable', () => {
+    const [u] = findOutdatedBases(new Map([[EVENT_BASE_PATH, EVENT_26]]));
+    expect(u!.whatsNew).toContain('作者');
+    expect(u!.whatsNew).toContain('来源');
+  });
+});
+
+describe('the version marker is only the first line (#33 M1)', () => {
+  const body = 'filters: {}\n';
+  it('accepts a marker on the first line, including CRLF and a BOM', () => {
+    expect(parseBaseVersion('# deal-flow-base-version: 3\n' + body)).toBe(3);
+    expect(parseBaseVersion('# deal-flow-base-version: 3\r\n' + body)).toBe(3);
+    expect(parseBaseVersion('\uFEFF# deal-flow-base-version: 3\n' + body)).toBe(3);
+  });
+  it('ignores the same text anywhere else in the file, so user content cannot fake a version', () => {
+    expect(parseBaseVersion(body + '# deal-flow-base-version: 99\n')).toBe(0);
+    expect(parseBaseVersion('# 我的注释\n# deal-flow-base-version: 99\n' + body)).toBe(0);
+    expect(parseBaseVersion('# deal-flow-base-version: abc\n# deal-flow-base-version: 99\n' + body)).toBe(0);
+  });
+  it('a file with a fake marker further down is still offered the update', () => {
+    const sneaky = OLD_V0_PROJECT_BASE + '# deal-flow-base-version: 99\n';
+    const [u] = findOutdatedBases(new Map([[PROJECT_BASE_PATH, sneaky]]));
+    expect(u).toMatchObject({ currentVersion: 0, modified: true });
+  });
+});
+
+describe('formatBaseDiff stays bounded for very long files (#33 L2)', () => {
+  it('compares only the first lines and says how many were omitted', () => {
+    const big = Array.from({ length: 1000 }, (_v, i) => `line ${i}`).join('\n');
+    const out = formatBaseDiff(big, big + '\nextra');
+    expect(out.split('\n').length).toBeLessThan(500);
+    expect(out).toContain('已省略');
+  });
+  it('does not change the output for a normal short file', () => {
+    expect(formatBaseDiff('a\nb', 'a\nb\nc')).toBe('  a\n  b\n+ c');
+  });
+});
