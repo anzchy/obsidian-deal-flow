@@ -167,7 +167,7 @@ describe('the version marker is only the first line (#33 M1)', () => {
   it('accepts a marker on the first line, including CRLF and a BOM', () => {
     expect(parseBaseVersion('# deal-flow-base-version: 3\n' + body)).toBe(3);
     expect(parseBaseVersion('# deal-flow-base-version: 3\r\n' + body)).toBe(3);
-    expect(parseBaseVersion('﻿# deal-flow-base-version: 3\n' + body)).toBe(3);
+    expect(parseBaseVersion('\uFEFF# deal-flow-base-version: 3\n' + body)).toBe(3);
   });
   it('ignores the same text anywhere else in the file, so user content cannot fake a version', () => {
     expect(parseBaseVersion(body + '# deal-flow-base-version: 99\n')).toBe(0);
