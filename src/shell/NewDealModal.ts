@@ -1,5 +1,5 @@
 import { Modal, type App } from 'obsidian';
-import { checkNewDeal } from '../core/deals';
+import { checkNewDeal, dealLabels, listDeals } from '../core/deals';
 import type { VaultFiles } from '../core/bases';
 
 /** 新建项目的小窗:输入公司名;遇到同名/同别名项目时先提示,再点一次才真正新建(绝不自动合并)。 */
@@ -25,7 +25,8 @@ export class NewDealModal extends Modal {
       const dups = checkNewDeal(this.files, name);
       if (dups.length > 0 && this.confirmedFor !== name) {
         this.confirmedFor = name;
-        warning.setText(`已有相似项目:${dups.map(d => d.name).join('、')}。再点一次「仍然新建」会新建一个独立的项目,不会合并。`);
+        const labels = dealLabels(listDeals(this.files));
+        warning.setText(`已有相似项目:${dups.map(d => labels[d.id] ?? d.name).join('、')}。再点一次「仍然新建」会新建一个独立的项目,不会合并。`);
         button.setText('仍然新建');
         return;
       }
