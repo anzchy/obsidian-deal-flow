@@ -11,6 +11,7 @@ export const EVENT_TYPES: readonly EventType[] = ['进展', '决策', '待办'];
 export interface Row { dealId: string; type: EventType; text: string; day: string }
 export interface ReportInput { author: string; week: string; rows: readonly Row[] }
 
+/** 预览里的 id 只是这次构建时随机生成的占位,保存时会重新生成;预览界面不应展示它。 */
 export interface PlanItem { id: string; dealName: string; type: EventType; text: string; day: string }
 /** 保存预览:将新增 / 保留 / 移除的事件,以及将写入的文件。 */
 /** files 只列保存时**确定**会写入的文件(周报路径);事件笔记的编号在每次构建时随机生成,预览里不承诺具体文件名。 */

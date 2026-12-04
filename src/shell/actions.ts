@@ -8,7 +8,6 @@ import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
 import { buildSave, type ReportInput, type SavePlan } from '../core/reports';
-import { reportPath } from '../core/weeks';
 import { writeAtomically } from './journal';
 import { applyWrites, asFile, modifyNote, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
@@ -89,7 +88,7 @@ export async function saveReport(app: App, input: ReportInput, random: () => str
   const files = await readVaultFiles(app, true);
   const { writes, plan } = buildSave(files, input, random);
   const created = await writeAtomically(app, writes);
-  const path = reportPath(input.author, input.week);
+  const path = plan.files[0]!; // 以 buildSave 为准,不另行重算
   const note = created.find(f => f.path === path);
   if (note) await app.workspace.getLeaf(false).openFile(note);
   return { plan, path };

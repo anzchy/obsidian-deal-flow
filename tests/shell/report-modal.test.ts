@@ -34,10 +34,14 @@ describe('ReportModal', () => {
     expect((m as unknown as { contentEl: FakeEl }).contentEl.find('div', 'deal-flow-msg')!.text).toBe('第 1 行请选公司。');
     expect((m as unknown as { opened: boolean }).opened).toBe(true);
   });
-  it('shows what a preview would write', async () => {
+  it('shows what a preview would write: the count, the certain report path, and that event ids come at save time', async () => {
     const { el } = open([], async () => ({ add: [{ id: 'ev-1', dealName: '甲', type: '进展', text: 'x', day: '2026-12-03' }], keep: [], remove: [], files: ['周报/2026-W49-作者甲.md'] }));
     el().find('button', 'preview')!.fire('click'); await tick();
-    expect(el().find('div', 'deal-flow-plan')!.children[0]!.text).toContain('将新增 1 条');
+    const text = el().find('div', 'deal-flow-plan')!.children[0]!.text;
+    expect(text).toContain('将新增 1 条');
+    expect(text).toContain('周报/2026-W49-作者甲.md');
+    expect(text).toContain('编号在保存时生成');
+    expect(text).not.toContain('ev-');
   });
   it('passes the author the user typed, so two people in one vault never share a file', async () => {
     const saved: Row[][] = []; const authors: string[] = [];
@@ -78,5 +82,41 @@ describe('ReportModal labels same-name projects (integration audit #3)', () => {
     row.find('input', 'text')!.value = 'x'; row.find('input', 'text')!.fire('input');
     el.find('button', 'save')!.fire('click'); await new Promise(r => setTimeout(r, 0));
     expect(saved[0]![0]!.dealId).toBe('d-2bbbbbbb');
+  });
+});
+
+describe('a stale preview must disappear when the user edits anything (audit high)', () => {
+  const preview = async () => ({ add: [{ id: 'ev-1', dealName: '甲', type: '进展' as const, text: 'x', day: '2026-12-03' }], keep: [], remove: [], files: ['周报/2026-W49-作者甲.md'] });
+  const edits: Array<[string, (el: () => FakeEl, row: () => FakeEl) => void]> = [
+    ['author', (el) => { const a = el().find('input', 'author')!; a.value = '作者乙'; a.fire('input'); }],
+    ['company', (_e, row) => { const s = row().find('select', 'deal')!; s.value = 'd-1'; s.fire('change'); }],
+    ['type', (_e, row) => { const s = row().find('select', 'type')!; s.value = '待办'; s.fire('change'); }],
+    ['content', (_e, row) => { const t = row().find('input', 'text')!; t.value = '改了'; t.fire('input'); }],
+    ['day', (_e, row) => { const s = row().find('select', 'day')!; s.value = '2026-12-01'; s.fire('change'); }],
+  ];
+  for (const [name, edit] of edits) {
+    it(`editing the ${name} clears the visible preview`, async () => {
+      const { el, row } = open([], preview);
+      el().find('button', 'preview')!.fire('click'); await tick();
+      expect(el().find('div', 'deal-flow-plan')).toBeDefined();
+      edit(el, row);
+      expect(el().find('div', 'deal-flow-plan')).toBeUndefined();
+    });
+  }
+});
+
+describe('buttons are disabled while a save or preview is running (audit low)', () => {
+  it('disables preview and save during an in-flight save and re-enables them after a failure', async () => {
+    let fail!: (e: Error) => void;
+    const pending = new Promise<void>((_r, rej) => { fail = rej; });
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲', async () => ({ add: [], keep: [], remove: [], files: [] }), () => pending);
+    m.open();
+    const el = () => (m as unknown as { contentEl: FakeEl }).contentEl;
+    el().find('button', 'save')!.fire('click');
+    expect(el().find('button', 'save')!.disabled).toBe(true);
+    expect(el().find('button', 'preview')!.disabled).toBe(true);
+    fail(new Error('磁盘已满')); await tick();
+    expect(el().find('button', 'save')!.disabled).toBe(false);
+    expect(el().find('div', 'deal-flow-msg')!.text).toBe('磁盘已满');
   });
 });

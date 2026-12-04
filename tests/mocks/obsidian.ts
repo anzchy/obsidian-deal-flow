@@ -31,7 +31,7 @@ export class Plugin {
 
 export class FakeEl {
   tag: string; text = ''; value = ''; cls = ''; disabled = false; attrs: Record<string, string> = {};
-  children: FakeEl[] = []; private handlers: Record<string, Array<(e: unknown) => void>> = {};
+  children: FakeEl[] = []; parent: FakeEl | null = null; private handlers: Record<string, Array<(e: unknown) => void>> = {};
   constructor(tag = 'div') { this.tag = tag; }
   empty(): void { this.children = []; }
   setText(t: string): void { this.text = t; }
@@ -40,8 +40,9 @@ export class FakeEl {
     e.text = o.text ?? ''; e.cls = o.cls ?? ''; e.value = o.value ?? '';
     if (o.type) e.attrs.type = o.type;
     if (o.placeholder) e.attrs.placeholder = o.placeholder;
-    this.children.push(e); return e;
+    e.parent = this; this.children.push(e); return e;
   }
+  remove(): void { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; }
   createDiv(o: { text?: string; cls?: string } = {}): FakeEl { return this.createEl('div', o); }
   addEventListener(type: string, fn: (e: unknown) => void): void { (this.handlers[type] ??= []).push(fn); }
   fire(type: string, ev: unknown = {}): void { for (const h of this.handlers[type] ?? []) h(ev); }
