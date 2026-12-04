@@ -106,7 +106,7 @@
 
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
 |---|---|---|---|---|---|---|---|
-| ENG-01 | 新建跟进 | Partial | 真机 | S2 | US4、US5、US80 | `src/core/engagements.ts`、`src/core/funds.ts`、`src/shell/actions.ts`、`src/shell/NewEngagementModal.ts`、`src/main.ts` | 在项目抽屉选基金并「新建跟进」:出现一条阶段为「线索」的跟进笔记;同一项目可同时存在多条 限制：命令面板入口、多条跟进、重启后仍在已真机通过([T03-2026-12-03](validation/T03-engagement-2026-12-03.md));「项目抽屉」入口未做(随 #21);阶段推进、回退、结局属 ENG-02/03/04 |
+| ENG-01 | 新建跟进 | Partial | 真机 | S2 | US4、US5、US80 | `src/core/engagements.ts`、`src/core/funds.ts`、`src/shell/actions.ts`、`src/shell/NewEngagementModal.ts`、`src/main.ts` | 在项目抽屉选基金并「新建跟进」:出现一条阶段为「线索」的跟进笔记;同一项目可同时存在多条 限制：命令面板入口、多条跟进、重启后仍在已真机通过([T03-2026-12-03](validation/T03-engagement-2026-12-03.md));「项目抽屉」入口未做(随 #21);阶段推进、回退、结局属 ENG-02/03/04;同名项目在选择器中可区分、跟进与材料夹写给所选项目已真机通过(Codex Computer Use,[SAMENAME-2026-12-04](validation/SAMENAME-RETEST-2026-12-04.md)) |
 | ENG-02 | 推进阶段 | Absent | 无 | S2 | US6、US81 | — | 通过校验表单把阶段推进一步;跳级被拒绝;推进后产生一条不可删除的决策事件 |
 | ENG-03 | 回退阶段须填原因 | Absent | 无 | S2 | US7 | — | 回退阶段时不填原因被拒绝;填原因后成功,原因记入决策事件 |
 | ENG-04 | 给出结局 | Absent | 无 | S2 | US8、US9、US11 | — | 给跟进选「放弃」时必须填放弃原因;结局产生后该跟进不再有阶段,且不出现在看板里 |
@@ -154,7 +154,7 @@
 
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
 |---|---|---|---|---|---|---|---|
-| FOLD-01 | 登记默认材料夹 | Partial | 真机 | S4 | US47 | `src/core/folders.ts`、`src/shell/actions.ts`、`src/shell/FolderModal.ts`、`src/shell/folder-port.ts`、`src/main.ts` | 给项目登记一个本地目录并设为默认;只记录路径,不复制、不移动文件 限制：命令面板入口、替换、重启后仍在已真机通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「项目抽屉」入口随 #21;未做系统目录选择框;多材料夹与标签属 FOLD-05(v1.1) |
+| FOLD-01 | 登记默认材料夹 | Partial | 真机 | S4 | US47 | `src/core/folders.ts`、`src/shell/actions.ts`、`src/shell/FolderModal.ts`、`src/shell/folder-port.ts`、`src/main.ts` | 给项目登记一个本地目录并设为默认;只记录路径,不复制、不移动文件 限制：命令面板入口、替换、重启后仍在已真机通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「项目抽屉」入口随 #21;未做系统目录选择框;多材料夹与标签属 FOLD-05(v1.1);同名项目在选择器中可区分、跟进与材料夹写给所选项目已真机通过(Codex Computer Use,[SAMENAME-2026-12-04](validation/SAMENAME-RETEST-2026-12-04.md)) |
 | FOLD-02 | 在 Finder 中打开 | Absent | 无 | S4 | US48 | — | 项目抽屉里点「在 Finder 中打开」或命令面板同名命令:macOS 打开该目录本身(不是选中它);两个入口都要验 |
 | FOLD-03 | 路径不存在的提示 | Absent | 无 | S4 | US50 | — | 目录被移走后点打开:提示路径不存在,可重新选择;插件不报错、不静默无反应 |
 | FOLD-04 | 不改动用户文件 | Partial | 真机 | S4 | US51 | `tests/shell/folder.test.ts`、`src/shell/folder-port.ts` | 登记与打开后,材料夹内的文件与目录名、修改时间都未变化 限制：登记不改动材料夹:自动化(真实文件系统)与真机 Finder 核对均通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「打开」之后不变属 #17,未验 |
