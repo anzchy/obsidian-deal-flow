@@ -24,7 +24,7 @@
   --df-on-accent: var(--text-on-accent);
   /* 语义色:只用于需要注意的地方;浅/深色各取一个满足 4.5:1 的值 */
   --df-ok: #2fb67c;
-  --df-warn: #9a6a10;
+  --df-warn: #7a5200;
   --df-bad: #b8322c;
   /* 形状(Mado:控件 6、内层 4、弹层 10) */
   --df-r-control: 6px;
@@ -64,11 +64,11 @@
 }
 .df-modal .df-foot .df-status { flex: 1; min-width: 0; }
 .df-modal .df-foot .df-spacer { flex: 1; }
-/* 小弹窗的操作条:状态文字在左,取消、主按钮靠右;DOM 顺序就是视觉顺序,Tab 键从左到右 */
-.df-modal .df-foot-actions .df-status { order: -1; }
+/* 小弹窗的操作条:DOM 顺序就是视觉顺序(状态文字 / 取消 / 主按钮),Tab 键从左到右 */
 
 /* ── 表单控件 ───────────────────────────── */
 .df-modal .df-field { display: flex; flex-direction: column; gap: 6px; }
+.df-modal .df-field > label.df-fl { display: flex; flex-direction: column; gap: 6px; }
 .df-modal .df-label { font-size: 12px; color: var(--df-muted); }
 .df-modal .df-hint { font-size: 12px; line-height: 1.6; color: var(--df-muted); }
 

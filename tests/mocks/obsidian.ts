@@ -43,6 +43,8 @@ export class FakeEl {
     for (const [k, v] of Object.entries(o.attr ?? {})) if (v !== null) e.attrs[k] = String(v);
     e.parent = this; this.children.push(e); return e;
   }
+  get parentElement(): FakeEl | null { return this.parent; }
+  setAttribute(k: string, v: string): void { this.attrs[k] = v; }
   remove(): void { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; }
   createDiv(o: { text?: string; cls?: string; attr?: Record<string, string | number | boolean | null> } = {}): FakeEl { return this.createEl('div', o); }
   addEventListener(type: string, fn: (e: unknown) => void): void { (this.handlers[type] ??= []).push(fn); }
