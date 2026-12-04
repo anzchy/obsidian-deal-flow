@@ -161,12 +161,62 @@ export function isBaseModified(spec: BaseSpec, content: string, version: number)
 
 /** 从插件持久化数据中安全读取「保留我的版本」记录。 */
 export function readDismissedBaseVersions(data: unknown): DismissedVersions {
+  return readVersionMap(data, 'dismissedBaseVersions');
+}
+
+/** 插件数据里记的「这个视图文件当前是哪一版」:路径 → 版本号。 */
+export type RecordedVersions = Readonly<Record<string, number>>;
+
+/**
+ * 从插件持久化数据里读出各视图的已记录版本。
+ * 为什么要记:版本标记写在文件首行,但 Obsidian 自带的 Bases 编辑器重写文件时会把首行注释丢掉
+ * (真机验收 B9 复现:隐藏一列后标记没了,重启被误判成版本 0 +「你改过它」)。所以插件在自己的数据里也记一份。
+ */
+export function readRecordedBaseVersions(data: unknown): RecordedVersions {
+  return readVersionMap(data, 'baseVersions');
+}
+
+function readVersionMap(data: unknown, key: string): Record<string, number> {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
-  const raw = (data as { dismissedBaseVersions?: unknown }).dismissedBaseVersions;
+  const raw = (data as Record<string, unknown>)[key];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (typeof v === 'number' && Number.isSafeInteger(v) && v > 0) out[k] = v;
+  }
+  return out;
+}
+
+/** 内容与某个已知的「版本 0」历史模板逐字相同(忽略换行风格与末尾空行):这就是原样的旧模板。 */
+function isPristineOldTemplate(spec: BaseSpec, content: string): boolean {
+  const norm = normalizeText(content);
+  return (spec.historical[0] ?? []).some(t => normalizeText(t) === norm);
+}
+
+/**
+ * 一个视图文件现在是哪一版。优先级:
+ * 1) 文件首行有版本标记 → 以标记为准;
+ * 2) 没有标记,但内容是原样的旧模板 → 版本 0(防止把从备份恢复的真旧文件按记录当成新版);
+ * 3) 没有标记、也不是原样旧模板(例如被 Obsidian 的 Bases 编辑器重写过)→ 用插件数据里记录的版本,没有记录才算 0。
+ */
+export function effectiveBaseVersion(spec: BaseSpec, content: string, recorded: RecordedVersions = {}): number {
+  const marked = parseBaseVersion(content);
+  if (marked > 0) return marked;
+  if (isPristineOldTemplate(spec, content)) return 0;
+  return recorded[spec.path] ?? 0;
+}
+
+/**
+ * 启动时「认领」:文件里还带着版本标记、而且比记录的新(或还没记录)的,就该记进插件数据。
+ * 返回要新增或提升的记录(没有就是空对象)。
+ */
+export function versionsToRecord(vault: VaultFiles, recorded: RecordedVersions = {}, specs: readonly BaseSpec[] = BASE_SPECS): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const spec of specs) {
+    const content = vault.get(spec.path);
+    if (content === undefined) continue;
+    const marked = parseBaseVersion(content);
+    if (marked > (recorded[spec.path] ?? 0)) out[spec.path] = marked;
   }
   return out;
 }
@@ -179,12 +229,13 @@ export function findOutdatedBases(
   vault: VaultFiles,
   dismissed: DismissedVersions = {},
   specs: readonly BaseSpec[] = BASE_SPECS,
+  recorded: RecordedVersions = {},
 ): BaseUpdate[] {
   const out: BaseUpdate[] = [];
   for (const spec of specs) {
     const content = vault.get(spec.path);
     if (content === undefined) continue;
-    const currentVersion = parseBaseVersion(content);
+    const currentVersion = effectiveBaseVersion(spec, content, recorded);
     if (currentVersion >= spec.version) continue;
     if ((dismissed[spec.path] ?? 0) >= spec.version) continue;
     out.push({

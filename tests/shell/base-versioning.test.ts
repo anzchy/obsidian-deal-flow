@@ -140,7 +140,8 @@ describe('base template versioning on startup (#33)', () => {
     expect(modal.opened).toBe(false);
     expect(fake.store.get(PROJECT_BASE_PATH)).toBe(OLD_V0_PROJECT_BASE);
     const savedData = await plugin.loadData();
-    expect(savedData).toEqual({ author: '作者甲', dismissedBaseVersions: { [PROJECT_BASE_PATH]: 1 } });
+    // 启动时还会把带标记的视图版本记进 baseVersions;这里只关心:作者没被覆盖、保留记录写进去了
+    expect(savedData).toMatchObject({ author: '作者甲', dismissedBaseVersions: { [PROJECT_BASE_PATH]: 1 } });
 
     // 模拟重启:同一版本不再提示
     Modal.instances.length = 0;
@@ -222,7 +223,7 @@ describe('plugin data writes are serialized (#33 L3)', () => {
       p.patchData(b => ({ ...b, author: '作者甲' })),
       p.patchData(b => ({ ...b, dismissedBaseVersions: { '视图/项目.base': 1 } })),
     ]);
-    expect(await plugin.loadData()).toEqual({ author: '作者甲', dismissedBaseVersions: { '视图/项目.base': 1 } });
+    expect(await plugin.loadData()).toMatchObject({ author: '作者甲', dismissedBaseVersions: { '视图/项目.base': 1 } });
   });
   it('a failing write does not block the next one', async () => {
     const { plugin } = await boot();
@@ -230,5 +231,56 @@ describe('plugin data writes are serialized (#33 L3)', () => {
     await expect(p.patchData(() => { throw new Error('boom'); })).rejects.toThrow('boom');
     await p.patchData(b => ({ ...b, author: '作者乙' }));
     expect(await plugin.loadData()).toMatchObject({ author: '作者乙' });
+  });
+});
+
+describe('plugin records each view version so Obsidian rewriting the file cannot cause a false prompt (real-device B9)', () => {
+  const REWRITTEN_BY_OBSIDIAN = `filters:\n  and:\n    - file.hasTag("deal")\nviews:\n  - type: table\n    name: 项目\n    order:\n      - file.name\n      - deal_id\n      - engagement_summary\n`;
+
+  it('records the version of every freshly generated view at startup', async () => {
+    const { plugin } = await boot();
+    expect(await plugin.loadData()).toMatchObject({
+      baseVersions: { [PROJECT_BASE_PATH]: 1, [ENGAGEMENT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 },
+    });
+  });
+
+  it('does not prompt after the Bases editor rewrote a view and dropped the first-line marker', async () => {
+    const { fake, plugin } = await boot();
+    const data = await plugin.loadData();
+    // 模拟 Bases 编辑器保存:首行注释没了,属性写法被规范化
+    fake.store.set(PROJECT_BASE_PATH, REWRITTEN_BY_OBSIDIAN);
+    Modal.instances.length = 0;
+    await boot(Object.fromEntries(fake.store.entries()), data);
+    expect(Modal.instances).toHaveLength(0);
+    expect(fake.store.get(PROJECT_BASE_PATH)).toBe(REWRITTEN_BY_OBSIDIAN); // 一个字节都没动
+  });
+
+  it('records the new version after a successful update, so a later rewrite is not mistaken for an old version', async () => {
+    const { fake, plugin } = await boot({
+      [PROJECT_BASE_PATH]: OLD_V0_PROJECT_BASE,
+      [ENGAGEMENT_BASE_PATH]: latestContent(ENGAGEMENT_BASE_PATH),
+      [EVENT_BASE_PATH]: latestContent(EVENT_BASE_PATH),
+    });
+    const modal = Modal.instances[0] as unknown as { contentEl: FakeEl };
+    modal.contentEl.find('div', 'deal-flow-actions')!.find('button', 'update')!.fire('click'); await tick();
+    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(1);
+    const data = await plugin.loadData();
+    expect(data).toMatchObject({ baseVersions: { [PROJECT_BASE_PATH]: 1 } });
+    fake.store.set(PROJECT_BASE_PATH, REWRITTEN_BY_OBSIDIAN);
+    Modal.instances.length = 0;
+    await boot(Object.fromEntries(fake.store.entries()), data);
+    expect(Modal.instances).toHaveLength(0);
+  });
+
+  it('still prompts for a genuinely old file that has no record (nothing recorded for it)', async () => {
+    const { plugin } = await boot({ [PROJECT_BASE_PATH]: OLD_V0_PROJECT_BASE });
+    expect(Modal.instances).toHaveLength(1);
+    const recorded = ((await plugin.loadData()) as { baseVersions?: Record<string, number> }).baseVersions ?? {};
+    expect(recorded[PROJECT_BASE_PATH]).toBeUndefined(); // 旧文件没有标记,不能被认领成新版
+  });
+
+  it('keeps the remembered author and the dismissed choices when it adds the records', async () => {
+    const { plugin } = await boot({}, { author: '作者甲', dismissedBaseVersions: { '视图/别的.base': 1 } });
+    expect(await plugin.loadData()).toMatchObject({ author: '作者甲', dismissedBaseVersions: { '视图/别的.base': 1 } });
   });
 });

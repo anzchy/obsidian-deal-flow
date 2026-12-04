@@ -9,8 +9,11 @@ import {
   formatBaseDiff,
   isBaseModified,
   nextBackupPath,
+  effectiveBaseVersion,
   parseBaseVersion,
   readDismissedBaseVersions,
+  readRecordedBaseVersions,
+  versionsToRecord,
   type BaseSpec,
 } from '../../src/core/bases';
 
@@ -190,5 +193,51 @@ describe('formatBaseDiff stays bounded for very long files (#33 L2)', () => {
   });
   it('does not change the output for a normal short file', () => {
     expect(formatBaseDiff('a\nb', 'a\nb\nc')).toBe('  a\n  b\n+ c');
+  });
+});
+
+describe('the version survives Obsidian rewriting the file (real-device B9)', () => {
+  // 真机验收 B9:用 Bases 编辑器隐藏一列后,Obsidian 重写的文件——首行注释没了,note.xxx 被规范化成 xxx
+  const REWRITTEN_BY_OBSIDIAN = `filters:\n  and:\n    - file.hasTag("deal")\nviews:\n  - type: table\n    name: 项目\n    order:\n      - file.name\n      - deal_id\n      - engagement_summary\n`;
+
+  it('a file whose marker was stripped is still version 1 when the plugin recorded it', () => {
+    const vault = new Map([[PROJECT_BASE_PATH, REWRITTEN_BY_OBSIDIAN]]);
+    expect(findOutdatedBases(vault, {}, BASE_SPECS, { [PROJECT_BASE_PATH]: 1 })).toEqual([]);
+  });
+
+  it('without a record the same file is treated as version 0 and hand-modified, as before', () => {
+    const [u] = findOutdatedBases(new Map([[PROJECT_BASE_PATH, REWRITTEN_BY_OBSIDIAN]]));
+    expect(u).toMatchObject({ currentVersion: 0, modified: true });
+  });
+
+  it('an untouched old template stays version 0 even if a newer version was recorded (e.g. restored from a backup)', () => {
+    const [u] = findOutdatedBases(new Map([[PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE]]), {}, BASE_SPECS, { [PROJECT_BASE_PATH]: 1 });
+    expect(u).toMatchObject({ currentVersion: 0, modified: false });
+  });
+
+  it('a marker in the file wins over the record', () => {
+    const spec = BASE_SPECS.find(s => s.path === PROJECT_BASE_PATH)!;
+    expect(effectiveBaseVersion(spec, '# deal-flow-base-version: 1\n' + REWRITTEN_BY_OBSIDIAN, { [PROJECT_BASE_PATH]: 5 })).toBe(1);
+  });
+
+  it('a record only applies to its own file', () => {
+    const [u] = findOutdatedBases(new Map([[ENGAGEMENT_BASE_PATH, REWRITTEN_BY_OBSIDIAN]]), {}, BASE_SPECS, { [PROJECT_BASE_PATH]: 1 });
+    expect(u).toMatchObject({ path: ENGAGEMENT_BASE_PATH, currentVersion: 0 });
+  });
+
+  it('versionsToRecord adopts only marked files that are newer than the record', () => {
+    const vault = new Map([
+      [PROJECT_BASE_PATH, '# deal-flow-base-version: 1\n' + REWRITTEN_BY_OBSIDIAN],
+      [ENGAGEMENT_BASE_PATH, REWRITTEN_BY_OBSIDIAN],                       // 没有标记:不认领
+      [EVENT_BASE_PATH, '# deal-flow-base-version: 1\n' + REWRITTEN_BY_OBSIDIAN],
+    ]);
+    expect(versionsToRecord(vault, { [EVENT_BASE_PATH]: 1 })).toEqual({ [PROJECT_BASE_PATH]: 1 });
+    expect(versionsToRecord(vault, { [PROJECT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 })).toEqual({});
+  });
+
+  it('reads the recorded versions defensively', () => {
+    expect(readRecordedBaseVersions(null)).toEqual({});
+    expect(readRecordedBaseVersions({ baseVersions: [1] })).toEqual({});
+    expect(readRecordedBaseVersions({ baseVersions: { a: 1, b: 'x', c: -2, d: 1.5 } })).toEqual({ a: 1 });
   });
 });
