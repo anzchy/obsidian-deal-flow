@@ -28,7 +28,7 @@ describe('buildSave', () => {
     const paths = r.writes.map(w => w.path).sort();
     expect(paths).toEqual(['事件/ev-11111111.md', '事件/ev-22222222.md', '周报/2026-W49-作者甲.md']);
     const ev = parseFrontmatter(r.writes.find(w => w.path === '事件/ev-11111111.md')!.content);
-    expect(ev.data).toEqual({ event_id: 'ev-11111111', deal_id: 'd-1', engagement_id: null, type: '进展', week: '2026-11-30', day: '2026-12-03', author: '作者甲', source: '周报/2026-W49-作者甲' });
+    expect(ev.data).toEqual({ event_id: 'ev-11111111', deal_id: 'd-1', engagement_id: null, type: '进展', week: '2026-11-30', day: '2026-12-03', author: '作者甲', source: '[[周报/2026-W49-作者甲]]' });
     expect(ev.body).toContain('与管理层电话沟通');
   });
 

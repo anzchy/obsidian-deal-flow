@@ -1,10 +1,10 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { dealLabels, type Deal } from '../core/deals';
-import { EVENT_TYPES, type EventType, type Row, type SavePlan } from '../core/reports';
+import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
+import { EVENT_TYPES, PROJECT_ONLY, type EventType, type Row, type SavePlan } from '../core/reports';
 import { addDays } from '../core/weeks';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
-
 /**
  * 周报录入:一张可编辑表格,一行一条(公司 | 类型 | 内容 | 日期)。先预览,再保存。
  *
@@ -31,6 +31,7 @@ export class ReportModal extends Modal {
     private author: string,
     private readonly preview: (rows: Row[], author: string) => Promise<SavePlan>,
     private readonly onSave: (rows: Row[], author: string) => Promise<void>,
+    private readonly engagements: readonly Engagement[] = [],
   ) {
     super(app);
     const day = today >= week && today <= addDays(week, 6) ? today : week;
@@ -59,7 +60,12 @@ export class ReportModal extends Modal {
       deal.createEl('option', { text: '选择公司…', value: '' });
       for (const d of this.deals) deal.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
       deal.value = r.dealId;
-      deal.addEventListener('change', () => { r.dealId = deal.value; this.clearPlan(); });
+      deal.addEventListener('change', () => {
+        if (this.busy) return;
+        r.dealId = deal.value; delete r.engagementId; // 换项目就清掉旧选择,不会带到别家公司的跟进上
+        this.plan = null; this.rev++; this.draw('');
+      });
+      this.drawEngagementPicker(line, r);
       const type = this.track(line.createEl('select', { cls: 'type' }));
       for (const t of EVENT_TYPES) type.createEl('option', { text: t, value: t });
       type.value = r.type;
@@ -87,6 +93,27 @@ export class ReportModal extends Modal {
     const save = this.track(contentEl.createEl('button', { text: '保存周报', cls: 'mod-cta save' }));
     save.addEventListener('click', () => { void this.doSave(); });
     this.applyBusy();
+  }
+
+  /**
+   * 这一行归属哪条跟进:没有可归属的跟进只属于项目;只有一条自动归到它(仍可改成「仅项目」);
+   * 有多条必须选其一或「仅项目」(没选时保存会被拒绝并写明第几行)。
+   */
+  private drawEngagementPicker(line: HTMLElement, r: Row): void {
+    if (r.dealId === '') return;
+    const options = attributableEngagements(this.engagements, r.dealId);
+    if (options.length === 0) { line.createDiv({ cls: 'engagement-note', text: '仅属于项目(还没有可归属的跟进)' }); return; }
+    const labels = engagementLabels(options);
+    const sel = this.track(line.createEl('select', { cls: 'engagement' }));
+    // 只有一条时,「自动归到」就是它,不再重复列一遍;多条时必须明确选。
+    sel.createEl('option', { text: options.length === 1 ? `自动归到:${labels[options[0]!.id]}` : '选择跟进…', value: '' });
+    if (options.length > 1) for (const e of options) sel.createEl('option', { text: labels[e.id] ?? e.id, value: e.id });
+    sel.createEl('option', { text: '仅项目', value: PROJECT_ONLY });
+    sel.value = r.engagementId ?? '';
+    sel.addEventListener('change', () => {
+      if (sel.value === '') delete r.engagementId; else r.engagementId = sel.value;
+      this.clearPlan();
+    });
   }
 
   /** 任何会让预览失效的编辑:移除已渲染的预览(不重绘,输入焦点不丢),并让进行中的预览作废。 */
