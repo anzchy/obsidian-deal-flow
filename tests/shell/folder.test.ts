@@ -131,3 +131,40 @@ describe('systemFolderPort reports the real reason (audit #9)', () => {
     expect(() => makeFolderPort(() => { throw err('EIO'); }).assertDirectory('/x')).toThrow('EIO');
   });
 });
+
+describe('FolderModal with same-name projects', () => {
+  it('labels same-name projects differently and says when nothing is registered yet', () => {
+    const dup = [
+      { id: 'd-1aaaaaaa', name: '示例项目庚', aliases: [], path: '项目/示例项目庚.md' },
+      { id: 'd-2bbbbbbb', name: '示例项目庚', aliases: [], path: '项目/示例项目庚 (2).md' },
+    ];
+    const m = new FolderModal({} as never, dup, null, () => null, async () => undefined);
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    const opts = el.find('select')!.children;
+    expect(new Set(opts.map(o => o.text)).size).toBe(2);
+    expect(el.find('div', 'deal-flow-hint')!.text).toContain('还没有登记');
+  });
+});
+
+describe('FolderModal submits the chosen same-name project (audit low)', () => {
+  const dup = [
+    { id: 'd-1aaaaaaa', name: '示例项目庚', aliases: [], path: '项目/示例项目庚.md' },
+    { id: 'd-2bbbbbbb', name: '示例项目庚', aliases: [], path: '项目/示例项目庚 (2).md' },
+  ];
+  it('keeps full deal ids as option values, updates the hint on switch, and submits the selected id', async () => {
+    const out: Array<[string, string]> = [];
+    const current = (id: string) => (id === 'd-2bbbbbbb' ? '/已登记/路径' : null);
+    const m = new FolderModal({} as never, dup, 'd-1aaaaaaa', current, async (d, p) => { out.push([d, p]); });
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    const sel = el.find('select')!;
+    expect(sel.children.map(o => o.value)).toEqual(['d-1aaaaaaa', 'd-2bbbbbbb']);
+    expect(sel.value).toBe('d-1aaaaaaa');
+    expect(el.find('div', 'deal-flow-hint')!.text).toContain('还没有登记');
+    sel.value = 'd-2bbbbbbb'; sel.fire('change');
+    expect(el.find('div', 'deal-flow-hint')!.text).toContain('/已登记/路径');
+    el.find('input')!.value = '/新路径'; el.find('button')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    expect(out).toEqual([['d-2bbbbbbb', '/新路径']]);
+  });
+});

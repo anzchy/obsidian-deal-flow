@@ -10,7 +10,7 @@ export class DealError extends Error {
   constructor(public readonly code: DealErrorCode, message: string) { super(message); this.name = 'DealError'; }
 }
 
-const norm = (s: string) => s.trim().toLowerCase();
+const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 
 /** 项目目录下带 deal_id 的笔记即项目;其余笔记忽略。 */
 export function listDeals(vault: VaultFiles): Deal[] {
@@ -21,6 +21,25 @@ export function listDeals(vault: VaultFiles): Deal[] {
     if (typeof data.deal_id !== 'string' || data.deal_id === '') continue;
     const aliases = Array.isArray(data.aliases) ? data.aliases.filter((a): a is string => typeof a === 'string') : [];
     out.push({ id: data.deal_id, name: typeof data.name === 'string' ? data.name : path, aliases, path });
+  }
+  return out;
+}
+
+/**
+ * 选择器里用的显示名。名字(忽略大小写和首尾空格)唯一时就是名字本身;
+ * 有重名时追加笔记文件名和 ID,保证任意两个项目的标签都不同——重名是允许存在的(只提示、不合并),
+ * 选择器必须让人分得出来,否则会把跟进、材料夹登记到错误的项目上。
+ */
+export function dealLabels(deals: readonly Deal[]): Record<string, string> {
+  const groups = new Map<string, Deal[]>();
+  for (const d of deals) groups.set(norm(d.name), [...(groups.get(norm(d.name)) ?? []), d]);
+  const out: Record<string, string> = {};
+  for (const list of groups.values()) {
+    if (list.length === 1) { out[list[0]!.id] = list[0]!.name; continue; }
+    for (const d of list) {
+      const file = d.path.replace(/^.*\//, '').replace(/\.md$/, '');
+      out[d.id] = `${d.name} · ${file} · ${d.id.replace(/^d-/, '')}`;
+    }
   }
   return out;
 }
