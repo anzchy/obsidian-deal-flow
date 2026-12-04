@@ -59,6 +59,22 @@ views:
       - note.started
 `;
 
+// 历史无标记模板(版本 0):#26、#28 生成的时间线最后一列是 note.engagement_id;#36 起改为作者、来源两列。
+// 两种都是插件生成过的原样文件,都不能被误判成「你改过它」。
+const EVENT_BASE_V0_ENGAGEMENT_COLUMN = `filters:
+  and:
+    - file.inFolder("${FOLDERS.events}")
+    - 'deal_id == this.deal_id'
+views:
+  - type: table
+    name: 时间线
+    order:
+      - file.name
+      - note.day
+      - note.type
+      - note.engagement_id
+`;
+
 const EVENT_BASE_BODY = `filters:
   and:
     - file.inFolder("${FOLDERS.events}")
@@ -106,8 +122,8 @@ export const BASE_SPECS: readonly BaseSpec[] = [
     label: '事件.base',
     version: 1,
     content: versionHeader(1) + EVENT_BASE_BODY,
-    whatsNew: '为项目时间线视图加入模板版本标记',
-    historical: { 0: [EVENT_BASE_BODY] },
+    whatsNew: '时间线改为显示「作者」「来源」两列(来源可点击跳回周报原文),取代原来的跟进列,并加入模板版本标记',
+    historical: { 0: [EVENT_BASE_V0_ENGAGEMENT_COLUMN, EVENT_BASE_BODY] },
   },
 ];
 

@@ -3,13 +3,14 @@ import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
 import { readDismissedBaseVersions } from './core/bases';
+import { listEngagements } from './core/engagements';
 import { checkOutdatedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, updateBaseWithBackup } from './shell/actions';
 import { BaseUpdateModal } from './shell/BaseUpdateModal';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
 import { ReportModal } from './shell/ReportModal';
 import { recoverPending } from './shell/journal';
-import { mondayOf } from './core/weeks';
+import { authorKey, mondayOf } from './core/weeks';
 import { NewDealModal } from './shell/NewDealModal';
 import { NewEngagementModal } from './shell/NewEngagementModal';
 import { readVaultFiles } from './shell/vault-port';
@@ -86,9 +87,16 @@ export default class DealFlowPlugin extends Plugin {
           async (rows, author) => {
             // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开、草稿保留。
             const { plan, path } = await saveReport(this.app, { author, week, rows });
-            await this.saveData({ author });
+            try {
+              const prev = await this.loadData();
+              const base = prev && typeof prev === 'object' && !Array.isArray(prev) ? (prev as Record<string, unknown>) : {};
+              await this.saveData({ ...base, author: authorKey(author) });
+            } catch {
+              new Notice('周报已保存,但未能记住作者名,下次需要重新填写。');
+            }
             new Notice(`已保存周报:${plan.add.length} 条事件(${path})`);
           },
+          listEngagements(files),
         ).open();
       }),
     });

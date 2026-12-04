@@ -1,47 +1,64 @@
-import { Modal, type App } from 'obsidian';
+import { Modal, Notice, type App } from 'obsidian';
 import { dealLabels, type Deal } from '../core/deals';
+import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, fieldHint, makeBusy, styleModal } from './dialog';
 
 /** 登记默认材料夹:选项目,粘贴绝对路径(Finder 里右键 → 拷贝为路径名)。 */
 export class FolderModal extends Modal {
+  private closed = false;
+
   constructor(
     app: App,
     private readonly deals: readonly Deal[],
     private readonly defaultDealId: string | null,
     private readonly currentPath: (dealId: string) => string | null,
     private readonly onSubmit: (dealId: string, path: string) => Promise<void>,
-  ) { super(app); }
+  ) { super(app); styleModal(this); }
 
   override onOpen(): void {
+    this.closed = false;
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl('h3', { text: '登记材料夹' });
-    if (this.deals.length === 0) { contentEl.createDiv({ text: '还没有项目。请先用「新建项目」建一个。' }); return; }
-    contentEl.createDiv({ text: '项目' });
-    const dealSelect = contentEl.createEl('select');
+    dialogHead(contentEl, '登记材料夹');
+    const body = contentEl.createDiv({ cls: 'df-body' });
+    if (this.deals.length === 0) {
+      body.createDiv({ cls: 'df-hint', text: '还没有项目。请先用「新建项目」建一个。' });
+      dialogCloseOnly(contentEl, () => this.close());
+      return;
+    }
+    const dealSelect = dialogField(body, '项目').createEl('select');
     const labels = dealLabels(this.deals);
     for (const d of this.deals) dealSelect.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
     dealSelect.value = this.defaultDealId ?? this.deals[0]!.id;
-    contentEl.createDiv({ text: '材料夹的绝对路径(在 Finder 里右键文件夹 → 拷贝为路径名)' });
-    const input = contentEl.createEl('input', { type: 'text', placeholder: '/Users/你/Documents/…/示例项目甲' });
-    const hint = contentEl.createDiv({ cls: 'deal-flow-hint' });
-    const error = contentEl.createDiv({ cls: 'deal-flow-error' });
+    const pathField = dialogField(body, '材料夹的绝对路径 · 在 Finder 里右键文件夹 → 拷贝为路径名');
+    const input = pathField.createEl('input', { type: 'text', placeholder: '/Users/你/Documents/…/示例项目甲' });
+    const hint = fieldHint(pathField, '', 'deal-flow-hint');
+    const error = body.createDiv({ cls: 'df-msg df-error deal-flow-error', attr: ALERT_ATTR });
     const refresh = (): void => {
       const cur = this.currentPath(dealSelect.value);
       hint.setText(cur ? `当前已登记:${cur}(新路径会替换它;只记录路径,不会改动文件夹里的任何东西)` : '这个项目还没有登记材料夹。只记录路径,不会复制、移动或修改文件夹里的任何东西。');
     };
     dealSelect.addEventListener('change', refresh);
     refresh();
-    const button = contentEl.createEl('button', { text: '登记', cls: 'mod-cta' });
+    const { primary: button, cancel } = dialogActions(contentEl, '登记', () => this.close());
+    const setBusy = makeBusy(button, '登记', [dealSelect, input, cancel, button]);
     let busy = false;
-    // 先执行并校验,成功才关闭;失败时弹窗保持打开、输入保留,原因显示在弹窗里。
+    // 先执行并校验,成功才关闭;失败时弹窗保持打开、输入保留,原因显示在弹窗里;弹窗已被关掉时改用通知。
     const submit = (): void => {
       if (busy) return;
-      busy = true; error.setText('');
-      void this.onSubmit(dealSelect.value, input.value).then(() => { busy = false; this.close(); }, (e: unknown) => { busy = false; error.setText(e instanceof Error ? e.message : String(e)); });
+      busy = true; setBusy(true); error.setText('');
+      void this.onSubmit(dealSelect.value, input.value).then(
+        () => { busy = false; this.close(); },
+        (e: unknown) => {
+          busy = false;
+          const msg = e instanceof Error ? e.message : String(e);
+          if (this.closed) { new Notice(`材料夹没有登记成功:${msg}`, 10000); return; }
+          setBusy(false); error.setText(msg);
+        },
+      );
     };
     button.addEventListener('click', submit);
-    input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter') submit(); });
+    input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing) submit(); });
   }
 
-  override onClose(): void { this.contentEl.empty(); }
+  override onClose(): void { this.closed = true; this.contentEl.empty(); }
 }

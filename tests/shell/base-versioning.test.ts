@@ -63,7 +63,8 @@ describe('base template versioning on startup (#33)', () => {
     actions().find('button', 'diff')!.fire('click');
     const diffEl = modal.contentEl.find('pre', 'deal-flow-diff');
     expect(diffEl).toBeDefined();
-    expect(diffEl!.text).toContain('+       - note.engagement_summary');
+    expect(diffEl!.all().map(l => l.text).join('\n')).toContain('+       - note.engagement_summary');
+    expect(diffEl!.all().some(l => l.cls.split(' ').includes('add'))).toBe(true); // 新增行单独上色
     expect(fake.store.get(PROJECT_BASE_PATH)).toBe(OLD_V0_PROJECT_BASE);
 
     // 点击「更新」:先备份旧文件,再写新版

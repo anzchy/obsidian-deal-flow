@@ -130,3 +130,34 @@ describe('nextBackupPath and formatBaseDiff', () => {
     expect(diff).toContain('+       - note.engagement_summary');
   });
 });
+
+describe('every file the plugin generated in the past is recognised as unmodified (no false 「你改过它」)', () => {
+  // 逐字取自历史版本:#26(首个版本)、#28(加跟进汇总列与跟进视图)、#36(时间线改为作者/来源)。
+  const EVENT_26 = `filters:\n  and:\n    - file.inFolder("事件")\n    - 'deal_id == this.deal_id'\nviews:\n  - type: table\n    name: 时间线\n    order:\n      - file.name\n      - note.day\n      - note.type\n      - note.engagement_id\n`;
+  const EVENT_36 = EVENT_26.replace('      - note.engagement_id\n', '      - note.author\n      - note.source\n');
+  const PROJECT_28 = OLD_V0_PROJECT_BASE + '      - note.engagement_summary\n';
+  const ENGAGEMENT_28 = `filters:\n  and:\n    - file.inFolder("跟进")\n    - 'deal_id == this.deal_id'\nviews:\n  - type: table\n    name: 跟进\n    order:\n      - file.name\n      - note.fund_id\n      - note.stage\n      - note.outcome\n      - note.started\n`;
+
+  it.each([
+    ['项目.base (#26)', PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE],
+    ['项目.base (#28)', PROJECT_BASE_PATH, PROJECT_28],
+    ['事件.base (#26/#28,最后一列是跟进)', EVENT_BASE_PATH, EVENT_26],
+    ['事件.base (#36 起,作者与来源)', EVENT_BASE_PATH, EVENT_36],
+    ['跟进.base (#28)', ENGAGEMENT_BASE_PATH, ENGAGEMENT_28],
+  ])('%s is version 0 and unmodified', (_label, path, content) => {
+    const [u] = findOutdatedBases(new Map([[path, content]]));
+    expect(u).toMatchObject({ path, currentVersion: 0, modified: false });
+  });
+
+  it('still flags a hand-edited 事件.base as modified', () => {
+    const edited = EVENT_26.replace('note.day', 'note.day\n      - note.week');
+    const [u] = findOutdatedBases(new Map([[EVENT_BASE_PATH, edited]]));
+    expect(u!.modified).toBe(true);
+  });
+
+  it('describes what actually changes for 事件.base: author and source columns, with the source clickable', () => {
+    const [u] = findOutdatedBases(new Map([[EVENT_BASE_PATH, EVENT_26]]));
+    expect(u!.whatsNew).toContain('作者');
+    expect(u!.whatsNew).toContain('来源');
+  });
+});

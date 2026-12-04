@@ -14,6 +14,17 @@ interface Journal { created: string[]; committed?: boolean }
 const safeToDelete = (p: string): boolean =>
   ROLLBACK_ROOTS.some(r => p.startsWith(r)) && !p.split('/').some(seg => seg === '..' || seg === '.' || seg === '');
 
+let saving = false;
+let recoveringCount = 0;
+
+/** 大小写不敏感地查找保存日志(macOS 默认文件系统大小写不敏感)。 */
+function findJournal(app: App): TFile | null {
+  const exact = asFile(app, JOURNAL_PATH);
+  if (exact) return exact;
+  const low = JOURNAL_PATH.toLowerCase();
+  return app.vault.getFiles().find(f => f.path.toLowerCase() === low) ?? null;
+}
+
 async function removeIfExists(app: App, path: string): Promise<boolean> {
   const f = asFile(app, path);
   if (!f) return false;
@@ -21,10 +32,65 @@ async function removeIfExists(app: App, path: string): Promise<boolean> {
   return true;
 }
 
+async function removeJournal(app: App): Promise<boolean> {
+  const j = findJournal(app);
+  if (!j) return false;
+  await app.vault.delete(j);
+  return true;
+}
+
 /** 大小写不敏感地判断路径是否已被占用(macOS 默认大小写不敏感)。 */
 function occupied(app: App, path: string): boolean {
   const low = path.toLowerCase();
   return app.vault.getFiles().some(f => f.path.toLowerCase() === low);
+}
+
+/**
+ * 周报保存的临界区锁:把「读取 → 构建 → 写入」整个过程放进共享串行锁,
+ * 并在启动恢复进行中或已有保存进行中时立即拒绝并发保存。
+ */
+export function runReportSave<T>(run: () => Promise<T>): Promise<T> {
+  if (recoveringCount > 0) return Promise.reject(new Error('正在恢复上次未完成的保存,请稍后再试。'));
+  if (saving) return Promise.reject(new Error('已有周报正在保存,请稍后再试。'));
+  saving = true;
+  return serialized(async () => {
+    if (recoveringCount > 0) throw new Error('正在恢复上次未完成的保存,请稍后再试。');
+    return await run();
+  }).finally(() => { saving = false; });
+}
+
+/** 内部无锁版本,供已在 runReportSave / serialized 内的调用方使用。 */
+export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]): Promise<TFile[]> {
+  const paths = writes.map(w => w.path);
+  if (paths.some(p => !safeToDelete(p))) throw new Error('内部错误:保存目标超出事件/周报目录。');
+  const clash = paths.find(p => occupied(app, p));
+  if (clash) throw new Error(`「${clash}」已存在,为避免覆盖已取消保存。`);
+  const committedLeftover = await clearCommittedJournal(app);
+  if (findJournal(app)) {
+    throw new Error(committedLeftover
+      ? '上次保存已完成,但未能清理保存日志,请重启 Obsidian 后再保存。'
+      : '检测到上次保存未完成的记录,请重启 Obsidian 让插件先完成恢复。');
+  }
+  const done: string[] = [];
+  const created: TFile[] = [];
+  await ensureFolder(app, JOURNAL_PATH);
+  const journal = await app.vault.create(JOURNAL_PATH, JSON.stringify({ created: paths } satisfies Journal));
+  try {
+    for (const w of writes) {
+      await ensureFolder(app, w.path);
+      done.push(w.path);
+      created.push(await app.vault.create(w.path, w.content));
+    }
+    await app.vault.process(journal, () => JSON.stringify({ created: paths, committed: true } satisfies Journal));
+  } catch (e) {
+    let rolledBack = true;
+    for (const p of done) { try { await removeIfExists(app, p); } catch { rolledBack = false; } }
+    if (rolledBack) { try { await removeJournal(app); } catch { /* 日志保留,下次启动再处理 */ } }
+    throw e;
+  }
+  // 已提交:删日志失败不影响结果。
+  try { await removeJournal(app); } catch { /* 留给下次启动或下次保存清理 */ }
+  return created;
 }
 
 /**
@@ -36,44 +102,21 @@ function occupied(app: App, path: string): boolean {
  * 5) 提交之后删日志失败不算保存失败(文件已经落盘):日志留着,下次启动或下次保存时清理,且不会删任何文件。
  */
 export function writeAtomically(app: App, writes: readonly Write[]): Promise<TFile[]> {
-  return serialized(async () => {
-    const paths = writes.map(w => w.path);
-    if (paths.some(p => !safeToDelete(p))) throw new Error('内部错误:保存目标超出事件/周报目录。');
-    const clash = paths.find(p => occupied(app, p));
-    if (clash) throw new Error(`「${clash}」已存在,为避免覆盖已取消保存。`);
-    await clearCommittedJournal(app);
-    if (asFile(app, JOURNAL_PATH)) throw new Error('检测到上次保存未完成的记录,请重启 Obsidian 让插件先完成恢复。');
-    const done: string[] = [];
-    const created: TFile[] = [];
-    await ensureFolder(app, JOURNAL_PATH);
-    const journal = await app.vault.create(JOURNAL_PATH, JSON.stringify({ created: paths } satisfies Journal));
-    try {
-      for (const w of writes) {
-        await ensureFolder(app, w.path);
-        created.push(await app.vault.create(w.path, w.content));
-        done.push(w.path);
-      }
-      await app.vault.process(journal, () => JSON.stringify({ created: paths, committed: true } satisfies Journal));
-    } catch (e) {
-      let rolledBack = true;
-      for (const p of done) { try { await removeIfExists(app, p); } catch { rolledBack = false; } }
-      if (rolledBack) { try { await removeIfExists(app, JOURNAL_PATH); } catch { /* 日志保留,下次启动再处理 */ } }
-      throw e;
-    }
-    // 已提交:删日志失败不影响结果。
-    try { await removeIfExists(app, JOURNAL_PATH); } catch { /* 留给下次启动或下次保存清理 */ }
-    return created;
-  });
+  return serialized(() => writeAtomicallyUnlocked(app, writes));
 }
 
-/** 若日志已标记为已提交(上次保存成功、只是没删掉日志),只清理日志,不删任何文件。 */
-async function clearCommittedJournal(app: App): Promise<void> {
-  const j = asFile(app, JOURNAL_PATH);
-  if (!j) return;
+/** 若日志已标记为已提交(上次保存成功、只是没删掉日志),只清理日志,不删任何文件。返回该日志是否确实已提交。 */
+async function clearCommittedJournal(app: App): Promise<boolean> {
+  const j = findJournal(app);
+  if (!j) return false;
   try {
     const raw: unknown = JSON.parse(await app.vault.read(j));
-    if (raw && typeof raw === 'object' && (raw as Journal).committed === true) await removeIfExists(app, JOURNAL_PATH);
+    if (raw && typeof raw === 'object' && (raw as Journal).committed === true) {
+      try { await app.vault.delete(j); } catch { /* 留给外层提示 */ }
+      return true;
+    }
   } catch { /* 读不了就保持原样,由后面的检查报告 */ }
+  return false;
 }
 
 /**
@@ -83,8 +126,9 @@ async function clearCommittedJournal(app: App): Promise<void> {
  * 返回回滚的文件数。
  */
 export function recoverPending(app: App): Promise<number> {
+  recoveringCount++;
   return serialized(async () => {
-    const j = asFile(app, JOURNAL_PATH);
+    const j = findJournal(app);
     if (!j) return 0;
     let journal: Journal;
     try {
@@ -92,17 +136,17 @@ export function recoverPending(app: App): Promise<number> {
       if (!raw || typeof raw !== 'object' || !Array.isArray((raw as Journal).created)) throw new Error('bad shape');
       journal = raw as Journal;
     } catch {
-      throw new Error(`保存日志「${JOURNAL_PATH}」无法读取。我没有删除它,请检查周报/事件目录是否有未完成的文件。`);
+      throw new Error(`保存日志「${j.path}」无法读取。我没有删除它,请检查周报/事件目录是否有未完成的文件。`);
     }
-    if (journal.committed === true) { await removeIfExists(app, JOURNAL_PATH); return 0; }
+    if (journal.committed === true) { await app.vault.delete(j); return 0; }
     let removed = 0;
     let allOk = true;
     for (const p of journal.created) {
       if (typeof p !== 'string' || !safeToDelete(p)) { allOk = false; continue; }
       try { if (await removeIfExists(app, p)) removed++; } catch { allOk = false; }
     }
-    if (allOk) await removeIfExists(app, JOURNAL_PATH);
+    if (allOk) await app.vault.delete(j);
     else throw new Error('部分未完成的文件没能回滚,保存日志已保留。请检查周报/事件目录。');
     return removed;
-  });
+  }).finally(() => { recoveringCount--; });
 }

@@ -10,7 +10,7 @@ const open = (ds: typeof deals, funds: string[], pre: string | null, out: Array<
   const m = new NewEngagementModal({} as never, ds, funds, pre, async (d, f) => { out.push([d, f]); });
   m.open();
   const el = (m as unknown as { contentEl: FakeEl }).contentEl;
-  return { el, selects: el.children.filter(c => c.tag === 'select'), button: el.find('button')! };
+  return { el, selects: el.all().filter(c => c.tag === 'select'), button: el.find('button', 'submit')! };
 };
 const tick = () => new Promise(r => setTimeout(r, 0));
 
@@ -30,7 +30,7 @@ describe('NewEngagementModal', () => {
   it('tells the user to create a project first when there are none', () => {
     const { el, button } = open([], ['主基金'], null, []);
     expect(button).toBeUndefined();
-    expect(el.children.some(c => c.text.includes('新建项目'))).toBe(true);
+    expect(el.all().some(c => c.text.includes('新建项目'))).toBe(true);
   });
 });
 
@@ -39,12 +39,12 @@ describe('NewEngagementModal failure handling (re-audit #4)', () => {
     const fail = new NewEngagementModal({} as never, deals, ['主基金'], null, async () => { throw new Error('基金列表读不出来'); });
     fail.open();
     const el = (fail as unknown as { contentEl: FakeEl }).contentEl;
-    el.find('button')!.fire('click'); await tick();
+    el.find('button', 'submit')!.fire('click'); await tick();
     expect((fail as unknown as { opened: boolean }).opened).toBe(true);
     expect(el.find('div', 'deal-flow-error')!.text).toBe('基金列表读不出来');
     const ok = new NewEngagementModal({} as never, deals, ['主基金'], null, async () => undefined);
     ok.open();
-    (ok as unknown as { contentEl: FakeEl }).contentEl.find('button')!.fire('click'); await tick();
+    (ok as unknown as { contentEl: FakeEl }).contentEl.find('button', 'submit')!.fire('click'); await tick();
     expect((ok as unknown as { opened: boolean }).opened).toBe(false);
   });
 });

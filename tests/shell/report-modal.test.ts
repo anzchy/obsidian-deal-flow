@@ -198,4 +198,53 @@ describe('modal state under async races (audit high, round 2)', () => {
     expect(Notice.messages.join('\n')).toContain('磁盘已满');
     expect(el().children).toHaveLength(0);
   });
+
+  it('clears a stale preview when saving fails, and keeps both author and all rows intact', async () => {
+    const { el, row } = mk(async () => plan, async () => { throw new Error('磁盘已满'); });
+    const authorInput = el().find('input', 'author')!;
+    authorInput.value = '作者丙'; authorInput.fire('input');
+    row().find('select', 'deal')!.value = 'd-1'; row().find('select', 'deal')!.fire('change');
+    row().find('select', 'type')!.value = '决策'; row().find('select', 'type')!.fire('change');
+    row().find('input', 'text')!.value = '重要结论'; row().find('input', 'text')!.fire('input');
+    el().find('button', 'add')!.fire('click');
+    const row2 = () => el().find('div', 'deal-flow-rows')!.children[1]!;
+    row2().find('input', 'text')!.value = '第二行内容'; row2().find('input', 'text')!.fire('input');
+
+    el().find('button', 'preview')!.fire('click'); await tick();
+    expect(el().find('div', 'deal-flow-plan')).toBeDefined();
+
+    el().find('button', 'save')!.fire('click'); await tick();
+    expect(el().find('div', 'deal-flow-plan')).toBeUndefined();
+    expect(el().find('div', 'deal-flow-msg')!.text).toBe('磁盘已满');
+    expect(el().find('input', 'author')!.value).toBe('作者丙');
+    expect(el().find('div', 'deal-flow-rows')!.children).toHaveLength(2);
+    expect(row().find('select', 'deal')!.value).toBe('d-1');
+    expect(row().find('select', 'type')!.value).toBe('决策');
+    expect(row().find('input', 'text')!.value).toBe('重要结论');
+    expect(row2().find('input', 'text')!.value).toBe('第二行内容');
+  });
+
+  it('disables preview, save, add, and delete while a save is in flight', async () => {
+    const d = deferred<void>();
+    const { el, row } = mk(async () => plan, () => d.p);
+    el().find('button', 'save')!.fire('click');
+    expect(el().find('button', 'preview')!.disabled).toBe(true);
+    expect(el().find('button', 'save')!.disabled).toBe(true);
+    expect(el().find('button', 'add')!.disabled).toBe(true);
+    expect(row().find('button', 'del')!.disabled).toBe(true);
+    d.res(undefined); await tick();
+  });
+
+  it('a save that succeeds after the dialog was closed does not throw or double-close', async () => {
+    const d = deferred<void>();
+    const { m, el } = mk(async () => plan, () => d.p);
+    let closeCount = 0;
+    const origClose = m.close.bind(m);
+    m.close = () => { closeCount++; origClose(); };
+    el().find('button', 'save')!.fire('click');
+    m.close();
+    expect(closeCount).toBe(1);
+    d.res(undefined); await tick();
+    expect(closeCount).toBe(1);
+  });
 });

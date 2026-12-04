@@ -8,7 +8,7 @@ import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
 import { buildSave, type ReportInput, type SavePlan } from '../core/reports';
-import { writeAtomically } from './journal';
+import { runReportSave, writeAtomicallyUnlocked } from './journal';
 import { applyWrites, asFile, modifyNote, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
 
@@ -83,13 +83,15 @@ export function registerFolder(app: App, dealId: string, rawPath: string, port: 
   });
 }
 
-/** 保存周报:校验 → 原子写入(先写恢复日志)→ 打开周报。返回保存预览里的计划。 */
+/** 保存周报:整个 读取 → 构建 → 原子写入 都在共享保存锁内执行,完成后打开周报。返回保存预览里的计划。 */
 export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string }> {
-  const files = await readVaultFiles(app, true);
-  const { writes, plan } = buildSave(files, input, random);
-  const created = await writeAtomically(app, writes);
-  const path = plan.files[0]!; // 以 buildSave 为准,不另行重算
-  const note = created.find(f => f.path === path);
+  const { plan, path, note } = await runReportSave(async () => {
+    const files = await readVaultFiles(app, true);
+    const { writes, plan } = buildSave(files, input, random);
+    const created = await writeAtomicallyUnlocked(app, writes);
+    const path = plan.files[0]!; // 以 buildSave 为准,不另行重算
+    return { plan, path, note: created.find(f => f.path === path) };
+  });
   if (note) await app.workspace.getLeaf(false).openFile(note);
   return { plan, path };
 }

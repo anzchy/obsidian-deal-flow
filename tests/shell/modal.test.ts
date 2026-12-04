@@ -6,7 +6,7 @@ const open = (files: Record<string, string>, submitted: string[]) => {
   const modal = new NewDealModal({} as never, new Map(Object.entries(files)), async n => { submitted.push(n); });
   modal.open();
   const el = (modal as unknown as { contentEl: FakeEl }).contentEl;
-  return { modal, input: el.find('input')!, warning: el.find('div', 'deal-flow-warning')!, button: el.find('button')! };
+  return { modal, input: el.find('input')!, warning: el.find('div', 'deal-flow-warning')!, button: el.find('button', 'submit')! };
 };
 const type = (input: FakeEl, v: string) => { input.value = v; };
 const tick = () => new Promise(r => setTimeout(r, 0));
@@ -37,7 +37,7 @@ describe('NewDealModal', () => {
     const m = new NewDealModal({} as never, new Map(), async () => { throw new Error('项目名里没有可用于文件名的字符'); });
     m.open();
     const el = (m as unknown as { contentEl: FakeEl }).contentEl;
-    el.find('input')!.value = '...'; el.find('button')!.fire('click'); await tick();
+    el.find('input')!.value = '...'; el.find('button', 'submit')!.fire('click'); await tick();
     expect((m as unknown as { opened: boolean }).opened).toBe(true);
     expect(el.find('div', 'deal-flow-warning')!.text).toContain('没有可用于文件名');
   });
@@ -57,7 +57,7 @@ describe('NewDealModal duplicate warning with several same-name projects (audit 
     const m = new NewDealModal({} as never, files, async () => undefined);
     m.open();
     const el = (m as unknown as { contentEl: FakeEl }).contentEl;
-    el.find('input')!.value = '示例项目庚'; el.find('button')!.fire('click'); await tick();
+    el.find('input')!.value = '示例项目庚'; el.find('button', 'submit')!.fire('click'); await tick();
     const text = el.find('div', 'deal-flow-warning')!.text;
     expect(text).toContain('1aaaaaaa');
     expect(text).toContain('2bbbbbbb');

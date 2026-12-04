@@ -39,8 +39,11 @@ describe('strict date and author checks (audit fixes)', () => {
     for (const d of ['2026-02-29', '2026-11-31', '2026-12-00', '26-12-03', 'x']) expect(isValidDate(d)).toBe(false);
   });
   it('refuses an author made only of dots', () => {
-    expect(() => authorKey('..')).toThrow();
-    expect(() => authorKey('.')).toThrow();
+    expect(() => authorKey('..')).toThrow('点号');
+    expect(() => authorKey('.')).toThrow('点号');
     expect(authorKey('My..Vault')).toBe('My..Vault');
+  });
+  it('gives an accurate message when the author contains only illegal filename characters', () => {
+    expect(() => authorKey('///:*?')).toThrow('不支持的字符');
   });
 });

@@ -97,7 +97,7 @@
 
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
 |---|---|---|---|---|---|---|---|
-| DEAL-01 | 新建项目 | Partial | 真机 | S1、S2 | US1、US19 | `src/core/deals.ts`、`src/shell/actions.ts`、`src/shell/NewDealModal.ts`、`src/main.ts` | 在周报的项目联想里输入一个新公司名并选「新建项目」(或命令面板「新建项目」):台账出现该项目,有不透明的 `deal_id`;重启 Obsidian 后仍在 限制：命令面板入口与重启后仍在已真机通过([T02-2026-12-03](validation/T02-project-create-2026-12-03.md));周报里联想「新建项目」的入口未做(#5、DEAL-02);同名项目只提示、不合并 |
+| DEAL-01 | 新建项目 | Shipped | 真机 | S1、S2 | US1、US19 | `src/core/deals.ts`、`src/shell/actions.ts`、`src/shell/NewDealModal.ts`、`src/main.ts` | 在周报的项目联想里输入一个新公司名并选「新建项目」(或命令面板「新建项目」):台账出现该项目,有不透明的 `deal_id`;重启 Obsidian 后仍在 范围说明:命令面板入口与重启后仍在已真机通过([T02-2026-12-03](validation/T02-project-create-2026-12-03.md));周报里联想「新建项目」的入口未做(#5、DEAL-02);同名项目只提示、不合并;骨架 J1+J2 真机复验通过([SKELETON-J1J2-2026-12-04](validation/SKELETON-J1J2-2026-12-04.md)) |
 | DEAL-02 | 别名与联想 | Absent | 无 | S2 | US2、US3、US17 | — | 给项目加一个别名,在周报里输入别名能联想到它;联想项显示「正式名 + 赛道 + 首次接触年份」;两家重名公司能被区分 |
 | DEAL-03 | 项目身份稳定 | Absent | 无 | S1 | US1 | — | 给项目改名后,旧名自动成为别名;`deal_id` 不变;旧周报里的链接仍指向该项目 |
 | DEAL-04 | 并行状态显示 | Absent | 无 | S3 | US12、US83 | — | 一个项目有「已投」和「尽调中」两条跟进时,项目行同时显示两者,并指出哪条超期;没有跟进的项目显示「未接触」 |
@@ -119,15 +119,15 @@
 |---|---|---|---|---|---|---|---|
 | WEEK-01 | 填写个人周报 | Partial | 集成 | S2 | US15、US16、US28 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 命令面板打开周报,选周与作者,按项目分小节写记录;每人每周一篇,两个作者同周互不覆盖 限制：真机已验(2026-12-04,见 WEEKLY 记录);每人每周一篇,作者由用户在周报里填写并记住;只做首次保存,编辑已存周报属 #10 |
 | WEEK-02 | 未选项目不能保存 | Partial | 集成 | S2 | US18 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 一条记录没有项目时「加入草稿」被禁用并提示;不存在"未归属"的已保存事件 限制：真机未验;没选公司的行不能保存且在弹窗里写明第几行、还差什么 |
-| WEEK-03 | 事件类型 | Partial | 集成 | S2 | US20 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 每条记录选进展、决策或待办;类型显示在草稿与时间线上 限制：真机已验(进展/待办/决策各保存一次);三种类型只是标签,「待办」的生命周期属 TODO-02(v1.1) |
-| WEEK-04 | 事件归属跟进 | Absent | 无 | S2 | US23、US24 | — | 项目恰有一条可归属跟进(进行中或已投·投后)时自动归到它;有多条时必须选择其一或「仅项目」,否则不能加入;没有时只属于项目 |
+| WEEK-03 | 事件类型 | Shipped | 真机 | S2 | US20 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 每条记录选进展、决策或待办;类型显示在草稿与时间线上 范围说明:真机已验(进展/待办/决策各保存一次);三种类型只是标签,「待办」的生命周期属 TODO-02(v1.1);骨架 J1+J2 真机复验通过([SKELETON-J1J2-2026-12-04](validation/SKELETON-J1J2-2026-12-04.md)) |
+| WEEK-04 | 事件归属跟进 | Partial | 真机 | S2 | US23、US24 | `src/core/engagements.ts`、`src/core/reports.ts`、`src/shell/ReportModal.ts`、`src/main.ts` | 项目恰有一条可归属跟进(进行中或已投·投后)时自动归到它;有多条时必须选择其一或「仅项目」,否则不能加入;没有时只属于项目 限制：自动归属(唯一)、多条必须选、没有则只属于项目、放弃的跟进不出现、同标签跟进能分辨,均已真机通过([ATTRIBUTION-DIALOGS-2026-12-04](validation/ATTRIBUTION-DIALOGS-2026-12-04.md));周报表格里每行有跟进下拉,没选且有多条时预览和保存都拒绝并写明第几行(不是「加入草稿」时禁用);同基金同阶段的跟进在下拉里追加开始日期与短 ID 区分;放弃、观察池的跟进不可归属;阶段变化事件必须指向跟进属 #9 |
 | WEEK-05 | 记录改变阶段 | Absent | 无 | S2 | US22 | — | 在草稿里给一条决策附上阶段变化:保存后对应跟进的阶段更新,且必须指向一条跟进 |
 | WEEK-06 | 公司事务小节 | Absent | 无 | S2 | US25 | — | 不属于任何项目的议题写在「公司事务」:保存成功,不产生项目事件,例会汇总里单独成组 |
 | WEEK-07 | 保存预览(差异) | Partial | 集成 | S2 | US26 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 保存前显示将新增、保留、移除的事件数、将更新的跟进、将写入的周报文件;不点保存不写任何文件 限制：真机已验(含编辑后预览失效);预览列出将新增的事件数和将写入的文件;保留/移除只在编辑已存周报时有意义(#10) |
-| WEEK-08 | 保存生成周报与事件 | Partial | 集成 | S2 | US27 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 保存后 vault 里有一篇周报原文和各条事件笔记;重启 Obsidian 后项目时间线仍显示这些事件 限制：真机已验(重启后时间线仍显示);阶段变化、跟进归属属 #8/#9 |
+| WEEK-08 | 保存生成周报与事件 | Shipped | 真机 | S2 | US27 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 保存后 vault 里有一篇周报原文和各条事件笔记;重启 Obsidian 后项目时间线仍显示这些事件 范围说明:真机已验(重启后时间线仍显示);阶段变化属 #9;跟进归属见 WEEK-04;骨架 J1+J2 真机复验通过([SKELETON-J1J2-2026-12-04](validation/SKELETON-J1J2-2026-12-04.md)) |
 | WEEK-09 | 重复保存幂等 | Absent | 无 | S2 | US29 | — | 编辑已保存的周报并再次保存:事件按创建时生成的永久 ID 更新,不重复、不错位;在中间插入或重排记录后 ID 仍属于原记录 |
 | WEEK-10 | 删除记录与决策加锁 | Absent | 无 | S2 | US30 | — | 删除一条普通记录:预览先列出将移除项,保存后对应事件消失;带阶段变化或结局的事件无法删除,只能用新事件更正 |
-| WEEK-11 | 写入失败可恢复 | Partial | 集成 | S2 | US31、US71 | `src/shell/journal.ts`、`src/shell/lock.ts`、`src/shell/ReportModal.ts`、`src/main.ts` | 在保存的中途强制失败(故障注入):重启后状态要么是保存前的旧版本,要么是完整的新版本;草稿保留,提示可理解 限制：真机未验;已用自动化在每次写入之后注入失败并验证回滚、启动恢复与弹窗保留草稿;「重启后恢复」在真实 Obsidian 里未验;保存与启动恢复共用同一把串行锁、提交标记先于删日志均已自动化验证(Agy 集成审计发现并修复);剩余边角问题见 #30 |
+| WEEK-11 | 写入失败可恢复 | Partial | 集成 | S2 | US31、US71 | `src/shell/journal.ts`、`src/shell/lock.ts`、`src/shell/actions.ts`、`src/shell/ReportModal.ts`、`src/main.ts` | 在保存的中途强制失败(故障注入):重启后状态要么是保存前的旧版本,要么是完整的新版本;草稿保留,提示可理解 限制：真机未验;已用自动化在每次写入之后注入失败并验证回滚、启动恢复与弹窗保留草稿;「重启后恢复」在真实 Obsidian 里未验;保存锁覆盖 读取→构建→写入 整个临界区、恢复进行中/并发保存拒绝、提交后删日志失败不损用户已编辑周报、作者名清洗与插件数据合并保存均已自动化验证(#30) |
 | WEEK-12 | 示范案例与新手引导 | Absent | 无 | S2 | US84 | — | 第一次打开周报:看到「三步」说明和三个示范案例;点一个示范,输入框自动填入示例文字;点「照着示范走一遍」能走完说一说、确认、保存 |
 | WEEK-13 | 常用项目一键带入 | Absent | 无 | S2 | US86 | — | 点常用项目直接加一条该公司的记录,不需要打字。上周待办的带入属于待办生命周期,见 TODO-02(v1.1) |
 | WEEK-14 | 一段话 AI 整理 | Absent | 无 | V1.1 | US85 | — | 在周报页右侧的 AI 助手(可收起、展开)写一段话点「整理成记录」:拆成多条待确认记录出现在左侧草稿,公司、类型、日期、归属可逐条改;阶段变化只是建议,勾选后才生效。限制:无 key、无网络或返回异常时提示并可改为手动添加(降级路径要单独验) |
@@ -138,7 +138,7 @@
 
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
 |---|---|---|---|---|---|---|---|
-| VIEW-01 | 项目时间线 | Partial | 集成 | S3 | US32、US33、US34 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 项目页内嵌的时间线按时间排序列出该项目的事件;每条能跳回来源周报;阶段变化与结局有标记 限制：真机已验(含同名项目分流);事件.base 在项目页内嵌并显示日期、类型、作者、来源;阶段变化标记属 #8 |
+| VIEW-01 | 项目时间线 | Partial | 真机 | S3 | US32、US33、US34 | `src/core/reports.ts`、`src/core/weeks.ts`、`src/shell/ReportModal.ts`、`src/shell/journal.ts`、`src/shell/actions.ts`、`src/main.ts` | 项目页内嵌的时间线按时间排序列出该项目的事件;每条能跳回来源周报;阶段变化与结局有标记 限制：真机已验(含同名项目分流);事件.base 在项目页内嵌并显示日期、类型、作者、来源;阶段变化标记属 #8;事件的 `source` 已改写成指向周报的链接(#37),来源链接的真机验证通过:点击来源打开对应周报,重启后仍可点([ATTRIBUTION-DIALOGS-2026-12-04](validation/ATTRIBUTION-DIALOGS-2026-12-04.md));已存在的旧事件仍是纯文本,不自动迁移;骨架验收时发现来源是纯文本、不可点击([SKELETON-J1J2-2026-12-04](validation/SKELETON-J1J2-2026-12-04.md)),已由 #37 改为链接 |
 | VIEW-02 | 项目表格 | Partial | 真机 | S3 | US35 | `src/core/bases.ts` | `项目.base` 的表格视图列出全部项目、并行状态与最近一次;可按列排序、筛选 限制：`项目.base` 在真实 Obsidian 里渲染并列出项目([T02-2026-12-03](validation/T02-project-create-2026-12-03.md));并行状态与最近一次两列未做(DEAL-04、VIEW-06),排序与筛选未专门验证 |
 | VIEW-03 | 跟进看板 | Absent | 无 | S3 | US36 | — | 看板按阶段分列,一张卡片是一条进行中的跟进;拖拽无法改变阶段;阶段只能经校验动作变化 |
 | VIEW-04 | 超期未动 | Absent | 无 | S3 | US37、US38 | — | 距归属于它的最近一条进展或决策超过 30 天的进行中跟进被列出;新建待办、安排计划日期、仅归属项目的事件都不重置计时;已有结局的跟进不出现 |
@@ -149,13 +149,13 @@
 | VIEW-09 | 视图可自行调整 | Absent | 无 | S3 | US45 | — | 在 Obsidian 里改 `项目.base` 的列或过滤条件后,视图随之变化,不需要改插件代码 |
 | VIEW-10 | 周报日历(周历与月历) | Absent | 无 | S3 | US88 | — | 周报页顶部有周历和月历(可收起):月历每行一周,显示该周已写条数或「未写」;周历按天显示当天事件,未保存的草稿用虚线;点某一天切到所在周,并作为新记录的默认日期 |
 | VIEW-11 | 公司名册(台账日常入口) | Absent | 无 | S3 | US35、US37 | — | 台账左侧是名册,按「需要你处理 / 进行中 / 已投 / 已结束」分组,需处理的排最前,每行用圆点标出各条跟进的状态;右侧常驻该公司的完整档案(跟进、超期天数、最近动态、放弃原因),可打开材料夹 |
-| VIEW-12 | 视图模板版本提示与备份更新 | Partial | 集成 | S3 | US45 | `src/core/bases.ts`、`src/shell/BaseUpdateModal.ts`、`src/shell/actions.ts`、`src/main.ts` | 插件升级后发现旧版 `.base` 时只提示不自动改,说明新增内容并提供「更新」「保留我的版本」「查看差异」;更新前先在同目录备份旧文件,手工改过的文件更新前再次确认 限制：真机未验;版本比较、版本 0 旧文件、同目录防覆盖备份、手工修改检测与二次确认、保留后同版不重复提示均已单元与集成测试覆盖(#33) |
+| VIEW-12 | 视图模板版本提示与备份更新 | Partial | 集成 | S3 | US45 | `src/core/bases.ts`、`src/shell/BaseUpdateModal.ts`、`src/shell/actions.ts`、`src/main.ts` | 插件升级后发现旧版 `.base` 时只提示不自动改,说明新增内容并提供「更新」「保留我的版本」「查看差异」;更新前先在同目录备份旧文件,手工改过的文件更新前再次确认 限制：真机未验;版本比较、版本 0 旧文件、同目录防覆盖备份、手工修改检测与二次确认、保留后同版不重复提示均已单元与集成测试覆盖(#33);插件历史上生成过的 `.base`(含 `事件.base` 的两种旧模板)都识别为未改动,只有真正手工改过的才提示「你改过它」;提示弹窗的真机验证待做(重现 AUDITFIX 第 7 步:升级后旧 `项目.base` 经提示更新,表格出现 `engagement_summary` 列) |
 
 ### 材料夹
 
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
 |---|---|---|---|---|---|---|---|
-| FOLD-01 | 登记默认材料夹 | Partial | 真机 | S4 | US47 | `src/core/folders.ts`、`src/shell/actions.ts`、`src/shell/FolderModal.ts`、`src/shell/folder-port.ts`、`src/main.ts` | 给项目登记一个本地目录并设为默认;只记录路径,不复制、不移动文件 限制：命令面板入口、替换、重启后仍在已真机通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「项目抽屉」入口随 #21;未做系统目录选择框;多材料夹与标签属 FOLD-05(v1.1);同名项目在选择器中可区分、跟进与材料夹写给所选项目已真机通过(Codex Computer Use,[SAMENAME-2026-12-04](validation/SAMENAME-RETEST-2026-12-04.md)) |
+| FOLD-01 | 登记默认材料夹 | Shipped | 真机 | S4 | US47 | `src/core/folders.ts`、`src/shell/actions.ts`、`src/shell/FolderModal.ts`、`src/shell/folder-port.ts`、`src/main.ts` | 给项目登记一个本地目录并设为默认;只记录路径,不复制、不移动文件 范围说明:命令面板入口、替换、重启后仍在已真机通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「项目抽屉」入口随 #21;未做系统目录选择框;多材料夹与标签属 FOLD-05(v1.1);同名项目在选择器中可区分、跟进与材料夹写给所选项目已真机通过(Codex Computer Use,[SAMENAME-2026-12-04](validation/SAMENAME-RETEST-2026-12-04.md));骨架 J1+J2 真机复验通过([SKELETON-J1J2-2026-12-04](validation/SKELETON-J1J2-2026-12-04.md)) |
 | FOLD-02 | 在 Finder 中打开 | Absent | 无 | S4 | US48 | — | 项目抽屉里点「在 Finder 中打开」或命令面板同名命令:macOS 打开该目录本身(不是选中它);两个入口都要验 |
 | FOLD-03 | 路径不存在的提示 | Absent | 无 | S4 | US50 | — | 目录被移走后点打开:提示路径不存在,可重新选择;插件不报错、不静默无反应 |
 | FOLD-04 | 不改动用户文件 | Partial | 真机 | S4 | US51 | `tests/shell/folder.test.ts`、`src/shell/folder-port.ts` | 登记与打开后,材料夹内的文件与目录名、修改时间都未变化 限制：登记不改动材料夹:自动化(真实文件系统)与真机 Finder 核对均通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「打开」之后不变属 #17,未验 |
@@ -180,6 +180,7 @@
 | UI-03 | 状态不只靠颜色 | Absent | 无 | V1.1 | US77、US76 | — | 阶段、超期、结局各有形状或文字标识;仅用灰度也能区分 |
 | UI-04 | 动效轻且遵守减少动效 | Absent | 无 | V1.1 | US79 | — | 系统开启「减少动效」后,抽屉与视图切换无动画 |
 | UI-05 | 仅桌面 | Partial | 集成 | S1 | — | `manifest.json`、`src/main.ts` | 清单标记为仅桌面;在移动端 Obsidian 里无法启用,并有说明 限制：真机未验;移动端实际无法启用未验,仅验证了清单声明与代码里的桌面检查 |
+| UI-06 | 弹窗样式一致 | Partial | 真机 | S3 | US75、US78 | `styles.css`、`src/shell/dialog.ts`、`src/shell/ReportModal.ts`、`src/shell/NewDealModal.ts`、`src/shell/NewEngagementModal.ts`、`src/shell/FolderModal.ts` | 打开「写周报」「新建项目」「新建跟进」「登记材料夹」:控件高度与圆角统一、没有 Obsidian 默认的灰色按钮块,每个弹窗只有一个主按钮;保存被拒或失败的提示紧贴底部操作条上方,一眼看得见;浅色与深色主题下文字与边框都可读 限制：浅色主题下的外观已真机通过([ATTRIBUTION-DIALOGS-2026-12-04](validation/ATTRIBUTION-DIALOGS-2026-12-04.md)):按钮是扁平细边框而不是 Obsidian 默认灰块、下拉有箭头、底栏固定、提示条紧贴底栏上方、新建项目的重名提示为灰色而空名为红色;**深色主题与第三方主题未验**;自动化只覆盖 DOM 结构与行为(`tests/shell/dialog-structure.test.ts`:头/体/尾与 `df-modal` 作用域、每个弹窗恰有一个主按钮、取消可关闭、忙碌态禁用控件并写「保存中…」、失败时错误条在体内且保留输入、关闭后失败改用通知、标签包住控件、读屏属性),**不校验 `styles.css` 的实际渲染**;原型「弹窗与提示」页是同一份样式渲染的状态稿([DESIGN.md §10](../DESIGN.md));键盘 Tab 顺序与读屏器表现也只有自动化测试;视图更新提示弹窗(VIEW-12,#33)已采用同一套头/体/尾结构并有结构测试,但它的外观没有真机验过 |
 
 ### 待办与下一步(V1.1)
 
