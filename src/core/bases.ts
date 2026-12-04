@@ -1,4 +1,4 @@
-import { FOLDERS } from './paths';
+import { FOLDERS, pathSet } from './paths';
 
 export interface Write { path: string; content: string }
 export type VaultFiles = ReadonlyMap<string, string>;
@@ -7,8 +7,31 @@ export const PROJECT_BASE_PATH = `${FOLDERS.views}/项目.base`;
 export const EVENT_BASE_PATH = `${FOLDERS.views}/事件.base`;
 export const ENGAGEMENT_BASE_PATH = `${FOLDERS.views}/跟进.base`;
 
+/**
+ * 版本标记采用 `.base` 文件首行的 YAML 注释(`# deal-flow-base-version: <整数>`)。
+ * 理由:
+ * 1) `.base` 本质是 YAML,首行 `#` 注释不影响 Obsidian Base 的解析与任何默认视图语义;
+ * 2) 版本号随文件本身流转,不需要在 `视图/` 下维护额外元数据文件,避免不同步或污染视图目录;
+ * 3) 没有该注释的旧文件(升级前生成,或被手工删掉注释)统一按版本 0 处理,走相同的安全提示与备份流程。
+ */
+const VERSION_LINE_RE = /^#\s*deal-flow-base-version:\s*(\d+)\s*$/m;
+const versionHeader = (v: number): string => `# deal-flow-base-version: ${v}\n`;
+
+// 历史无标记模板(版本 0),用于判断用户是否手工改过旧版 `.base`。
+const PROJECT_BASE_V0_INITIAL = `filters:
+  and:
+    - file.hasTag("deal")
+views:
+  - type: table
+    name: 项目
+    order:
+      - file.name
+      - note.deal_id
+      - note.aliases
+`;
+
 // 与 S0 验证的写法一致:项目页内嵌事件.base,`this` 即内嵌它的项目笔记(docs/validation/S0-2026-12-03.md)。
-const PROJECT_BASE = `filters:
+const PROJECT_BASE_BODY = `filters:
   and:
     - file.hasTag("deal")
 views:
@@ -21,7 +44,7 @@ views:
       - note.engagement_summary
 `;
 
-const ENGAGEMENT_BASE = `filters:
+const ENGAGEMENT_BASE_BODY = `filters:
   and:
     - file.inFolder("${FOLDERS.engagements}")
     - 'deal_id == this.deal_id'
@@ -36,7 +59,7 @@ views:
       - note.started
 `;
 
-const EVENT_BASE = `filters:
+const EVENT_BASE_BODY = `filters:
   and:
     - file.inFolder("${FOLDERS.events}")
     - 'deal_id == this.deal_id'
@@ -51,11 +74,156 @@ views:
       - note.source
 `;
 
+export interface BaseSpec {
+  readonly path: string;
+  readonly label: string;
+  readonly version: number;
+  readonly content: string;
+  readonly whatsNew: string;
+  /** 各历史版本对应的原始未修改模板,用于检测用户是否手工改过。 */
+  readonly historical: Readonly<Record<number, readonly string[]>>;
+}
+
+export const BASE_SPECS: readonly BaseSpec[] = [
+  {
+    path: PROJECT_BASE_PATH,
+    label: '项目.base',
+    version: 1,
+    content: versionHeader(1) + PROJECT_BASE_BODY,
+    whatsNew: '新增跟进汇总列(note.engagement_summary),并加入模板版本标记',
+    historical: { 0: [PROJECT_BASE_V0_INITIAL, PROJECT_BASE_BODY] },
+  },
+  {
+    path: ENGAGEMENT_BASE_PATH,
+    label: '跟进.base',
+    version: 1,
+    content: versionHeader(1) + ENGAGEMENT_BASE_BODY,
+    whatsNew: '为跟进视图加入模板版本标记',
+    historical: { 0: [ENGAGEMENT_BASE_BODY] },
+  },
+  {
+    path: EVENT_BASE_PATH,
+    label: '事件.base',
+    version: 1,
+    content: versionHeader(1) + EVENT_BASE_BODY,
+    whatsNew: '为项目时间线视图加入模板版本标记',
+    historical: { 0: [EVENT_BASE_BODY] },
+  },
+];
+
+export interface BaseUpdate {
+  readonly path: string;
+  readonly label: string;
+  readonly currentVersion: number;
+  readonly latestVersion: number;
+  readonly whatsNew: string;
+  readonly modified: boolean;
+  readonly currentContent: string;
+  readonly latestContent: string;
+}
+
+export type DismissedVersions = Readonly<Record<string, number>>;
+
+const normalizeText = (s: string): string => s.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+
+/** 读取 `.base` 文件里的模板版本号;没有版本标记或格式无效时按版本 0 处理。 */
+export function parseBaseVersion(content: string): number {
+  const m = VERSION_LINE_RE.exec(content);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+/** 判断用户是否手工改过该 `.base`(与它所记录版本的原始模板不一致)。 */
+export function isBaseModified(spec: BaseSpec, content: string, version: number): boolean {
+  const originals = version === spec.version ? [spec.content] : (spec.historical[version] ?? []);
+  const norm = normalizeText(content);
+  return !originals.some(t => normalizeText(t) === norm);
+}
+
+/** 从插件持久化数据中安全读取「保留我的版本」记录。 */
+export function readDismissedBaseVersions(data: unknown): DismissedVersions {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+  const raw = (data as { dismissedBaseVersions?: unknown }).dismissedBaseVersions;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isSafeInteger(v) && v > 0) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * 找出 vault 中版本低于默认模板且未被用户针对该版本忽略的 `.base` 文件。
+ * 纯只读检查,绝不修改任何文件。
+ */
+export function findOutdatedBases(
+  vault: VaultFiles,
+  dismissed: DismissedVersions = {},
+  specs: readonly BaseSpec[] = BASE_SPECS,
+): BaseUpdate[] {
+  const out: BaseUpdate[] = [];
+  for (const spec of specs) {
+    const content = vault.get(spec.path);
+    if (content === undefined) continue;
+    const currentVersion = parseBaseVersion(content);
+    if (currentVersion >= spec.version) continue;
+    if ((dismissed[spec.path] ?? 0) >= spec.version) continue;
+    out.push({
+      path: spec.path,
+      label: spec.label,
+      currentVersion,
+      latestVersion: spec.version,
+      whatsNew: spec.whatsNew,
+      modified: isBaseModified(spec, content, currentVersion),
+      currentContent: content,
+      latestContent: spec.content,
+    });
+  }
+  return out;
+}
+
+/** 在同目录生成不冲突的备份路径(大小写不敏感):优先 `<path>.bak`,已存在则 `<path>.bak.2`、`.bak.3`…。 */
+export function nextBackupPath(basePath: string, existingPaths: Iterable<string>): string {
+  const taken = pathSet(existingPaths);
+  const first = `${basePath}.bak`;
+  if (!taken(first)) return first;
+  for (let n = 2; ; n++) {
+    const candidate = `${basePath}.bak.${n}`;
+    if (!taken(candidate)) return candidate;
+  }
+}
+
+/** 生成简洁的逐行差异文本(LCS),供「查看差异」展示。 */
+export function formatBaseDiff(currentContent: string, latestContent: string): string {
+  const a = normalizeText(currentContent).split('\n');
+  const b = normalizeText(latestContent).split('\n');
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i]![j] = a[i] === b[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    }
+  }
+  const lines: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) { lines.push(`  ${a[i]}`); i++; j++; }
+    else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) { lines.push(`- ${a[i]}`); i++; }
+    else { lines.push(`+ ${b[j]}`); j++; }
+  }
+  while (i < m) lines.push(`- ${a[i++]}`);
+  while (j < n) lines.push(`+ ${b[j++]}`);
+  return lines.join('\n');
+}
+
 /** 返回需要创建的 .base 文件;已存在的(哪怕被用户改过)绝不覆盖。 */
 export function ensureBaseFiles(vault: VaultFiles): Write[] {
   const out: Write[] = [];
-  if (!vault.has(PROJECT_BASE_PATH)) out.push({ path: PROJECT_BASE_PATH, content: PROJECT_BASE });
-  if (!vault.has(ENGAGEMENT_BASE_PATH)) out.push({ path: ENGAGEMENT_BASE_PATH, content: ENGAGEMENT_BASE });
-  if (!vault.has(EVENT_BASE_PATH)) out.push({ path: EVENT_BASE_PATH, content: EVENT_BASE });
+  for (const spec of BASE_SPECS) {
+    if (!vault.has(spec.path)) out.push({ path: spec.path, content: spec.content });
+  }
   return out;
 }

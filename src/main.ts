@@ -2,7 +2,9 @@ import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
-import { createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport } from './shell/actions';
+import { readDismissedBaseVersions } from './core/bases';
+import { checkOutdatedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, updateBaseWithBackup } from './shell/actions';
+import { BaseUpdateModal } from './shell/BaseUpdateModal';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
 import { ReportModal } from './shell/ReportModal';
@@ -97,6 +99,21 @@ export default class DealFlowPlugin extends Plugin {
         const n = await recoverPending(this.app);
         if (n > 0) new Notice(`上次保存周报时中断,已回滚 ${n} 个未完成的文件,请重新保存。`, 10000);
         await ensureScaffold(this.app);
+        const dismissed = readDismissedBaseVersions(await this.loadData());
+        const updates = await checkOutdatedBases(this.app, dismissed);
+        if (updates.length > 0) {
+          new BaseUpdateModal(
+            this.app,
+            updates,
+            u => updateBaseWithBackup(this.app, u.path, u.latestContent),
+            async u => {
+              const prev = await this.loadData();
+              const base = prev && typeof prev === 'object' && !Array.isArray(prev) ? (prev as Record<string, unknown>) : {};
+              const nextDismissed = { ...readDismissedBaseVersions(prev), [u.path]: u.latestVersion };
+              await this.saveData({ ...base, dismissedBaseVersions: nextDismissed });
+            },
+          ).open();
+        }
       });
     });
   }

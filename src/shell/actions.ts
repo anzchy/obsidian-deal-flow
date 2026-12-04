@@ -1,5 +1,5 @@
 import type { App } from 'obsidian';
-import { ensureBaseFiles, PROJECT_BASE_PATH } from '../core/bases';
+import { ensureBaseFiles, findOutdatedBases, nextBackupPath, PROJECT_BASE_PATH, type BaseUpdate, type DismissedVersions } from '../core/bases';
 import { createDeal, type Deal, type NewDealInput } from '../core/deals';
 import { createEngagement, type Engagement, type NewEngagementInput } from '../core/engagements';
 import { setFrontmatterKey } from '../core/frontmatter';
@@ -103,4 +103,24 @@ export async function openLedger(app: App): Promise<void> {
   await ensureScaffold(app);
   const base = asFile(app, PROJECT_BASE_PATH);
   if (base) await app.workspace.getLeaf(false).openFile(base);
+}
+
+/** 只读检查 vault 中是否有版本低于默认模板的 `.base` 文件;绝不改动任何文件。 */
+export async function checkOutdatedBases(app: App, dismissed: DismissedVersions = {}): Promise<BaseUpdate[]> {
+  const files = await readVaultFiles(app);
+  return findOutdatedBases(files, dismissed);
+}
+
+/** 更新 `.base` 文件:先在同目录备份旧文件(不覆盖已有备份),再写入新版模板。 */
+export function updateBaseWithBackup(app: App, path: string, latestContent: string): Promise<{ backupPath: string }> {
+  return serialized(async () => {
+    const file = asFile(app, path);
+    if (!file) throw new Error(`找不到视图文件:${path}`);
+    const oldContent = await app.vault.read(file);
+    const existingPaths = app.vault.getFiles().map(f => f.path);
+    const backupPath = nextBackupPath(path, existingPaths);
+    await app.vault.create(backupPath, oldContent);
+    await app.vault.process(file, () => latestContent);
+    return { backupPath };
+  });
 }
