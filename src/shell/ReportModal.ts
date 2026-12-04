@@ -2,7 +2,7 @@ import { Modal, Notice, type App } from 'obsidian';
 import { dealLabels, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
 import { EVENT_TYPES, PROJECT_ONLY, type EventType, type Row, type SavePlan } from '../core/reports';
-import { addDays } from '../core/weeks';
+import { addDays, isoWeekKey } from '../core/weeks';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
 /**
@@ -22,6 +22,7 @@ export class ReportModal extends Modal {
   private rev = 0;
   private planEl: HTMLElement | null = null;
   private controls: Control[] = [];
+  private saveBtn: HTMLButtonElement | null = null;
 
   constructor(
     app: App,
@@ -34,6 +35,7 @@ export class ReportModal extends Modal {
     private readonly engagements: readonly Engagement[] = [],
   ) {
     super(app);
+    this.modalEl.addClass('df-modal', 'df-wide');
     const day = today >= week && today <= addDays(week, 6) ? today : week;
     this.rows = [{ dealId: '', type: '进展', text: '', day }];
   }
@@ -47,16 +49,24 @@ export class ReportModal extends Modal {
     contentEl.empty();
     this.planEl = null;
     this.controls = [];
-    contentEl.createEl('h3', { text: `写周报 · ${this.week} 起` });
-    const who = this.track(contentEl.createEl('input', { type: 'text', cls: 'author', placeholder: '你的名字(一人一周一篇,别人的周报不会被覆盖)' }));
+    // 结构:头 / 体 / 尾(尾固定在底部,提示条紧贴它上方,所以保存被拒时一定看得见)。样式见 styles.css 与 DESIGN.md §10。
+    const head = contentEl.createDiv({ cls: 'df-head' });
+    head.createEl('h3', { cls: 'df-title', text: '写周报' });
+    head.createDiv({ cls: 'df-sub', text: `${isoWeekKey(this.week)} · ${this.week.slice(5)} 起` });
+    const body = contentEl.createDiv({ cls: 'df-body' });
+    const field = body.createDiv({ cls: 'df-field' });
+    field.createEl('label', { cls: 'df-label', text: '作者 · 一人一周一篇,别人的周报不会被覆盖' });
+    const who = this.track(field.createEl('input', { type: 'text', cls: 'author', placeholder: '你的名字' }));
     who.value = this.author;
-    who.addEventListener('input', () => { this.author = who.value; this.clearPlan(); });
-    if (this.deals.length === 0) { contentEl.createDiv({ text: '还没有项目。请先用「新建项目」建一个。' }); return; }
+    who.addEventListener('input', () => { if (this.busy) return; this.author = who.value; this.clearPlan(); });
+    if (this.deals.length === 0) { body.createDiv({ cls: 'df-hint', text: '还没有项目。请先用「新建项目」建一个。' }); return; }
     const labels = dealLabels(this.deals);
-    const table = contentEl.createDiv({ cls: 'deal-flow-rows' });
+    const table = body.createDiv({ cls: 'df-rows deal-flow-rows' });
     this.rows.forEach((r, i) => {
-      const line = table.createDiv({ cls: 'deal-flow-row' });
-      const deal = this.track(line.createEl('select', { cls: 'deal' }));
+      const line = table.createDiv({ cls: 'df-row deal-flow-row' });
+      const top = line.createDiv({ cls: 'df-row-top' });
+      const bot = line.createDiv({ cls: 'df-row-bot' });
+      const deal = this.track(top.createEl('select', { cls: 'deal' }));
       deal.createEl('option', { text: '选择公司…', value: '' });
       for (const d of this.deals) deal.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
       deal.value = r.dealId;
@@ -65,33 +75,36 @@ export class ReportModal extends Modal {
         r.dealId = deal.value; delete r.engagementId; // 换项目就清掉旧选择,不会带到别家公司的跟进上
         this.plan = null; this.rev++; this.draw('');
       });
-      this.drawEngagementPicker(line, r);
-      const type = this.track(line.createEl('select', { cls: 'type' }));
+      this.drawEngagementPicker(top, r);
+      const del = this.track(top.createEl('button', { text: '✕', cls: 'df-iconbtn del', attr: { 'aria-label': '删除这一行', title: '删除这一行' } }));
+      del.addEventListener('click', () => { if (this.busy) return; this.rows.splice(i, 1); this.plan = null; this.rev++; this.draw(''); });
+      const type = this.track(bot.createEl('select', { cls: 'type' }));
       for (const t of EVENT_TYPES) type.createEl('option', { text: t, value: t });
       type.value = r.type;
-      type.addEventListener('change', () => { r.type = type.value as EventType; this.clearPlan(); });
-      const text = this.track(line.createEl('input', { type: 'text', cls: 'text', placeholder: '这条要记什么?(一句话)' }));
+      type.addEventListener('change', () => { if (this.busy) return; r.type = type.value as EventType; this.clearPlan(); });
+      const text = this.track(bot.createEl('input', { type: 'text', cls: 'text', placeholder: '这条要记什么?(一句话)' }));
       text.value = r.text;
-      text.addEventListener('input', () => { r.text = text.value; this.clearPlan(); });
-      const day = this.track(line.createEl('select', { cls: 'day' }));
+      text.addEventListener('input', () => { if (this.busy) return; r.text = text.value; this.clearPlan(); });
+      const day = this.track(bot.createEl('select', { cls: 'day' }));
       for (let k = 0; k < 7; k++) { const d = addDays(this.week, k); day.createEl('option', { text: d, value: d }); }
       day.value = r.day;
-      day.addEventListener('change', () => { r.day = day.value; this.clearPlan(); });
-      const del = this.track(line.createEl('button', { text: '删除', cls: 'del' }));
-      del.addEventListener('click', () => { if (this.busy) return; this.rows.splice(i, 1); this.plan = null; this.rev++; this.draw(''); });
+      day.addEventListener('change', () => { if (this.busy) return; r.day = day.value; this.clearPlan(); });
     });
-    const add = this.track(contentEl.createEl('button', { text: '＋ 再加一行', cls: 'add' }));
+    const add = this.track(body.createEl('button', { text: '＋ 添加一行', cls: 'df-add add' }));
     add.addEventListener('click', () => { if (this.busy) return; this.rows.push({ dealId: '', type: '进展', text: '', day: this.rows.at(-1)?.day ?? this.week }); this.plan = null; this.rev++; this.draw(''); });
-    contentEl.createDiv({ cls: 'deal-flow-msg', text: msg });
+    body.createDiv({ cls: 'df-msg df-error deal-flow-msg', text: msg });
     if (this.plan) {
-      const p = contentEl.createDiv({ cls: 'deal-flow-plan' });
+      const p = body.createDiv({ cls: 'df-msg df-plan deal-flow-plan' });
       this.planEl = p;
       p.createDiv({ text: `将新增 ${this.plan.add.length} 条事件(每条一篇事件笔记,编号在保存时生成),并写入周报:${this.plan.files.join('、')}` });
     }
-    const prev = this.track(contentEl.createEl('button', { text: '预览', cls: 'preview' }));
+    const foot = contentEl.createDiv({ cls: 'df-foot' });
+    foot.createEl('span', { cls: 'df-status df-hint', text: '保存前先预览:不点保存不会写任何文件' });
+    const prev = this.track(foot.createEl('button', { text: '预览', cls: 'df-btn preview' }));
     prev.addEventListener('click', () => { void this.doPreview(); });
-    const save = this.track(contentEl.createEl('button', { text: '保存周报', cls: 'mod-cta save' }));
+    const save = this.track(foot.createEl('button', { text: '保存周报', cls: 'df-btn df-primary save' }));
     save.addEventListener('click', () => { void this.doSave(); });
+    this.saveBtn = save;
     this.applyBusy();
   }
 
@@ -102,7 +115,7 @@ export class ReportModal extends Modal {
   private drawEngagementPicker(line: HTMLElement, r: Row): void {
     if (r.dealId === '') return;
     const options = attributableEngagements(this.engagements, r.dealId);
-    if (options.length === 0) { line.createDiv({ cls: 'engagement-note', text: '仅属于项目(还没有可归属的跟进)' }); return; }
+    if (options.length === 0) { line.createDiv({ cls: 'df-note engagement-note', text: '仅属于项目(还没有可归属的跟进)' }); return; }
     const labels = engagementLabels(options);
     const sel = this.track(line.createEl('select', { cls: 'engagement' }));
     // 只有一条时,「自动归到」就是它,不再重复列一遍;多条时必须明确选。
@@ -124,7 +137,10 @@ export class ReportModal extends Modal {
     this.planEl = null;
   }
 
-  private applyBusy(): void { for (const c of this.controls) c.disabled = this.busy; }
+  private applyBusy(): void {
+    for (const c of this.controls) c.disabled = this.busy;
+    this.saveBtn?.setText(this.busy ? '保存中…' : '保存周报');
+  }
 
   private setBusy(b: boolean): void { this.busy = b; this.applyBusy(); }
 

@@ -10,7 +10,7 @@ const open = (ds: typeof deals, funds: string[], pre: string | null, out: Array<
   const m = new NewEngagementModal({} as never, ds, funds, pre, async (d, f) => { out.push([d, f]); });
   m.open();
   const el = (m as unknown as { contentEl: FakeEl }).contentEl;
-  return { el, selects: el.children.filter(c => c.tag === 'select'), button: el.find('button')! };
+  return { el, selects: el.all().filter(c => c.tag === 'select'), button: el.find('button')! };
 };
 const tick = () => new Promise(r => setTimeout(r, 0));
 
@@ -30,7 +30,7 @@ describe('NewEngagementModal', () => {
   it('tells the user to create a project first when there are none', () => {
     const { el, button } = open([], ['主基金'], null, []);
     expect(button).toBeUndefined();
-    expect(el.children.some(c => c.text.includes('新建项目'))).toBe(true);
+    expect(el.all().some(c => c.text.includes('新建项目'))).toBe(true);
   });
 });
 

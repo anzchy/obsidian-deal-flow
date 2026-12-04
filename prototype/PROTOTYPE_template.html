@@ -105,10 +105,13 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 </style>
 <body>
 <div class=banner>PROTOTYPE v4 · 一次性原型 · 含评审修订、新手引导、周/月历与右侧可折叠 AI 助手(见「评审对照」)· 全部状态、周报、路径、作者均为<b>虚构示例</b> · Finder/保存/恢复仅模拟</div>
-<div class=top><div class="tab on" data-t=base>台账</div><div class=tab data-t=wk>周报</div><div class=tab data-t=fs>文件结构</div><div class=tab data-t=map>图谱 <span class="tag late">v1.5</span></div><div class=tab data-t=aud>评审对照</div><div class=sp></div><small id=today></small></div>
+<div class=top><div class="tab on" data-t=base>台账</div><div class=tab data-t=wk>周报</div><div class=tab data-t=dlg>弹窗与提示</div><div class=tab data-t=fs>文件结构</div><div class=tab data-t=map>图谱 <span class="tag late">v1.5</span></div><div class=tab data-t=aud>评审对照</div><div class=sp></div><small id=today></small></div>
 <div class=body><div class=main id=main></div><div class=side id=side></div></div>
 <div class=toast id=toast></div><div id=modal></div><style id=vcss></style>
-<script>window.VARIANTS={ledger:{},week:{}};</script>
+<style id=dfcss>__STYLES__</style>
+<style>/* 嵌入模式(?embed=1):旅程图把页面当缩略图用,隐藏外框 */body.embed .banner,body.embed .top,body.embed .side{display:none!important}body.embed .main{padding:14px;max-width:none;margin:0;width:100%}body.embed .dlg-wrap{max-width:none}body.embed .dlg-wrap>.bar{display:none}</style>
+<script>window.VARIANTS={ledger:{},week:{}};window.PAGES={};</script>
+__PAGES__
 __VARIANTS__
 <script>
 const D=__DATA__, TODAY=new Date('2026-12-01');
@@ -158,7 +161,7 @@ function openFolder(id){const d=D_(id);
  if(d.missing)return toast('⚠️ <b>路径不存在</b><br><code>'+esc(d.folder)+'</code><br>文件夹可能已被移动。插件会提示并让你重新选择,不会静默失败。<br><small>shell.openPath 返回错误字符串 → 展示给用户</small>',7000);
  toast('📂 <b>模拟:打开材料夹</b><br>校验为绝对目录 → <code>shell.openPath()</code>(打开目录本身,不是选中)<br><code>'+esc(d.folder)+'</code>')}
 // ===== 台账 =====
-let bview='table',sel=null,tab=(Q0=>['base','wk','fs','map','aud'].includes(Q0)?Q0:'base')(new URLSearchParams(location.search).get('tab')),fsSel=null,mapOnly=false;
+let bview='table',sel=null,tab=(Q0=>['base','wk','dlg','fs','map','aud'].includes(Q0)?Q0:'base')(new URLSearchParams(location.search).get('tab')),fsSel=null,mapOnly=false;
 function tag(t,k){return '<span class="tag '+k+'">'+t+'</span>'}
 function baseView(){
  const T=[['table','项目'],['board','跟进看板'],['stale','超期未动'],['done','已结束']];
@@ -348,8 +351,8 @@ function openDeal(id){sel=id;form=null;render()}
 function render(){document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==tab));$('#today').textContent='demo today = 2026-12-01 · '+deals.length+' 项目 · '+engs.length+' 跟进 · '+events.length+' 事件';
  const k=vkey(),V=k&&VARIANTS[k][cur[k]];
  $('#main').className='main'+(tab=='wk'?' wide':'')+(V?' vmode':'');
- $('#vcss').textContent=V&&V.css||'';
- $('#main').innerHTML=V?safe(()=>V.render(),k+':'+cur[k]):tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():tab=='map'?mapView():audView();
+ $('#vcss').textContent=(V&&V.css||'')+(tab=='dlg'?PAGES.dlg.css:'');
+ $('#main').innerHTML=V?safe(()=>V.render(),k+':'+cur[k]):tab=='dlg'?safe(()=>PAGES.dlg.render(),'dlg'):tab=='base'?baseView():tab=='wk'?wkView():tab=='fs'?fsView():tab=='map'?mapView():audView();
  if(V&&V.bind)safe(()=>{V.bind($('#main'));return ''},k+':'+cur[k]+' bind');
  drawer();$('#modal').innerHTML=modalHTML()}
 function go(t){tab=t;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t==t));sel=null;form=null;render()}
@@ -406,5 +409,7 @@ document.addEventListener('change',e=>{const t=e.target;
  if(t.classList.contains('it-en')){wk.items[+t.dataset.i].eng=t.value;return render()}
  if(t.classList.contains('it-sg')){wk.items[+t.dataset.i].actOn=t.checked;return render()}
  if(t.dataset.act){const k=t.value;if(!k)return;const need=k.startsWith('back:')||k=='out:放弃';form={eng:t.dataset.act,act:k,need};render()}});
+if(new URLSearchParams(location.search).get('embed'))document.body.classList.add('embed');
+PAGES.dlg.bind(document.getElementById('main'));
 render();
 </script></body></html>

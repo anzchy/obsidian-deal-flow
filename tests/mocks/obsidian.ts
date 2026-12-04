@@ -46,14 +46,23 @@ export class FakeEl {
   createDiv(o: { text?: string; cls?: string } = {}): FakeEl { return this.createEl('div', o); }
   addEventListener(type: string, fn: (e: unknown) => void): void { (this.handlers[type] ??= []).push(fn); }
   fire(type: string, ev: unknown = {}): void { if (this.disabled) return; /* 浏览器里禁用的控件不会触发事件 */ for (const h of this.handlers[type] ?? []) h(ev); }
+  /** 所有后代(文档顺序),用于不关心嵌套层级的断言。 */
+  all(): FakeEl[] { return this.children.flatMap(c => [c, ...c.all()]); }
+  addClass(...cs: string[]): void { this.cls = [this.cls, ...cs].filter(Boolean).join(' '); }
+  /** 与真实 DOM 的 querySelector 一样,按文档顺序深度优先查找后代(含嵌套的头/体/尾结构)。 */
   find(tag: string, cls?: string): FakeEl | undefined {
-    return this.children.find(c => c.tag === tag && (!cls || c.cls.includes(cls)));
+    for (const c of this.children) {
+      if (c.tag === tag && (!cls || c.cls.includes(cls))) return c;
+      const hit = c.find(tag, cls);
+      if (hit) return hit;
+    }
+    return undefined;
   }
 }
 
 export class Modal {
   static instances: Modal[] = [];
-  contentEl = new FakeEl('div'); opened = false;
+  contentEl = new FakeEl('div'); modalEl = new FakeEl('div'); opened = false;
   constructor(public app: unknown) { Modal.instances.push(this); }
   open(): void { this.opened = true; this.onOpen(); }
   close(): void { this.opened = false; this.onClose(); }
