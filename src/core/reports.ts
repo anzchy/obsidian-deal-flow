@@ -13,6 +13,7 @@ export interface ReportInput { author: string; week: string; rows: readonly Row[
 
 export interface PlanItem { id: string; dealName: string; type: EventType; text: string; day: string }
 /** 保存预览:将新增 / 保留 / 移除的事件,以及将写入的文件。 */
+/** files 只列保存时**确定**会写入的文件(周报路径);事件笔记的编号在每次构建时随机生成,预览里不承诺具体文件名。 */
 export interface SavePlan { add: PlanItem[]; keep: PlanItem[]; remove: PlanItem[]; files: string[] }
 
 export type ReportErrorCode = 'rows-invalid' | 'empty' | 'report-exists' | 'id-exhausted';
@@ -115,7 +116,7 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
   writes.push({ path: rpath, content: renderReport(normalized, items, deals) });
   const plan: SavePlan = {
     add: items.map(({ id, dealName, type, text, day }) => ({ id, dealName, type, text, day })),
-    keep: [], remove: [], files: writes.map(w => w.path),
+    keep: [], remove: [], files: [rpath],
   };
   return { writes, plan };
 }

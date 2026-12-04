@@ -35,7 +35,7 @@ describe('ReportModal', () => {
     expect((m as unknown as { opened: boolean }).opened).toBe(true);
   });
   it('shows what a preview would write', async () => {
-    const { el } = open([], async () => ({ add: [{ id: 'ev-1', dealName: '甲', type: '进展', text: 'x', day: '2026-12-03' }], keep: [], remove: [], files: ['事件/ev-1.md', '周报/2026-W49-作者甲.md'] }));
+    const { el } = open([], async () => ({ add: [{ id: 'ev-1', dealName: '甲', type: '进展', text: 'x', day: '2026-12-03' }], keep: [], remove: [], files: ['周报/2026-W49-作者甲.md'] }));
     el().find('button', 'preview')!.fire('click'); await tick();
     expect(el().find('div', 'deal-flow-plan')!.children[0]!.text).toContain('将新增 1 条');
   });

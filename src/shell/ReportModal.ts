@@ -61,7 +61,7 @@ export class ReportModal extends Modal {
     contentEl.createDiv({ cls: 'deal-flow-msg', text: msg });
     if (this.plan) {
       const p = contentEl.createDiv({ cls: 'deal-flow-plan' });
-      p.createDiv({ text: `将新增 ${this.plan.add.length} 条事件,写入:${this.plan.files.join('、')}` });
+      p.createDiv({ text: `将新增 ${this.plan.add.length} 条事件(每条一篇事件笔记,编号在保存时生成),并写入周报:${this.plan.files.join('、')}` });
     }
     const prev = contentEl.createEl('button', { text: '预览', cls: 'preview' });
     prev.addEventListener('click', () => { void this.doPreview(); });

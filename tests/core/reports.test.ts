@@ -69,9 +69,15 @@ describe('buildSave', () => {
     expect(r.plan.add[0]!.id).toBe('ev-22222222');
   });
 
-  it('previews exactly the files it will write, and nothing for a dry plan', () => {
-    const r = buildSave(vault(), { ...base, rows: [row()] }, rng('11111111'));
-    expect(r.plan).toEqual({ add: [expect.objectContaining({ id: 'ev-11111111', dealName: '示例项目甲' })], keep: [], remove: [], files: r.writes.map(w => w.path) });
+  it('the preview only names files that a later save will really write (Codex W5)', () => {
+    // 预览和保存各自调用一次 buildSave,事件 ID 是随机生成的:预览绝不能把会变的事件文件名当成"将写入的文件"。
+    const preview = buildSave(vault(), { ...base, rows: [row(), row({ text: '第二条' })] }, rng('11111111', '22222222'));
+    const save = buildSave(vault(), { ...base, rows: [row(), row({ text: '第二条' })] }, rng('aaaaaaaa', 'bbbbbbbb'));
+    expect(preview.writes.map(w => w.path)).not.toEqual(save.writes.map(w => w.path)); // 事实:两次的事件文件名确实不同
+    for (const f of preview.plan.files) expect(save.writes.map(w => w.path)).toContain(f); // 预览列出的每个文件,保存都会写
+    expect(preview.plan.files.some(f => f.startsWith('事件/'))).toBe(false);
+    expect(preview.plan.files).toEqual(['周报/2026-W49-作者甲.md']);
+    expect(preview.plan.add).toHaveLength(2);
   });
 });
 
