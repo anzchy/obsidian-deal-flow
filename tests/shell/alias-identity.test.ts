@@ -7,7 +7,7 @@ import { addAliasToDeal, renameDealNote } from '../../src/shell/deal-identity';
 import { createDealAndOpen, ensureScaffold, saveReport } from '../../src/shell/actions';
 import { parseFrontmatter } from '../../src/core/frontmatter';
 import type { Deal } from '../../src/core/deals';
-import type { FakeEl } from '../mocks/obsidian';
+import { Notice, type FakeEl } from '../mocks/obsidian';
 
 const tick = () => new Promise(r => setTimeout(r, 0));
 const texts = (sel: FakeEl) => sel.children.map(c => c.text);
@@ -80,7 +80,6 @@ describe('ReportModal project suggestions (DEAL-02)', () => {
     typeFilter(row().find('input', 'deal-filter')!, 'Alpha');
     expect(texts(select())).toContain('示例项目乙');
     expect(select().value).toBe('d-2');
-    expect(filter).toBeDefined();
   });
 
   it('says so when nothing matches, and lists no project to pick', () => {
@@ -116,6 +115,7 @@ describe('ReportModal project suggestions (DEAL-02)', () => {
     const s = row.find('select', 'deal')!; s.value = 'd-2'; s.fire('change');
     el.find('button', 'save')!.fire('click');
     expect(el.find('input', 'deal-filter')!.disabled).toBe(true);
+    expect(el.find('select', 'deal')!.disabled).toBe(true);
     release(); await tick();
   });
 });
@@ -171,6 +171,17 @@ describe('DealIdentityModal', () => {
     expect(got).toEqual([]);
     input.fire('keydown', { key: 'Enter' }); await tick();
     expect(got).toEqual(['甲']);
+  });
+
+  it('disables its controls while working, and a failure after it was closed becomes a notice', async () => {
+    let fail!: (e: Error) => void;
+    const { m, input, select, button, el } = open('rename', () => new Promise<void>((_r, rej) => { fail = rej; }));
+    input.value = '新名'; button.fire('click');
+    expect([input.disabled, select.disabled, button.disabled]).toEqual([true, true, true]);
+    expect(button.text).toBe('保存中…');
+    expect(el.find('button', 'cancel')!.disabled).toBe(true);
+    m.close(); fail(new Error('磁盘已满')); await tick();
+    expect(Notice.messages).toEqual(['项目没有重命名成功:磁盘已满']);
   });
 
   it('with no projects it only offers to close', () => {
@@ -270,6 +281,23 @@ describe('addAliasToDeal / renameDealNote (DEAL-02, DEAL-03)', () => {
     await expect(renameDealNote(fake.app as never, deal.id, '示例项目丁')).rejects.toThrow(/被改动过/);
     expect(parseFrontmatter(fake.store.get('项目/示例项目甲.md')!).data.name).toBe('手改的名字');
     expect(fake.renamed).toEqual([]);
+  });
+
+  it('stops if the aliases were changed elsewhere between reading and writing (add alias and rename)', async () => {
+    for (const run of [(f: ReturnType<typeof makeFakeApp>, id: string) => addAliasToDeal(f.app as never, id, '新别名'), (f: ReturnType<typeof makeFakeApp>, id: string) => renameDealNote(f.app as never, id, '示例项目丁')]) {
+      const { fake, deal } = await seed();
+      const orig = fake.app.vault.process;
+      fake.app.vault.process = async (f, fn) => { fake.store.set(f.path, fake.store.get(f.path)!.replace('aliases: []', 'aliases: [别处加的]')); return orig(f, fn); };
+      await expect(run(fake, deal.id)).rejects.toThrow(/被改动过/);
+      expect(parseFrontmatter(fake.store.get('项目/示例项目甲.md')!).data.aliases).toEqual(['别处加的']);
+      expect(fake.renamed).toEqual([]);
+    }
+  });
+
+  it('a hand-written note with no name can still be renamed, without keeping its path as an alias', async () => {
+    const fake = makeFakeApp({ '项目/甲.md': '---\ndeal_id: d-9\naliases: []\ntags: [deal]\n---\n正文\n' });
+    await renameDealNote(fake.app as never, 'd-9', '示例项目戊');
+    expect(parseFrontmatter(fake.store.get('项目/甲.md')!).data).toMatchObject({ name: '示例项目戊', aliases: [] });
   });
 
   it('an unknown project is rejected and writes nothing', async () => {

@@ -5,6 +5,7 @@ import { NewDealModal } from '../../src/shell/NewDealModal';
 import { NewEngagementModal } from '../../src/shell/NewEngagementModal';
 import { FolderModal } from '../../src/shell/FolderModal';
 import { BaseUpdateModal } from '../../src/shell/BaseUpdateModal';
+import { DealIdentityModal } from '../../src/shell/DealIdentityModal';
 
 /** UI-06:四个弹窗共用「头 / 体 / 尾」结构与样式作用域类;每个弹窗恰有一个主按钮;取消可关闭;忙碌与失败的处理一致。 */
 const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }];
@@ -19,6 +20,8 @@ const make = {
   deal: () => new NewDealModal({} as never, new Map(), async () => undefined),
   engagement: () => new NewEngagementModal({} as never, deals, ['主基金'], null, async () => undefined),
   folder: () => new FolderModal({} as never, deals, null, () => null, async () => undefined),
+  alias: () => new DealIdentityModal({} as never, 'alias', deals, null, async () => undefined),
+  rename: () => new DealIdentityModal({} as never, 'rename', deals, null, async () => undefined),
 };
 beforeEach(() => Notice.reset());
 

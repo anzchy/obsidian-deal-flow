@@ -141,4 +141,40 @@ describe('renameDeal (DEAL-03)', () => {
     const w = vault({ '项目/甲(乙)+.md': note('d-1', '甲(乙)+') });
     expect(renameDeal(w, 'd-1', '新名').toPath).toBe('项目/新名.md');
   });
+  it('keeps a note that lives in a sub-folder of 项目/ in that sub-folder', () => {
+    const w = vault({ '项目/半导体/示例项目甲.md': note('d-1', '示例项目甲') });
+    expect(renameDeal(w, 'd-1', '示例项目丙').toPath).toBe('项目/半导体/示例项目丙.md');
+  });
+  it('a note without a usable name is renamable and its fallback path is not kept as an alias', () => {
+    for (const fm of ['deal_id: d-1\naliases: []\n', 'deal_id: d-1\nname:\naliases: []\n', 'deal_id: d-1\nname: true\naliases: []\n']) {
+      const w = vault({ '项目/甲.md': `---\n${fm}tags: [deal]\n---\n正文\n` });
+      const p = renameDeal(w, 'd-1', '示例项目丙');
+      expect(p.deal.nameless).toBe(true);
+      expect(p.aliases).toEqual([]);
+      expect(parseFrontmatter(applyRenameToContent(w.get('项目/甲.md')!, p)).data).toMatchObject({ deal_id: 'd-1', name: '示例项目丙' });
+    }
+  });
+  it('a named project is not flagged nameless', () => {
+    expect(listDeals(vault({ '项目/甲.md': note('d-1', '示例项目甲') }))[0]).not.toHaveProperty('nameless');
+  });
+  it('fences with trailing spaces: only the heading in the body is renamed, a `# 旧名` comment in the frontmatter is left alone', () => {
+    const before = '--- \ndeal_id: d-1\nname: 示例项目甲\n# 示例项目甲\naliases: []\n--- \n# 示例项目甲\n';
+    const after = applyRenameToContent(before, renameDeal(vault({ '项目/示例项目甲.md': before }), 'd-1', '示例项目丙'));
+    expect(after).toBe('--- \ndeal_id: d-1\nname: 示例项目丙\n# 示例项目甲\naliases: [示例项目甲]\n--- \n# 示例项目丙\n');
+  });
+  it('block-list aliases with a commented-out item survive a rename as valid YAML', () => {
+    const before = '---\ndeal_id: d-1\nname: 示例项目甲\naliases:\n  - 甲\n#   - 旧称\n  - 乙\ntags: [deal]\n---\n# 示例项目甲\n';
+    const after = applyRenameToContent(before, renameDeal(vault({ '项目/示例项目甲.md': before }), 'd-1', '示例项目丙'));
+    expect(parseFrontmatter(after).data).toMatchObject({ deal_id: 'd-1', name: '示例项目丙', aliases: ['甲', '乙', '示例项目甲'], tags: ['deal'] });
+  });
+});
+
+describe('dealSuggestionLabels: collisions across groups', () => {
+  it('stays unique even when one project is named like another project\'s expanded label', () => {
+    const a = { ...deal('d-aaaa', 'X', [], undefined), path: '项目/X.md' };
+    const b = { ...deal('d-bbbb', 'X', [], undefined), path: '项目/X (2).md' };
+    const c = { ...deal('d-cccc', 'X · X', [], 'aaaa'), path: '项目/c.md' };
+    const l = dealSuggestionLabels([a, b, c]);
+    expect(new Set(Object.values(l)).size).toBe(3);
+  });
 });

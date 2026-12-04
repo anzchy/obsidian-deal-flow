@@ -3,7 +3,7 @@ import { FOLDERS, pathSet, sanitizeFileName, uniqueNotePath } from './paths';
 import type { VaultFiles, Write } from './bases';
 
 /** `sector`(赛道)是项目上可选的一行自由文本,只用于联想时区分同名公司,不参与任何归属。 */
-export interface Deal { id: string; name: string; aliases: string[]; path: string; sector?: string }
+export interface Deal { id: string; name: string; aliases: string[]; path: string; sector?: string; /** 笔记里没有有效的 name(缺失、空或不是文字),`name` 回退成了路径 */ nameless?: true }
 export interface NewDealInput { name: string; aliases?: string[]; sector?: string }
 export type DealErrorCode = 'name-empty' | 'name-unusable' | 'id-exhausted' | 'deal-not-found' | 'name-unchanged' | 'alias-empty' | 'alias-duplicate';
 
@@ -22,7 +22,8 @@ export function listDeals(vault: VaultFiles): Deal[] {
     if (typeof data.deal_id !== 'string' || data.deal_id === '') continue;
     const aliases = Array.isArray(data.aliases) ? data.aliases.filter((a): a is string => typeof a === 'string') : [];
     const sector = typeof data.sector === 'string' ? data.sector.trim() : '';
-    out.push({ id: data.deal_id, name: typeof data.name === 'string' ? data.name : path, aliases, path, ...(sector !== '' ? { sector } : {}) });
+    const named = typeof data.name === 'string' && data.name.trim() !== '';
+    out.push({ id: data.deal_id, name: named ? data.name as string : path, aliases, path, ...(sector !== '' ? { sector } : {}), ...(named ? {} : { nameless: true as const }) });
   }
   return out;
 }
@@ -134,6 +135,10 @@ export function dealSuggestionLabels(
       out[d.id] = `${base(d)} · ${file} · ${d.id.replace(/^d-/, '')}`;
     }
   }
+  // 极端情形:展开后的标签与别的项目撞车(例如某项目的名字恰好等于另一项目展开后的串)——再按完整 ID 区分一次,保证两两不同
+  const seen = new Map<string, number>();
+  for (const l of Object.values(out)) seen.set(norm(l), (seen.get(norm(l)) ?? 0) + 1);
+  for (const d of deals) if ((seen.get(norm(out[d.id]!)) ?? 0) > 1) out[d.id] = `${out[d.id]} · ${d.id}`;
   return out;
 }
 
@@ -169,14 +174,16 @@ export function renameDeal(vault: VaultFiles, dealId: string, newNameRaw: string
   const fileBase = sanitizeFileName(newName);
   if (fileBase === '') throw new DealError('name-unusable', '项目名里没有可用于文件名的字符');
   const aliases = deal.aliases.filter(a => norm(a) !== norm(newName));
-  if (norm(deal.name) !== norm(newName) && !aliases.some(a => norm(a) === norm(deal.name))) aliases.push(deal.name);
+  // 笔记里本来没有名字时,回退用的路径不是「旧名」,不能留成别名
+  if (!deal.nameless && norm(deal.name) !== norm(newName) && !aliases.some(a => norm(a) === norm(deal.name))) aliases.push(deal.name);
   const currentFile = deal.path.replace(/^.*\//, '').replace(/\.md$/, '');
   const oldBase = sanitizeFileName(deal.name);
   const followsName = oldBase !== '' && (currentFile === oldBase || new RegExp(`^${oldBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(\\d+\\)$`).test(currentFile));
   let toPath = deal.path;
   if (followsName) {
     const others = [...vault.keys()].filter(k => k !== deal.path);
-    toPath = uniqueNotePath(FOLDERS.deals, fileBase, pathSet(others));
+    const dir = deal.path.slice(0, deal.path.lastIndexOf('/')); // 用户可能把项目放在「项目/」的子目录里,改名不能把它挪走
+    toPath = uniqueNotePath(dir, fileBase, pathSet(others));
   }
   return { deal, oldName: deal.name, newName, aliases, toPath };
 }
@@ -189,7 +196,8 @@ export function applyRenameToContent(content: string, plan: RenamePlan): string 
   const lines = out.split(eol);
   // 只在 frontmatter 之后找标题(frontmatter 里的 `# …` 是注释,不能动)
   let from = 0;
-  if ((lines[0] ?? '').replace(/^\uFEFF/, '') === '---') { const close = lines.indexOf('---', 1); if (close !== -1) from = close + 1; }
+  const fence = /^---[ \t]*$/;
+  if (fence.test((lines[0] ?? '').replace(/^\uFEFF/, ''))) { const close = lines.findIndex((l, k) => k >= 1 && fence.test(l)); if (close !== -1) from = close + 1; }
   const i = lines.findIndex((l, k) => k >= from && l === `# ${plan.oldName}`);
   if (i !== -1) lines[i] = `# ${plan.newName}`;
   return lines.join(eol);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { setFrontmatterKey } from '../../src/core/frontmatter';
+import { parseFrontmatter, setFrontmatterKey } from '../../src/core/frontmatter';
 
 describe('setFrontmatterKey', () => {
   it('replaces only the target key and keeps every other byte', () => {
@@ -63,5 +63,28 @@ describe('setFrontmatterKey: audit regressions', () => {
   it('refuses to touch a note whose frontmatter is never closed (would edit the body)', () => {
     expect(() => setFrontmatterKey('---\na: 1\n\n正文里有一条分隔线\n---\n', 'b', '2')).not.toThrow();
     expect(() => setFrontmatterKey('---\na: 1\n正文没有结束符\n', 'b', '2')).toThrowError(/frontmatter/);
+  });
+
+  describe('comments inside a block list (the shape Obsidian writes for aliases)', () => {
+    it('a top-level `#` line between items does not leave the later items behind as broken YAML', () => {
+      const src = '---\naliases:\n  - 甲\n#   - 旧称\n  - 乙\nname: x\n---\n正文\n';
+      const out = setFrontmatterKey(src, 'aliases', ['甲', '乙', '新']);
+      expect(out).toBe('---\naliases: [甲, 乙, 新]\nname: x\n---\n正文\n');
+      expect(parseFrontmatter(out).data.aliases).toEqual(['甲', '乙', '新']);
+    });
+    it('an indented comment between items is replaced with the list, too', () => {
+      const out = setFrontmatterKey('---\naliases:\n  - 甲\n  # 说明\n  - 乙\nname: x\n---\n', 'aliases', ['丙']);
+      expect(out).toBe('---\naliases: [丙]\nname: x\n---\n');
+    });
+    it('a comment AFTER the list belongs to whatever follows and is kept', () => {
+      const out = setFrontmatterKey('---\naliases:\n  - 甲\n# 下面是赛道\nsector: 电池\n---\n', 'aliases', ['乙']);
+      expect(out).toBe('---\naliases: [乙]\n# 下面是赛道\nsector: 电池\n---\n');
+      const out2 = setFrontmatterKey('---\naliases:\n  - 甲\n  # 缩进的尾注释\nsector: 电池\n---\n', 'aliases', ['乙']);
+      expect(out2).toBe('---\naliases: [乙]\n  # 缩进的尾注释\nsector: 电池\n---\n');
+    });
+    it('a `#` line inside a block scalar is text, not a comment, and goes away with the value', () => {
+      const out = setFrontmatterKey('---\nnote: |\n  # 这是正文\n  第二行\nname: x\n---\n', 'note', '新');
+      expect(out).toBe('---\nnote: 新\nname: x\n---\n');
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
-import { dealLabels, dealSuggestionLabels, listDeals } from './core/deals';
+import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
 import { BASE_SPECS, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';

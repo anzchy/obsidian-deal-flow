@@ -81,7 +81,7 @@ export class ReportModal extends Modal {
       /** 按筛选框重建下拉:列出匹配的项目(别名命中的注明是哪个别名);已选中的项目始终保留,免得筛选把它挤掉 */
       const fill = (): void => {
         deal.empty();
-        deal.createEl('option', { text: this.filters.get(r) ? '选择公司(按输入筛选)…' : '选择公司…', value: '' });
+        deal.createEl('option', { text: (this.filters.get(r) ?? '').trim() !== '' ? '选择公司(按输入筛选)…' : '选择公司…', value: '' });
         const hits = suggestDeals(this.deals, this.filters.get(r) ?? '');
         const shown = new Set<string>();
         for (const h of hits) {

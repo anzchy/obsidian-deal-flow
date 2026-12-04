@@ -50,7 +50,7 @@ export class DealIdentityModal extends Modal {
       const text = input.value.trim();
       if (text === '') { error.setText(this.mode === 'alias' ? '请输入别名' : '请输入新名字'); return; }
       this.busy = true; setBusy(true); error.setText('');
-      try { await this.onSubmit(dealSelect.value, text); this.busy = false; this.close(); }
+      try { await this.onSubmit(dealSelect.value, text); this.busy = false; if (!this.closed) this.close(); }
       catch (e) {
         this.busy = false;
         const msg = e instanceof Error ? e.message : String(e);

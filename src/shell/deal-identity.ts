@@ -1,14 +1,28 @@
 import type { App } from 'obsidian';
 import { addAlias, applyRenameToContent, renameDeal, type Deal, type RenamePlan } from '../core/deals';
 import { parseFrontmatter, setFrontmatterKey } from '../core/frontmatter';
-import { asFile, modifyNote, readVaultFiles } from './vault-port';
+import { asFile, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
+
+const aliasesOf = (content: string): string[] => {
+  const a = parseFrontmatter(content).data.aliases;
+  return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : [];
+};
+const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** 给项目加一个别名:只改项目笔记的 aliases 一行(其余字节不动);重复、空别名在核心里拒绝。 */
 export function addAliasToDeal(app: App, dealId: string, alias: string): Promise<{ deal: Deal; aliases: string[] }> {
   return serialized(async () => {
     const r = addAlias(await readVaultFiles(app), dealId, alias);
-    await modifyNote(app, r.deal.path, c => setFrontmatterKey(c, 'aliases', r.aliases));
+    const file = asFile(app, r.deal.path);
+    if (!file) throw new Error(`找不到项目笔记:${r.deal.path}`);
+    let drifted = false;
+    await app.vault.process(file, current => {
+      // 读到写之间别处改过别名(同步、别的编辑器):停下,不拿旧快照覆盖
+      if (!sameList(aliasesOf(current), r.deal.aliases)) { drifted = true; return current; }
+      return setFrontmatterKey(current, 'aliases', r.aliases);
+    });
+    if (drifted) throw new Error('这个项目的别名在你操作期间被改动过,为避免覆盖,已停止。请重新打开「为项目添加别名」。');
     return r;
   });
 }
@@ -26,10 +40,12 @@ export function renameDealNote(app: App, dealId: string, newName: string): Promi
     if (!file) throw new Error(`找不到项目笔记:${plan.deal.path}`);
     let drifted = false;
     await app.vault.process(file, current => {
-      if (parseFrontmatter(current).data.name !== plan.oldName) { drifted = true; return current; }
+      const cur = parseFrontmatter(current).data.name;
+      const curName = typeof cur === 'string' && cur.trim() !== '' ? cur : null;
+      if (curName !== (plan.deal.nameless ? null : plan.oldName) || !sameList(aliasesOf(current), plan.deal.aliases)) { drifted = true; return current; }
       return applyRenameToContent(current, plan);
     });
-    if (drifted) throw new Error('这个项目的名字在你操作期间被改动过,为避免覆盖,已停止。请重新打开「重命名项目」。');
+    if (drifted) throw new Error('这个项目的名字或别名在你操作期间被改动过,为避免覆盖,已停止。请重新打开「重命名项目」。');
     if (plan.toPath !== plan.deal.path) {
       try {
         await app.fileManager.renameFile(file, plan.toPath);
