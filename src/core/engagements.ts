@@ -33,9 +33,25 @@ export function listEngagements(vault: VaultFiles): Engagement[] {
 /** 可归属:进行中(没有结局),或结局为「已投」的投后跟进。放弃、观察池的不再接收新记录。 */
 export const isAttributable = (e: Engagement): boolean => e.outcome === null || e.outcome === '已投';
 
-/** 某个项目当前可接收事件的跟进。 */
+const byStartThenId = (a: Engagement, b: Engagement): number =>
+  a.started === b.started ? a.id.localeCompare(b.id) : a.started.localeCompare(b.started);
+
+/** 某个项目当前可接收事件的跟进,按开始日期、ID 排序(顺序稳定,不随文件枚举顺序波动)。 */
 export function attributableEngagements(es: readonly Engagement[], dealId: string): Engagement[] {
-  return es.filter(e => e.dealId === dealId && isAttributable(e));
+  return es.filter(e => e.dealId === dealId && isAttributable(e)).sort(byStartThenId);
+}
+
+/**
+ * 选择器里用的跟进显示名:「基金 · 阶段/结局」。同一项目同基金同阶段可能有多条,
+ * 标签相同就分不清选的是哪条(会误归属),所以重复时追加开始日期和短 ID,保证任意两条的标签都不同。
+ */
+export function engagementLabels(es: readonly Engagement[]): Record<string, string> {
+  const base = (e: Engagement): string => `${e.fund} · ${e.outcome ?? e.stage ?? '线索'}`;
+  const count = new Map<string, number>();
+  for (const e of es) count.set(base(e), (count.get(base(e)) ?? 0) + 1);
+  const out: Record<string, string> = {};
+  for (const e of es) out[e.id] = (count.get(base(e)) ?? 0) > 1 ? `${base(e)} · ${e.started} · ${e.id.replace(/^eng-/, '')}` : base(e);
+  return out;
 }
 
 /** 项目行上显示的并行摘要:每条跟进一项,已结束的显示结局,按开始日期排序。派生数据,可由跟进笔记重建。 */
