@@ -30,6 +30,14 @@ export function listEngagements(vault: VaultFiles): Engagement[] {
   return out;
 }
 
+/** 可归属:进行中(没有结局),或结局为「已投」的投后跟进。放弃、观察池的不再接收新记录。 */
+export const isAttributable = (e: Engagement): boolean => e.outcome === null || e.outcome === '已投';
+
+/** 某个项目当前可接收事件的跟进。 */
+export function attributableEngagements(es: readonly Engagement[], dealId: string): Engagement[] {
+  return es.filter(e => e.dealId === dealId && isAttributable(e));
+}
+
 /** 项目行上显示的并行摘要:每条跟进一项,已结束的显示结局,按开始日期排序。派生数据,可由跟进笔记重建。 */
 export function summarize(es: readonly Engagement[]): string[] {
   return [...es]
