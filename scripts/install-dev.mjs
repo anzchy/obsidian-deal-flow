@@ -9,7 +9,7 @@ const root = resolve(vault);
 if (!existsSync(join(root, '.obsidian'))) { console.error(`不是 Obsidian vault(找不到 .obsidian): ${root}`); process.exit(1); }
 const dest = join(root, '.obsidian', 'plugins', 'deal-flow');
 mkdirSync(dest, { recursive: true });
-for (const f of ['main.js', 'manifest.json']) {
+for (const f of ['main.js', 'manifest.json', 'styles.css']) {
   if (!existsSync(f)) { console.error(`缺少 ${f},请先运行 npm run build`); process.exit(1); }
   copyFileSync(f, join(dest, f));
 }

@@ -2,6 +2,7 @@ import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
+import { listEngagements } from './core/engagements';
 import { createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport } from './shell/actions';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
@@ -93,6 +94,7 @@ export default class DealFlowPlugin extends Plugin {
             }
             new Notice(`已保存周报:${plan.add.length} 条事件(${path})`);
           },
+          listEngagements(files),
         ).open();
       }),
     });
