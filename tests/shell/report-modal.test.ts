@@ -57,3 +57,26 @@ describe('ReportModal', () => {
     expect(el().find('div', 'deal-flow-rows')!.children).toHaveLength(1);
   });
 });
+
+describe('ReportModal labels same-name projects (integration audit #3)', () => {
+  it('shows two different company labels for same-name projects and submits the full id', async () => {
+    const dup = [
+      { id: 'd-1aaaaaaa', name: '示例项目庚', aliases: [], path: '项目/示例项目庚.md' },
+      { id: 'd-2bbbbbbb', name: '示例项目庚', aliases: [], path: '项目/示例项目庚 (2).md' },
+    ];
+    const saved: Row[][] = [];
+    const m = new ReportModal({} as never, dup, '2026-11-30', '2026-12-03', '作者甲',
+      async () => ({ add: [], keep: [], remove: [], files: [] }), async r => { saved.push(r); });
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    const sel = el.find('div', 'deal-flow-rows')!.children[0]!.find('select', 'deal')!;
+    const opts = sel.children.filter(o => o.value !== '');
+    expect(new Set(opts.map(o => o.text)).size).toBe(2);
+    expect(opts.map(o => o.value)).toEqual(['d-1aaaaaaa', 'd-2bbbbbbb']);
+    sel.value = 'd-2bbbbbbb'; sel.fire('change');
+    const row = el.find('div', 'deal-flow-rows')!.children[0]!;
+    row.find('input', 'text')!.value = 'x'; row.find('input', 'text')!.fire('input');
+    el.find('button', 'save')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    expect(saved[0]![0]!.dealId).toBe('d-2bbbbbbb');
+  });
+});

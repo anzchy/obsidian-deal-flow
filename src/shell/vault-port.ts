@@ -1,5 +1,5 @@
 import { type App, TFile } from 'obsidian';
-import type { Write, VaultFiles } from '../core/bases';
+import type { Write } from '../core/bases';
 import { FOLDERS } from '../core/paths';
 
 const WATCHED = [`${FOLDERS.deals}/`, `${FOLDERS.engagements}/`, `${FOLDERS.settings}/`, `${FOLDERS.views}/`];
@@ -17,7 +17,7 @@ export async function readVaultFiles(app: App, withReports = false): Promise<Map
   return out;
 }
 
-async function ensureFolder(app: App, path: string): Promise<void> {
+export async function ensureFolder(app: App, path: string): Promise<void> {
   const parts = path.split('/').slice(0, -1);
   let cur = '';
   for (const p of parts) {

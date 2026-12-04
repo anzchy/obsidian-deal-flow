@@ -103,15 +103,87 @@ describe('saveReport never touches files that already exist', () => {
     await expect(saveReport(fake.app as never, input(deal.id), rng())).rejects.toThrow('磁盘已满');
     expect(fake.store.has(JOURNAL_PATH)).toBe(true);
   });
-  it('rejects a second save that starts while the first is still running', async () => {
-    const { fake, deal } = await seed();
-    const a = saveReport(fake.app as never, input(deal.id), rng());
-    await expect(saveReport(fake.app as never, { ...input(deal.id), author: '作者乙' }, rng())).rejects.toThrow('还在进行');
-    await a;
-  });
   it('refuses to start while an unrecovered journal exists', async () => {
     const { fake, deal } = await seed();
     fake.store.set(JOURNAL_PATH, JSON.stringify({ created: [] }));
     await expect(saveReport(fake.app as never, input(deal.id), rng())).rejects.toThrow('未完成');
+  });
+});
+
+describe('integration audit: recovery vs in-flight save (high #1)', () => {
+  it('recoverPending never runs while a save is in progress and does not delete its files', async () => {
+    const { fake, deal } = await seed();
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const realCreate = fake.app.vault.create;
+    let n = 0;
+    fake.app.vault.create = async (p: string, c: string) => {
+      const f = await realCreate(p, c);
+      if (p.startsWith('事件/') && ++n === 1) await gate; // 第一个事件已创建、第二个还没写时挂起:此时日志里列着的文件已有一部分存在
+      return f;
+    };
+    const save = saveReport(fake.app as never, input(deal.id), rng());
+    await new Promise(r => setTimeout(r, 10));
+    expect(fake.store.has(JOURNAL_PATH)).toBe(true); // 保存进行中,日志在
+    const rec = recoverPending(fake.app as never);   // 此时启动恢复才跑
+    await new Promise(r => setTimeout(r, 10));
+    expect(fake.store.has('事件/ev-10000000.md')).toBe(true); // 恢复不得删掉保存正在创建的文件
+    release();
+    await save; await rec;
+    expect(fake.store.has('周报/2026-W49-作者甲.md')).toBe(true);
+    expect([...fake.store.keys()].filter(k => k.startsWith('事件/'))).toHaveLength(2);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+  it('two saves started together both complete, one after the other', async () => {
+    const { fake, deal } = await seed();
+    const a = saveReport(fake.app as never, input(deal.id), rng());
+    const b = saveReport(fake.app as never, { ...input(deal.id), author: '作者乙' }, (() => { let i = 50000000; return () => String(i++); })());
+    await Promise.all([a, b]);
+    expect([...fake.store.keys()].filter(k => k.startsWith('周报/'))).toHaveLength(2);
+    expect([...fake.store.keys()].filter(k => k.startsWith('事件/'))).toHaveLength(4);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+});
+
+describe('integration audit: failure after the files were committed (high #2)', () => {
+  it('if deleting the journal fails, the save still succeeds and a restart keeps the saved files', async () => {
+    const { fake, deal } = await seed();
+    fake.failOn.delete = p => (p === JOURNAL_PATH ? new Error('无法删除日志') : undefined);
+    const { plan } = await saveReport(fake.app as never, input(deal.id), rng());
+    expect(plan.add).toHaveLength(2);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(true);
+    fake.failOn.delete = undefined;
+    const removed = await recoverPending(fake.app as never); // 模拟重启
+    expect(removed).toBe(0);
+    expect(fake.store.has('周报/2026-W49-作者甲.md')).toBe(true);
+    expect([...fake.store.keys()].filter(k => k.startsWith('事件/'))).toHaveLength(2);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+  it('a leftover committed journal does not block the next save', async () => {
+    const { fake, deal } = await seed();
+    fake.failOn.delete = p => (p === JOURNAL_PATH ? new Error('无法删除日志') : undefined);
+    await saveReport(fake.app as never, input(deal.id), rng());
+    fake.failOn.delete = undefined;
+    await saveReport(fake.app as never, { ...input(deal.id), author: '作者乙' }, (() => { let i = 60000000; return () => String(i++); })());
+    expect([...fake.store.keys()].filter(k => k.startsWith('周报/'))).toHaveLength(2);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+  it('if the commit marker cannot be written, everything is rolled back and the user is told', async () => {
+    const { fake, deal } = await seed();
+    const before = snapshotKeys(fake.store);
+    const realProcess = fake.app.vault.process;
+    fake.app.vault.process = async (f: { path: string }, fn: (c: string) => string) => {
+      if (f.path === JOURNAL_PATH) throw new Error('无法写入提交标记');
+      return realProcess(f as never, fn);
+    };
+    await expect(saveReport(fake.app as never, input(deal.id), rng())).rejects.toThrow('无法写入提交标记');
+    expect(snapshotKeys(fake.store)).toEqual(before);
+  });
+  it('an interrupted save (journal not committed) is still rolled back on restart', async () => {
+    const { fake } = await seed();
+    fake.store.set('事件/ev-70000000.md', '半成品');
+    fake.store.set(JOURNAL_PATH, JSON.stringify({ created: ['事件/ev-70000000.md'] }));
+    expect(await recoverPending(fake.app as never)).toBe(1);
+    expect(fake.store.has('事件/ev-70000000.md')).toBe(false);
   });
 });

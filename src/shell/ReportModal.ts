@@ -1,5 +1,5 @@
 import { Modal, type App } from 'obsidian';
-import type { Deal } from '../core/deals';
+import { dealLabels, type Deal } from '../core/deals';
 import { EVENT_TYPES, type EventType, type Row, type SavePlan } from '../core/reports';
 import { addDays } from '../core/weeks';
 
@@ -33,12 +33,13 @@ export class ReportModal extends Modal {
     who.value = this.author;
     who.addEventListener('input', () => { this.author = who.value; this.plan = null; });
     if (this.deals.length === 0) { contentEl.createDiv({ text: '还没有项目。请先用「新建项目」建一个。' }); return; }
+    const labels = dealLabels(this.deals);
     const table = contentEl.createDiv({ cls: 'deal-flow-rows' });
     this.rows.forEach((r, i) => {
       const line = table.createDiv({ cls: 'deal-flow-row' });
       const deal = line.createEl('select', { cls: 'deal' });
       deal.createEl('option', { text: '选择公司…', value: '' });
-      for (const d of this.deals) deal.createEl('option', { text: d.name, value: d.id });
+      for (const d of this.deals) deal.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
       deal.value = r.dealId;
       deal.addEventListener('change', () => { r.dealId = deal.value; this.plan = null; });
       const type = line.createEl('select', { cls: 'type' });
