@@ -82,6 +82,10 @@ describe('setFrontmatterKey: audit regressions', () => {
       const out2 = setFrontmatterKey('---\naliases:\n  - 甲\n  # 缩进的尾注释\nsector: 电池\n---\n', 'aliases', ['乙']);
       expect(out2).toBe('---\naliases: [乙]\n  # 缩进的尾注释\nsector: 电池\n---\n');
     });
+    it('a `: |` inside a trailing comment on the key line does not make it a block scalar', () => {
+      const out = setFrontmatterKey('---\naliases: # 备注: |\n  - 甲\n#   - 旧称\n  - 乙\nname: x\n---\n', 'aliases', ['丙']);
+      expect(out).toBe('---\naliases: [丙]\nname: x\n---\n');
+    });
     it('a `#` line inside a block scalar is text, not a comment, and goes away with the value', () => {
       const out = setFrontmatterKey('---\nnote: |\n  # 这是正文\n  第二行\nname: x\n---\n', 'note', '新');
       expect(out).toBe('---\nnote: 新\nname: x\n---\n');

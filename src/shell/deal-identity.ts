@@ -8,6 +8,10 @@ const aliasesOf = (content: string): string[] => {
   const a = parseFrontmatter(content).data.aliases;
   return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : [];
 };
+const nameOf = (content: string): string | null => {
+  const n = parseFrontmatter(content).data.name;
+  return typeof n === 'string' && n.trim() !== '' ? n : null;
+};
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** 给项目加一个别名:只改项目笔记的 aliases 一行(其余字节不动);重复、空别名在核心里拒绝。 */
@@ -19,7 +23,7 @@ export function addAliasToDeal(app: App, dealId: string, alias: string): Promise
     let drifted = false;
     await app.vault.process(file, current => {
       // 读到写之间别处改过别名(同步、别的编辑器):停下,不拿旧快照覆盖
-      if (!sameList(aliasesOf(current), r.deal.aliases)) { drifted = true; return current; }
+      if (nameOf(current) !== (r.deal.nameless ? null : r.deal.name) || !sameList(aliasesOf(current), r.deal.aliases)) { drifted = true; return current; }
       return setFrontmatterKey(current, 'aliases', r.aliases);
     });
     if (drifted) throw new Error('这个项目的别名在你操作期间被改动过,为避免覆盖,已停止。请重新打开「为项目添加别名」。');
@@ -40,9 +44,7 @@ export function renameDealNote(app: App, dealId: string, newName: string): Promi
     if (!file) throw new Error(`找不到项目笔记:${plan.deal.path}`);
     let drifted = false;
     await app.vault.process(file, current => {
-      const cur = parseFrontmatter(current).data.name;
-      const curName = typeof cur === 'string' && cur.trim() !== '' ? cur : null;
-      if (curName !== (plan.deal.nameless ? null : plan.oldName) || !sameList(aliasesOf(current), plan.deal.aliases)) { drifted = true; return current; }
+      if (nameOf(current) !== (plan.deal.nameless ? null : plan.oldName) || !sameList(aliasesOf(current), plan.deal.aliases)) { drifted = true; return current; }
       return applyRenameToContent(current, plan);
     });
     if (drifted) throw new Error('这个项目的名字或别名在你操作期间被改动过,为避免覆盖,已停止。请重新打开「重命名项目」。');

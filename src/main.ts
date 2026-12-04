@@ -83,7 +83,8 @@ export default class DealFlowPlugin extends Plugin {
         const preselect = deals.find(d => d.path === activePath)?.id ?? null;
         new DealIdentityModal(this.app, 'rename', deals, preselect, async (dealId, name) => {
           const p = await renameDealNote(this.app, dealId, name);
-          new Notice(`已把「${p.oldName}」改名为「${p.newName}」,旧名保留为别名`);
+          const kept = !p.deal.nameless && p.aliases.some(a => a.trim().toLowerCase() === p.oldName.trim().toLowerCase());
+          new Notice(`已把「${p.deal.nameless ? p.deal.path : p.oldName}」改名为「${p.newName}」${kept ? ',旧名保留为别名' : ''}`);
         }, listEngagements(files)).open();
       }),
     });

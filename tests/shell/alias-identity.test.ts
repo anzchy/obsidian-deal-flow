@@ -294,6 +294,14 @@ describe('addAliasToDeal / renameDealNote (DEAL-02, DEAL-03)', () => {
     }
   });
 
+  it('adding an alias stops if the name was changed elsewhere meanwhile (it could now equal the alias)', async () => {
+    const { fake, deal } = await seed();
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => { fake.store.set(f.path, fake.store.get(f.path)!.replace('name: 示例项目甲', 'name: Alpha')); return orig(f, fn); };
+    await expect(addAliasToDeal(fake.app as never, deal.id, 'Alpha')).rejects.toThrow(/被改动过/);
+    expect(parseFrontmatter(fake.store.get('项目/示例项目甲.md')!).data.aliases).toEqual([]);
+  });
+
   it('a hand-written note with no name can still be renamed, without keeping its path as an alias', async () => {
     const fake = makeFakeApp({ '项目/甲.md': '---\ndeal_id: d-9\naliases: []\ntags: [deal]\n---\n正文\n' });
     await renameDealNote(fake.app as never, 'd-9', '示例项目戊');

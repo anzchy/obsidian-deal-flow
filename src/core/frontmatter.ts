@@ -159,7 +159,8 @@ export function setFrontmatterKey(content: string, key: string, value: Value): s
       // 续行:缩进行、列表项,以及夹在它们之间的空行(块列表/块标量里允许空行)。
       // 块列表里的注释行(`# …`,顶格或缩进)不算值:夹在列表项之间时跟着被替换,但**列表末尾之后**的注释要留下,
       // 且绝不能因为遇到顶格注释就停下(那会把后面的列表项残留成非法 YAML)。块标量(`|`、`>`)里的 `#` 是正文,不当注释。
-      const blockScalar = /:\s*[|>][-+0-9]*\s*(#.*)?$/.test(lines[idx] ?? '');
+      const afterKey = (lines[idx] ?? '').replace(re, '').trim(); // 只看 key 冒号之后的部分,行尾注释里的 `: |` 不算
+      const blockScalar = /^[|>][-+0-9]*(?:\s+#.*)?$/.test(afterKey);
       let j = idx + 1;
       let last = idx;
       while (j < lines.length) {
