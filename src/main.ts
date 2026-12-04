@@ -2,9 +2,9 @@ import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
-import { readDismissedBaseVersions } from './core/bases';
+import { BASE_SPECS, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
-import { checkOutdatedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, updateBaseWithBackup } from './shell/actions';
+import { readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, updateBaseWithBackup } from './shell/actions';
 import { BaseUpdateModal } from './shell/BaseUpdateModal';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
@@ -122,13 +122,29 @@ export default class DealFlowPlugin extends Plugin {
         const n = await recoverPending(this.app);
         if (n > 0) new Notice(`上次保存周报时中断,已回滚 ${n} 个未完成的文件,请重新保存。`, 10000);
         await ensureScaffold(this.app);
-        const dismissed = readDismissedBaseVersions(await this.loadData());
-        const updates = await checkOutdatedBases(this.app, dismissed);
+        const files = await readManagedBases(this.app);
+        const data = await this.loadData();
+        // 让记录跟上磁盘上能确认的事实。Obsidian 的 Bases 编辑器重写文件时会丢掉首行标记(真机验收 B9),
+        // 有了记录,标记丢了也不会被误判成旧版本。记录失败不阻塞启动,只影响标记丢失后的识别。
+        let recorded = readRecordedBaseVersions(data);
+        const changes = reconcileRecordedVersions(files, recorded);
+        if (Object.keys(changes.set).length > 0 || changes.clear.length > 0) {
+          try {
+            await this.patchData(b => ({ ...b, baseVersions: applyRecordChanges(readRecordedBaseVersions(b), changes) }));
+            recorded = applyRecordChanges(recorded, changes);
+          } catch { /* 见上 */ }
+        }
+        const updates = findOutdatedBases(files, readDismissedBaseVersions(data), BASE_SPECS, recorded);
         if (updates.length > 0) {
           new BaseUpdateModal(
             this.app,
             updates,
-            u => updateBaseWithBackup(this.app, u.path, u.latestContent, u.currentContent),
+            async u => {
+              const done = await updateBaseWithBackup(this.app, u.path, u.latestContent, u.currentContent);
+              // 更新成功:记下新版本(失败也不影响已经写好的文件,文件首行本来就有标记)
+              try { await this.patchData(b => ({ ...b, baseVersions: { ...readRecordedBaseVersions(b), [u.path]: u.latestVersion } })); } catch { /* 见上 */ }
+              return done;
+            },
             u => this.patchData(base => ({
               ...base,
               dismissedBaseVersions: { ...readDismissedBaseVersions(base), [u.path]: u.latestVersion },

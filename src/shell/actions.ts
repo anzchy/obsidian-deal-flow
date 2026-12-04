@@ -1,5 +1,5 @@
 import type { App } from 'obsidian';
-import { BASE_SPECS, ensureBaseFiles, findOutdatedBases, nextBackupPath, PROJECT_BASE_PATH, type BaseUpdate, type DismissedVersions } from '../core/bases';
+import { BASE_SPECS, ensureBaseFiles, nextBackupPath, PROJECT_BASE_PATH } from '../core/bases';
 import { createDeal, type Deal, type NewDealInput } from '../core/deals';
 import { createEngagement, type Engagement, type NewEngagementInput } from '../core/engagements';
 import { setFrontmatterKey } from '../core/frontmatter';
@@ -108,14 +108,14 @@ export async function openLedger(app: App): Promise<void> {
 }
 
 /** 只读检查 vault 中是否有版本低于默认模板的 `.base` 文件;绝不改动任何文件。 */
-export async function checkOutdatedBases(app: App, dismissed: DismissedVersions = {}): Promise<BaseUpdate[]> {
+export async function readManagedBases(app: App): Promise<Map<string, string>> {
   // 只读插件管理的那几个视图文件(ensureScaffold 刚读过整个 vault,这里不再读第二遍)
   const files = new Map<string, string>();
   for (const spec of BASE_SPECS) {
     const f = asFile(app, spec.path);
     if (f) files.set(spec.path, await app.vault.read(f));
   }
-  return findOutdatedBases(files, dismissed);
+  return files;
 }
 
 const CHANGED_MSG = (path: string): string => `「${path}」在提示弹出之后被改动过(同步、别的编辑器或视图保存都可能),为避免覆盖你的改动,已停止更新。请重启 Obsidian 重新检查。`;
