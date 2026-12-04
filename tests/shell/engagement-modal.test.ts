@@ -48,3 +48,17 @@ describe('NewEngagementModal failure handling (re-audit #4)', () => {
     expect((ok as unknown as { opened: boolean }).opened).toBe(false);
   });
 });
+
+describe('project picker with same-name projects (regression from Codex run B1)', () => {
+  const dup = [
+    { id: 'd-d01c8e87', name: '示例项目庚', aliases: [], path: '项目/示例项目庚.md' },
+    { id: 'd-4e443730', name: '示例项目庚', aliases: [], path: '项目/示例项目庚 (2).md' },
+  ];
+  it('shows two clearly different labels, and the option values still carry the right ids', () => {
+    const { selects } = open(dup, ['主基金'], 'd-4e443730', []);
+    const opts = selects[0]!.children;
+    expect(opts.map(o => o.value)).toEqual(['d-d01c8e87', 'd-4e443730']);
+    expect(new Set(opts.map(o => o.text)).size).toBe(2);
+    expect(selects[0]!.value).toBe('d-4e443730');
+  });
+});

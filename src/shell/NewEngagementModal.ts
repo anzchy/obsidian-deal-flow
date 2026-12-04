@@ -1,5 +1,5 @@
 import { Modal, type App } from 'obsidian';
-import type { Deal } from '../core/deals';
+import { dealLabels, type Deal } from '../core/deals';
 
 /** 新建跟进的小窗:选项目、选基金(只能从受控列表选)。 */
 export class NewEngagementModal extends Modal {
@@ -21,7 +21,8 @@ export class NewEngagementModal extends Modal {
     }
     contentEl.createDiv({ text: '项目' });
     const dealSelect = contentEl.createEl('select');
-    for (const d of this.deals) dealSelect.createEl('option', { text: d.name, value: d.id });
+    const labels = dealLabels(this.deals);
+    for (const d of this.deals) dealSelect.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
     dealSelect.value = this.defaultDealId ?? this.deals[0]!.id;
     contentEl.createDiv({ text: '基金(只能从列表选;在「设置/基金.md」里增删)' });
     const fundSelect = contentEl.createEl('select');

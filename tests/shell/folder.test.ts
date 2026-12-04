@@ -131,3 +131,18 @@ describe('systemFolderPort reports the real reason (audit #9)', () => {
     expect(() => makeFolderPort(() => { throw err('EIO'); }).assertDirectory('/x')).toThrow('EIO');
   });
 });
+
+describe('FolderModal with same-name projects', () => {
+  it('labels same-name projects differently and says when nothing is registered yet', () => {
+    const dup = [
+      { id: 'd-1aaaaaaa', name: '示例项目庚', aliases: [], path: '项目/示例项目庚.md' },
+      { id: 'd-2bbbbbbb', name: '示例项目庚', aliases: [], path: '项目/示例项目庚 (2).md' },
+    ];
+    const m = new FolderModal({} as never, dup, null, () => null, async () => undefined);
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    const opts = el.find('select')!.children;
+    expect(new Set(opts.map(o => o.text)).size).toBe(2);
+    expect(el.find('div', 'deal-flow-hint')!.text).toContain('还没有登记');
+  });
+});
