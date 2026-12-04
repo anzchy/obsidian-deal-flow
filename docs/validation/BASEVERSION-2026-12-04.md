@@ -44,5 +44,22 @@ views:
 
 ## 没有覆盖的部分(账簿保持 Partial)
 - 深色主题与第三方主题。
-- B9 修复后的复验。
 - 差异块里新增行的颜色:截图里差异块下部未完整显示,Codex 没有单独目视确认 `engagement_summary` 那一行。
+
+## 修复后的真机复验(PR #44):通过
+
+- 构建:分支 `fix/base-version-survives-bases-ui`,提交 `8ad40c7`。Codex run `acc-mx8qde4r-h0k4`。清单 `obsidian-deal-flow-spike/computer-use-base-retest.md`。
+- 前一次尝试(run `acc-mx8qbpxl-9u4o`)在前置检查中止:Codex 把隐藏目录里的 `data.json` 当成不存在,又把上一轮遗留的旧弹窗当成状态异常。这是清单没写清楚,不是产品问题;补上说明后重跑。
+- 准备:删除三个视图文件与旧备份,`data.json` 重置为只有 `author`,让插件**首次生成**视图。
+
+| 步骤 | 结果 | 看到的 |
+|---|---|---|
+| R1 首次生成 | 通过 | 重载后没有提示;三个视图生成,首行都是 `# deal-flow-base-version: 1`;`data.json` 新增 `baseVersions`,三项均为 1,`author` 仍在 |
+| R2 Bases 编辑 | 通过 | 用 Bases 的「属性」菜单隐藏 `aliases` 列,Obsidian 保存后**再次丢掉首行版本注释**(这是要制造的场景) |
+| R3 重启 | 通过 | 重启后**没有**「视图有新版本」提示;`项目.base` 校验和与 R2 相同(插件没碰它);没有 `.bak`;`data.json` 不变 |
+| R4 再重启 | 通过 | 仍然没有提示;台账里 `aliases` 仍隐藏、`engagement_summary` 显示;文件与 `data.json` 不变 |
+
+独立核对(Claude 读文件):`视图/项目.base` 第一行是 `filters:`(标记已被 Obsidian 剥掉),SHA-256 `8134e643…3456`,与 R2 之后一致,说明插件没有改写;`跟进.base` 与 `事件.base` 仍带标记;`data.json` 为 `{"author":"测试员癸","baseVersions":{"视图/项目.base":1,"视图/跟进.base":1,"视图/事件.base":1}}`;`视图/` 里没有 `.bak`。此外首次生成的 `项目.base` 校验和 `d828034f…7ee2` 与第一次验收里「更新」写出的新版完全一致。
+
+结论:B9 已修复。未覆盖:记录的降级与清除(只有自动化测试,变异验证确认有效)、深色与第三方主题。
+
