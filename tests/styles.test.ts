@@ -35,8 +35,7 @@ describe('styles.css', () => {
     expect(selectors().filter(s => !scoped.test(s))).toEqual([]);
   });
 
-  it('also sees rules nested in @media (the parser must not skip them)', () => {
-    expect(selectors()).toContain('.df-modal .df-row-bot > .text');
+  it('also sees rules that exist only inside @media (the parser must not skip them)', () => {
     expect(selectors()).toContain('.df-modal *');
   });
 
