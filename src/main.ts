@@ -2,7 +2,7 @@ import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
-import { BASE_SPECS, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, versionsToRecord } from './core/bases';
+import { BASE_SPECS, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
 import { readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, updateBaseWithBackup } from './shell/actions';
 import { BaseUpdateModal } from './shell/BaseUpdateModal';
@@ -124,13 +124,15 @@ export default class DealFlowPlugin extends Plugin {
         await ensureScaffold(this.app);
         const files = await readManagedBases(this.app);
         const data = await this.loadData();
-        // 认领:文件里还带着版本标记的,把版本也记进插件数据。Obsidian 的 Bases 编辑器重写文件时会丢掉首行标记
-        // (真机验收 B9),有了记录,标记丢了也不会被误判成旧版本。记录失败不阻塞启动,只影响标记丢失后的识别。
+        // 让记录跟上磁盘上能确认的事实。Obsidian 的 Bases 编辑器重写文件时会丢掉首行标记(真机验收 B9),
+        // 有了记录,标记丢了也不会被误判成旧版本。记录失败不阻塞启动,只影响标记丢失后的识别。
         let recorded = readRecordedBaseVersions(data);
-        const adopt = versionsToRecord(files, recorded);
-        if (Object.keys(adopt).length > 0) {
-          try { await this.patchData(b => ({ ...b, baseVersions: { ...readRecordedBaseVersions(b), ...adopt } })); recorded = { ...recorded, ...adopt }; }
-          catch { /* 见上 */ }
+        const changes = reconcileRecordedVersions(files, recorded);
+        if (Object.keys(changes.set).length > 0 || changes.clear.length > 0) {
+          try {
+            await this.patchData(b => ({ ...b, baseVersions: applyRecordChanges(readRecordedBaseVersions(b), changes) }));
+            recorded = applyRecordChanges(recorded, changes);
+          } catch { /* 见上 */ }
         }
         const updates = findOutdatedBases(files, readDismissedBaseVersions(data), BASE_SPECS, recorded);
         if (updates.length > 0) {

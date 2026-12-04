@@ -12,7 +12,9 @@ export const ENGAGEMENT_BASE_PATH = `${FOLDERS.views}/跟进.base`;
  * 理由:
  * 1) `.base` 本质是 YAML,首行 `#` 注释不影响 Obsidian Base 的解析与任何默认视图语义;
  * 2) 版本号随文件本身流转,不需要在 `视图/` 下维护额外元数据文件,避免不同步或污染视图目录;
- * 3) 没有该注释的旧文件(升级前生成,或被手工删掉注释)统一按版本 0 处理,走相同的安全提示与备份流程。
+ * 3) 没有该注释的旧文件(升级前生成)按版本 0 处理,走相同的安全提示与备份流程。
+ * 4) 但 Obsidian 自带的 Bases 编辑器重写文件时会丢掉这行注释(真机验收 B9),所以插件还会在自己的数据里记录每个视图的版本,
+ *    标记丢了而又不是原样旧模板时,以记录为准,见 effectiveBaseVersion。
  */
 const VERSION_LINE_RE = /^#\s*deal-flow-base-version:\s*(\d+)\s*$/;
 const versionHeader = (v: number): string => `# deal-flow-base-version: ${v}\n`;
@@ -140,7 +142,7 @@ export interface BaseUpdate {
 
 export type DismissedVersions = Readonly<Record<string, number>>;
 
-const normalizeText = (s: string): string => s.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+const normalizeText = (s: string): string => s.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
 
 /** 读取 `.base` 文件里的模板版本号;没有版本标记或格式无效时按版本 0 处理。 */
 export function parseBaseVersion(content: string): number {
@@ -206,18 +208,33 @@ export function effectiveBaseVersion(spec: BaseSpec, content: string, recorded: 
   return recorded[spec.path] ?? 0;
 }
 
+export interface RecordChanges { readonly set: Record<string, number>; readonly clear: string[] }
+
 /**
- * 启动时「认领」:文件里还带着版本标记、而且比记录的新(或还没记录)的,就该记进插件数据。
- * 返回要新增或提升的记录(没有就是空对象)。
+ * 启动时让记录跟上磁盘上**能确认**的事实:
+ * - 文件首行有版本标记 → 标记就是真值,记录与它不同(没记、更旧、或更新)就同步成标记(所以可以降级:用户换回了旧版备份);
+ * - 没有标记,但内容是原样的旧模板 → 它确实是版本 0,记录里若还留着更新的版本就清除(否则之后在 Bases 界面改动这份旧文件、
+ *   标记与原样都没了,残留的记录会把它误判成新版,用户就再也收不到该有的更新提示);
+ * - 没有标记、也不是原样旧模板(例如被 Bases 编辑器重写过)→ 不动记录:这正是记录存在的意义。
  */
-export function versionsToRecord(vault: VaultFiles, recorded: RecordedVersions = {}, specs: readonly BaseSpec[] = BASE_SPECS): Record<string, number> {
-  const out: Record<string, number> = {};
+export function reconcileRecordedVersions(vault: VaultFiles, recorded: RecordedVersions = {}, specs: readonly BaseSpec[] = BASE_SPECS): RecordChanges {
+  const set: Record<string, number> = {};
+  const clear: string[] = [];
   for (const spec of specs) {
     const content = vault.get(spec.path);
     if (content === undefined) continue;
     const marked = parseBaseVersion(content);
-    if (marked > (recorded[spec.path] ?? 0)) out[spec.path] = marked;
+    const rec = recorded[spec.path] ?? 0;
+    if (marked > 0) { if (marked !== rec) set[spec.path] = marked; }
+    else if (rec > 0 && isPristineOldTemplate(spec, content)) clear.push(spec.path);
   }
+  return { set, clear };
+}
+
+/** 把变更应用到记录上(纯函数,返回新对象)。 */
+export function applyRecordChanges(recorded: RecordedVersions, changes: RecordChanges): Record<string, number> {
+  const out: Record<string, number> = { ...recorded, ...changes.set };
+  for (const p of changes.clear) delete out[p];
   return out;
 }
 

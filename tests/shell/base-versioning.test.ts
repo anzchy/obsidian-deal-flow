@@ -140,8 +140,12 @@ describe('base template versioning on startup (#33)', () => {
     expect(modal.opened).toBe(false);
     expect(fake.store.get(PROJECT_BASE_PATH)).toBe(OLD_V0_PROJECT_BASE);
     const savedData = await plugin.loadData();
-    // 启动时还会把带标记的视图版本记进 baseVersions;这里只关心:作者没被覆盖、保留记录写进去了
-    expect(savedData).toMatchObject({ author: '作者甲', dismissedBaseVersions: { [PROJECT_BASE_PATH]: 1 } });
+    // 保留记录只含被保留的那个视图;启动时认领的 baseVersions 只含带标记的另外两个(旧的项目.base 没有标记,不能被认领成新版)
+    expect(savedData).toEqual({
+      author: '作者甲',
+      dismissedBaseVersions: { [PROJECT_BASE_PATH]: 1 },
+      baseVersions: { [ENGAGEMENT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 },
+    });
 
     // 模拟重启:同一版本不再提示
     Modal.instances.length = 0;
@@ -281,6 +285,28 @@ describe('plugin records each view version so Obsidian rewriting the file cannot
 
   it('keeps the remembered author and the dismissed choices when it adds the records', async () => {
     const { plugin } = await boot({}, { author: '作者甲', dismissedBaseVersions: { '视图/别的.base': 1 } });
-    expect(await plugin.loadData()).toMatchObject({ author: '作者甲', dismissedBaseVersions: { '视图/别的.base': 1 } });
+    expect(await plugin.loadData()).toEqual({
+      author: '作者甲',
+      dismissedBaseVersions: { '视图/别的.base': 1 },
+      baseVersions: { [PROJECT_BASE_PATH]: 1, [ENGAGEMENT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 },
+    });
+  });
+
+  it('restoring an old backup clears the stale record, so the next Bases edit does not hide the update prompt (audit M2)', async () => {
+    const { fake, plugin } = await boot();               // 新建 vault:三个视图 v1 并已记录
+    expect(await plugin.loadData()).toMatchObject({ baseVersions: { [PROJECT_BASE_PATH]: 1 } });
+    // 用户把 项目.base 换回原样旧版,然后重启:提示 0 → 1,点「稍后」(什么都不记)
+    fake.store.set(PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE);
+    Modal.instances.length = 0;
+    const data = await plugin.loadData();
+    const second = await boot(Object.fromEntries(fake.store.entries()), data);
+    expect(Modal.instances).toHaveLength(1);
+    const recorded = ((await second.plugin.loadData()) as { baseVersions: Record<string, number> }).baseVersions;
+    expect(recorded[PROJECT_BASE_PATH]).toBeUndefined();   // 残留的 1 已被清除
+    // 之后用户在 Bases 界面改了这份旧文件(标记与原样都没了),再重启:仍然要提示,不能被当成新版
+    fake.store.set(PROJECT_BASE_PATH, 'filters:\n  and:\n    - file.hasTag("deal")\nviews:\n  - type: table\n    name: 项目\n    order:\n      - file.name\n      - deal_id\n');
+    Modal.instances.length = 0;
+    await boot(Object.fromEntries(fake.store.entries()), await second.plugin.loadData());
+    expect(Modal.instances).toHaveLength(1);
   });
 });

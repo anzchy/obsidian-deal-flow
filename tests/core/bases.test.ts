@@ -13,7 +13,8 @@ import {
   parseBaseVersion,
   readDismissedBaseVersions,
   readRecordedBaseVersions,
-  versionsToRecord,
+  applyRecordChanges,
+  reconcileRecordedVersions,
   type BaseSpec,
 } from '../../src/core/bases';
 
@@ -225,14 +226,41 @@ describe('the version survives Obsidian rewriting the file (real-device B9)', ()
     expect(u).toMatchObject({ path: ENGAGEMENT_BASE_PATH, currentVersion: 0 });
   });
 
-  it('versionsToRecord adopts only marked files that are newer than the record', () => {
+  it('reconcile adopts marked files and leaves unmarked, non-pristine files (Bases-rewritten) alone', () => {
     const vault = new Map([
       [PROJECT_BASE_PATH, '# deal-flow-base-version: 1\n' + REWRITTEN_BY_OBSIDIAN],
-      [ENGAGEMENT_BASE_PATH, REWRITTEN_BY_OBSIDIAN],                       // 没有标记:不认领
+      [ENGAGEMENT_BASE_PATH, REWRITTEN_BY_OBSIDIAN],                       // 没有标记、也不是原样旧模板:不动记录
       [EVENT_BASE_PATH, '# deal-flow-base-version: 1\n' + REWRITTEN_BY_OBSIDIAN],
     ]);
-    expect(versionsToRecord(vault, { [EVENT_BASE_PATH]: 1 })).toEqual({ [PROJECT_BASE_PATH]: 1 });
-    expect(versionsToRecord(vault, { [PROJECT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 })).toEqual({});
+    expect(reconcileRecordedVersions(vault, { [EVENT_BASE_PATH]: 1, [ENGAGEMENT_BASE_PATH]: 1 })).toEqual({ set: { [PROJECT_BASE_PATH]: 1 }, clear: [] });
+    expect(reconcileRecordedVersions(vault, { [PROJECT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 })).toEqual({ set: {}, clear: [] });
+  });
+
+  it('reconcile lets the record go DOWN when the marker in the file says so (a restored older backup)', () => {
+    const vault = new Map([[PROJECT_BASE_PATH, '# deal-flow-base-version: 1\n' + REWRITTEN_BY_OBSIDIAN]]);
+    expect(reconcileRecordedVersions(vault, { [PROJECT_BASE_PATH]: 2 })).toEqual({ set: { [PROJECT_BASE_PATH]: 1 }, clear: [] });
+  });
+
+  it('reconcile clears a stale record when the file is a pristine old template (audit M2: restore from .bak, then edit in Bases)', () => {
+    const vault = new Map([[PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE]]);
+    const changes = reconcileRecordedVersions(vault, { [PROJECT_BASE_PATH]: 1 });
+    expect(changes).toEqual({ set: {}, clear: [PROJECT_BASE_PATH] });
+    expect(applyRecordChanges({ [PROJECT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 }, changes)).toEqual({ [EVENT_BASE_PATH]: 1 });
+    // 记录清掉之后,用户在 Bases 界面改了这份旧文件,下次启动它仍是版本 0,会继续收到更新提示
+    const afterEdit = new Map([[PROJECT_BASE_PATH, REWRITTEN_BY_OBSIDIAN]]);
+    const [u] = findOutdatedBases(afterEdit, {}, BASE_SPECS, applyRecordChanges({ [PROJECT_BASE_PATH]: 1 }, changes));
+    expect(u).toMatchObject({ currentVersion: 0, modified: true });
+  });
+
+  it('a Bases-rewritten v1 file is offered 1 → 2 as hand-modified when the template moves to v2', () => {
+    const specV2: BaseSpec = { ...BASE_SPECS[0]!, version: 2, content: '# deal-flow-base-version: 2\n' + OLD_V0_PROJECT_BASE, whatsNew: '第 2 版' };
+    const [u] = findOutdatedBases(new Map([[PROJECT_BASE_PATH, REWRITTEN_BY_OBSIDIAN]]), {}, [specV2], { [PROJECT_BASE_PATH]: 1 });
+    expect(u).toMatchObject({ currentVersion: 1, latestVersion: 2, modified: true });
+  });
+
+  it('an unmodified old template with a UTF-8 BOM is still recognised as unmodified', () => {
+    const [u] = findOutdatedBases(new Map([[PROJECT_BASE_PATH, '\uFEFF' + OLD_V0_PROJECT_BASE]]));
+    expect(u).toMatchObject({ currentVersion: 0, modified: false });
   });
 
   it('reads the recorded versions defensively', () => {
