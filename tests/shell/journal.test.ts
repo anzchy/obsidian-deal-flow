@@ -134,14 +134,49 @@ describe('integration audit: recovery vs in-flight save (high #1)', () => {
     expect([...fake.store.keys()].filter(k => k.startsWith('事件/'))).toHaveLength(2);
     expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
-  it('two saves started together both complete, one after the other', async () => {
+  it('rejects a concurrent save during a slow write, and allows saving again after failure', async () => {
     const { fake, deal } = await seed();
-    const a = saveReport(fake.app as never, input(deal.id), rng());
-    const b = saveReport(fake.app as never, { ...input(deal.id), author: '作者乙' }, (() => { let i = 50000000; return () => String(i++); })());
-    await Promise.all([a, b]);
-    expect([...fake.store.keys()].filter(k => k.startsWith('周报/'))).toHaveLength(2);
-    expect([...fake.store.keys()].filter(k => k.startsWith('事件/'))).toHaveLength(4);
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const realCreate = fake.app.vault.create;
+    let firstWrite = true;
+    fake.app.vault.create = async (p: string, c: string) => {
+      if (p.startsWith('事件/') && firstWrite) {
+        firstWrite = false;
+        await gate;
+        throw new Error('磁盘已满');
+      }
+      return realCreate(p, c);
+    };
+    const first = saveReport(fake.app as never, input(deal.id), rng());
+    await new Promise(r => setTimeout(r, 10));
+    await expect(saveReport(fake.app as never, { ...input(deal.id), author: '作者乙' }, (() => { let i = 50000000; return () => String(i++); })())).rejects.toThrow('正在保存');
+    release();
+    await expect(first).rejects.toThrow('磁盘已满');
+    fake.app.vault.create = realCreate;
+    const retry = await saveReport(fake.app as never, input(deal.id), rng());
+    expect(retry.plan.add).toHaveLength(2);
+    expect(fake.store.has('周报/2026-W49-作者甲.md')).toBe(true);
     expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+  it('rejects saveReport while recoverPending is still running, then allows saving once recovery finishes', async () => {
+    const { fake, deal } = await seed();
+    fake.store.set('事件/ev-90000000.md', '半成品');
+    fake.store.set(JOURNAL_PATH, JSON.stringify({ created: ['事件/ev-90000000.md'] }));
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const realDelete = fake.app.vault.delete;
+    fake.app.vault.delete = async (f: { path: string }) => {
+      if (f.path === '事件/ev-90000000.md') await gate;
+      return realDelete(f as never);
+    };
+    const rec = recoverPending(fake.app as never);
+    await new Promise(r => setTimeout(r, 10));
+    await expect(saveReport(fake.app as never, input(deal.id), rng())).rejects.toThrow('正在恢复');
+    release();
+    expect(await rec).toBe(1);
+    const saved = await saveReport(fake.app as never, input(deal.id), rng());
+    expect(saved.plan.add).toHaveLength(2);
   });
 });
 
@@ -185,5 +220,27 @@ describe('integration audit: failure after the files were committed (high #2)', 
     fake.store.set(JOURNAL_PATH, JSON.stringify({ created: ['事件/ev-70000000.md'] }));
     expect(await recoverPending(fake.app as never)).toBe(1);
     expect(fake.store.has('事件/ev-70000000.md')).toBe(false);
+  });
+  it('after journal delete fails, user edits to the saved report are preserved across restart recovery', async () => {
+    const { fake, deal } = await seed();
+    fake.failOn.delete = p => (p === JOURNAL_PATH ? new Error('无法删除日志') : undefined);
+    await saveReport(fake.app as never, input(deal.id), rng());
+    expect(fake.store.has(JOURNAL_PATH)).toBe(true);
+    const edited = fake.store.get('周报/2026-W49-作者甲.md')! + '\n用户手工补充的一段备注\n';
+    fake.store.set('周报/2026-W49-作者甲.md', edited);
+    fake.failOn.delete = undefined;
+    expect(await recoverPending(fake.app as never)).toBe(0);
+    expect(fake.store.get('周报/2026-W49-作者甲.md')).toBe(edited);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+  it('detects and recovers a leftover journal regardless of filename letter case', async () => {
+    const { fake, deal } = await seed();
+    const upperJournal = '设置/保存日志.JSON';
+    fake.store.set('事件/ev-80000000.md', '半成品');
+    fake.store.set(upperJournal, JSON.stringify({ created: ['事件/ev-80000000.md'] }));
+    await expect(saveReport(fake.app as never, input(deal.id), rng())).rejects.toThrow('未完成');
+    expect(await recoverPending(fake.app as never)).toBe(1);
+    expect(fake.store.has(upperJournal)).toBe(false);
+    expect(fake.store.has('事件/ev-80000000.md')).toBe(false);
   });
 });

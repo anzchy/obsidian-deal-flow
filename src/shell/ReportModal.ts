@@ -37,7 +37,7 @@ export class ReportModal extends Modal {
     this.rows = [{ dealId: '', type: '进展', text: '', day }];
   }
 
-  override onOpen(): void { this.closed = false; this.draw(''); }
+  override onOpen(): void { this.closed = false; this.rev++; this.draw(''); }
 
   private track<T extends Control>(c: T): T { this.controls.push(c); return c; }
 
@@ -49,7 +49,7 @@ export class ReportModal extends Modal {
     contentEl.createEl('h3', { text: `写周报 · ${this.week} 起` });
     const who = this.track(contentEl.createEl('input', { type: 'text', cls: 'author', placeholder: '你的名字(一人一周一篇,别人的周报不会被覆盖)' }));
     who.value = this.author;
-    who.addEventListener('input', () => { this.author = who.value; this.clearPlan(); });
+    who.addEventListener('input', () => { if (this.busy) return; this.author = who.value; this.clearPlan(); });
     if (this.deals.length === 0) { contentEl.createDiv({ text: '还没有项目。请先用「新建项目」建一个。' }); return; }
     const labels = dealLabels(this.deals);
     const table = contentEl.createDiv({ cls: 'deal-flow-rows' });
@@ -59,18 +59,18 @@ export class ReportModal extends Modal {
       deal.createEl('option', { text: '选择公司…', value: '' });
       for (const d of this.deals) deal.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
       deal.value = r.dealId;
-      deal.addEventListener('change', () => { r.dealId = deal.value; this.clearPlan(); });
+      deal.addEventListener('change', () => { if (this.busy) return; r.dealId = deal.value; this.clearPlan(); });
       const type = this.track(line.createEl('select', { cls: 'type' }));
       for (const t of EVENT_TYPES) type.createEl('option', { text: t, value: t });
       type.value = r.type;
-      type.addEventListener('change', () => { r.type = type.value as EventType; this.clearPlan(); });
+      type.addEventListener('change', () => { if (this.busy) return; r.type = type.value as EventType; this.clearPlan(); });
       const text = this.track(line.createEl('input', { type: 'text', cls: 'text', placeholder: '这条要记什么?(一句话)' }));
       text.value = r.text;
-      text.addEventListener('input', () => { r.text = text.value; this.clearPlan(); });
+      text.addEventListener('input', () => { if (this.busy) return; r.text = text.value; this.clearPlan(); });
       const day = this.track(line.createEl('select', { cls: 'day' }));
       for (let k = 0; k < 7; k++) { const d = addDays(this.week, k); day.createEl('option', { text: d, value: d }); }
       day.value = r.day;
-      day.addEventListener('change', () => { r.day = day.value; this.clearPlan(); });
+      day.addEventListener('change', () => { if (this.busy) return; r.day = day.value; this.clearPlan(); });
       const del = this.track(line.createEl('button', { text: '删除', cls: 'del' }));
       del.addEventListener('click', () => { if (this.busy) return; this.rows.splice(i, 1); this.plan = null; this.rev++; this.draw(''); });
     });
@@ -130,6 +130,7 @@ export class ReportModal extends Modal {
       if (!this.closed) this.close();
     } catch (e) {
       this.setBusy(false);
+      this.plan = null;
       const msg = e instanceof Error ? e.message : String(e);
       if (this.closed) new Notice(`周报没有保存成功:${msg}`, 10000);
       else this.draw(msg);
