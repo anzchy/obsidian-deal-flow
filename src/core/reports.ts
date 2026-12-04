@@ -2,7 +2,7 @@ import { parseFrontmatter, serializeFrontmatter } from './frontmatter';
 import { listDeals, type Deal } from './deals';
 import { attributableEngagements, listEngagements, type Engagement } from './engagements';
 import { FOLDERS } from './paths';
-import { addDays, isValidDate, isoWeekKey, mondayOf, reportPath } from './weeks';
+import { addDays, authorKey, isValidDate, isoWeekKey, mondayOf, reportPath } from './weeks';
 import type { VaultFiles, Write } from './bases';
 
 export type EventType = '进展' | '决策' | '待办';
@@ -65,7 +65,12 @@ export function validateRows(vault: VaultFiles, rows: readonly Row[], week: stri
 function newEventId(taken: Set<string>, takenPaths: Set<string>, random: () => string): string {
   for (let i = 0; i < 20; i++) {
     const id = `ev-${random()}`;
-    if (!taken.has(id) && !takenPaths.has(`${FOLDERS.events}/${id}.md`.toLowerCase())) { taken.add(id); return id; }
+    const pathLow = `${FOLDERS.events}/${id}.md`.toLowerCase();
+    if (!taken.has(id) && !takenPaths.has(pathLow)) {
+      taken.add(id);
+      takenPaths.add(pathLow);
+      return id;
+    }
   }
   throw new ReportError('id-exhausted', '无法生成不重复的事件 ID');
 }
@@ -114,12 +119,13 @@ export function parseReport(content: string): Array<{ id: string; type: string; 
 export function buildSave(vault: VaultFiles, input: ReportInput, random: () => string): { writes: Write[]; plan: SavePlan } {
   if (!isValidDate(input.week)) throw new ReportError('rows-invalid', '周的日期无效。');
   const week = mondayOf(input.week);
-  const normalized: ReportInput = { ...input, week };
   if (input.rows.length === 0) throw new ReportError('empty', '这份周报还没有任何记录。');
   const problems = validateRows(vault, input.rows, week);
   const firstBad = problems.findIndex(p => p.length > 0);
   if (firstBad !== -1) throw new ReportError('rows-invalid', `第 ${firstBad + 1} 行${problems[firstBad]!.join('、')}。`);
-  const rpath = reportPath(input.author, week);
+  const author = authorKey(input.author);
+  const normalized: ReportInput = { ...input, author, week };
+  const rpath = reportPath(author, week);
   const lower = new Set([...vault.keys()].map(k => k.toLowerCase()));
   if (lower.has(rpath.toLowerCase())) throw new ReportError('report-exists', `「${rpath}」已存在。本版本只支持首次保存,请在 Obsidian 里直接编辑它。`);
 
@@ -135,9 +141,8 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
   const writes: Write[] = items.map(i => ({
     path: `${FOLDERS.events}/${i.id}.md`,
     content: serializeFrontmatter({
-      event_id: i.id, deal_id: i.dealId, engagement_id: i.engagementId, type: i.type, week, day: i.day, author: input.author,
+      event_id: i.id, deal_id: i.dealId, engagement_id: i.engagementId, type: i.type, week, day: i.day, author,
       source: `[[${source}]]`, // 带链接,时间线里点一下就能跳回周报原文
-
     }) + `${oneLine(i.text)}\n`,
   }));
   writes.push({ path: rpath, content: renderReport(normalized, items, deals) });

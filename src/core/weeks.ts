@@ -33,8 +33,11 @@ export function isoWeekKey(date: string): string {
 }
 
 export function authorKey(author: string): string {
-  const k = sanitizeFileName(author);
-  if (k === '' || /^\.+$/.test(k)) throw new Error('作者不能为空,也不能只由点号组成');
+  const trimmed = author.trim();
+  if (trimmed === '') throw new Error('作者不能为空。');
+  if (/^[.\s]+$/.test(trimmed)) throw new Error('作者不能只由点号组成。');
+  const k = sanitizeFileName(trimmed);
+  if (k === '') throw new Error('作者名只包含文件名不支持的字符,请换一个名字。');
   return k;
 }
 

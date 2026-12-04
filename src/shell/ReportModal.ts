@@ -43,7 +43,7 @@ export class ReportModal extends Modal {
     this.rows = [{ dealId: '', type: '进展', text: '', day }];
   }
 
-  override onOpen(): void { this.closed = false; this.draw(''); }
+  override onOpen(): void { this.closed = false; this.rev++; this.draw(''); }
 
   private track<T extends Control>(c: T): T { this.controls.push(c); return c; }
 
@@ -181,6 +181,7 @@ export class ReportModal extends Modal {
       if (!this.closed) this.close();
     } catch (e) {
       this.setBusy(false);
+      this.plan = null;
       const msg = e instanceof Error ? e.message : String(e);
       if (this.closed) new Notice(`周报没有保存成功:${msg}`, 10000);
       else this.draw(msg);

@@ -102,4 +102,16 @@ describe('strict dates and collisions (audit fixes)', () => {
     const v = vault({ '周报/2026-w49-作者甲.md': '---\n---\n' });
     expect(() => buildSave(v, { ...base, rows: [row()] }, rng('11111111'))).toThrowError(ReportError);
   });
+  it('trims and sanitizes the author before writing report and event frontmatter', () => {
+    const r = buildSave(vault(), { author: '  作者/甲:  ', week: '2026-11-30', rows: [row()] }, rng('11111111'));
+    const ev = parseFrontmatter(r.writes.find(w => w.path.startsWith('事件/'))!.content);
+    const rep = parseFrontmatter(r.writes.find(w => w.path.startsWith('周报/'))!.content);
+    expect(ev.data.author).toBe('作者甲');
+    expect(rep.data.author).toBe('作者甲');
+    expect(r.plan.files).toEqual(['周报/2026-W49-作者甲.md']);
+  });
+  it('newEventId records lowercase paths so case-only collisions within one save are avoided', () => {
+    const r = buildSave(vault(), { ...base, rows: [row(), row({ text: '第二条' })] }, rng('ABCDEF01', 'abcdef01', '12345678'));
+    expect(r.plan.add.map(a => a.id)).toEqual(['ev-ABCDEF01', 'ev-12345678']);
+  });
 });
