@@ -1,0 +1,145 @@
+import { Modal, Notice, type App } from 'obsidian';
+import { dealLabels, type Deal } from '../core/deals';
+import { EVENT_TYPES, type EventType, type Row, type SavePlan } from '../core/reports';
+import { addDays } from '../core/weeks';
+
+type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
+
+/**
+ * 周报录入:一张可编辑表格,一行一条(公司 | 类型 | 内容 | 日期)。先预览,再保存。
+ *
+ * 状态约定(避免异步竞态):
+ * - 预览/保存进行期间,所有控件都被禁用(setBusy),所以进行中不会有编辑;
+ * - 仍然保留"编辑版本号":预览返回时如果期间内容变过,就丢弃它,绝不渲染过期的预览;
+ * - 任何编辑都会立刻移除已渲染的预览(clearPlan),不重绘,所以输入焦点不丢;
+ * - 弹窗关闭后返回的预览不再绘制;保存失败改用提示告诉用户,而不是画进看不见的弹窗。
+ */
+export class ReportModal extends Modal {
+  private rows: Row[];
+  private plan: SavePlan | null = null;
+  private busy = false;
+  private closed = false;
+  private rev = 0;
+  private planEl: HTMLElement | null = null;
+  private controls: Control[] = [];
+
+  constructor(
+    app: App,
+    private readonly deals: readonly Deal[],
+    private readonly week: string,
+    today: string,
+    private author: string,
+    private readonly preview: (rows: Row[], author: string) => Promise<SavePlan>,
+    private readonly onSave: (rows: Row[], author: string) => Promise<void>,
+  ) {
+    super(app);
+    const day = today >= week && today <= addDays(week, 6) ? today : week;
+    this.rows = [{ dealId: '', type: '进展', text: '', day }];
+  }
+
+  override onOpen(): void { this.closed = false; this.draw(''); }
+
+  private track<T extends Control>(c: T): T { this.controls.push(c); return c; }
+
+  private draw(msg: string): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    this.planEl = null;
+    this.controls = [];
+    contentEl.createEl('h3', { text: `写周报 · ${this.week} 起` });
+    const who = this.track(contentEl.createEl('input', { type: 'text', cls: 'author', placeholder: '你的名字(一人一周一篇,别人的周报不会被覆盖)' }));
+    who.value = this.author;
+    who.addEventListener('input', () => { this.author = who.value; this.clearPlan(); });
+    if (this.deals.length === 0) { contentEl.createDiv({ text: '还没有项目。请先用「新建项目」建一个。' }); return; }
+    const labels = dealLabels(this.deals);
+    const table = contentEl.createDiv({ cls: 'deal-flow-rows' });
+    this.rows.forEach((r, i) => {
+      const line = table.createDiv({ cls: 'deal-flow-row' });
+      const deal = this.track(line.createEl('select', { cls: 'deal' }));
+      deal.createEl('option', { text: '选择公司…', value: '' });
+      for (const d of this.deals) deal.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
+      deal.value = r.dealId;
+      deal.addEventListener('change', () => { r.dealId = deal.value; this.clearPlan(); });
+      const type = this.track(line.createEl('select', { cls: 'type' }));
+      for (const t of EVENT_TYPES) type.createEl('option', { text: t, value: t });
+      type.value = r.type;
+      type.addEventListener('change', () => { r.type = type.value as EventType; this.clearPlan(); });
+      const text = this.track(line.createEl('input', { type: 'text', cls: 'text', placeholder: '这条要记什么?(一句话)' }));
+      text.value = r.text;
+      text.addEventListener('input', () => { r.text = text.value; this.clearPlan(); });
+      const day = this.track(line.createEl('select', { cls: 'day' }));
+      for (let k = 0; k < 7; k++) { const d = addDays(this.week, k); day.createEl('option', { text: d, value: d }); }
+      day.value = r.day;
+      day.addEventListener('change', () => { r.day = day.value; this.clearPlan(); });
+      const del = this.track(line.createEl('button', { text: '删除', cls: 'del' }));
+      del.addEventListener('click', () => { if (this.busy) return; this.rows.splice(i, 1); this.plan = null; this.rev++; this.draw(''); });
+    });
+    const add = this.track(contentEl.createEl('button', { text: '＋ 再加一行', cls: 'add' }));
+    add.addEventListener('click', () => { if (this.busy) return; this.rows.push({ dealId: '', type: '进展', text: '', day: this.rows.at(-1)?.day ?? this.week }); this.plan = null; this.rev++; this.draw(''); });
+    contentEl.createDiv({ cls: 'deal-flow-msg', text: msg });
+    if (this.plan) {
+      const p = contentEl.createDiv({ cls: 'deal-flow-plan' });
+      this.planEl = p;
+      p.createDiv({ text: `将新增 ${this.plan.add.length} 条事件(每条一篇事件笔记,编号在保存时生成),并写入周报:${this.plan.files.join('、')}` });
+    }
+    const prev = this.track(contentEl.createEl('button', { text: '预览', cls: 'preview' }));
+    prev.addEventListener('click', () => { void this.doPreview(); });
+    const save = this.track(contentEl.createEl('button', { text: '保存周报', cls: 'mod-cta save' }));
+    save.addEventListener('click', () => { void this.doSave(); });
+    this.applyBusy();
+  }
+
+  /** 任何会让预览失效的编辑:移除已渲染的预览(不重绘,输入焦点不丢),并让进行中的预览作废。 */
+  private clearPlan(): void {
+    this.rev++;
+    this.plan = null;
+    this.planEl?.remove();
+    this.planEl = null;
+  }
+
+  private applyBusy(): void { for (const c of this.controls) c.disabled = this.busy; }
+
+  private setBusy(b: boolean): void { this.busy = b; this.applyBusy(); }
+
+  private async doPreview(): Promise<void> {
+    if (this.busy) return;
+    const rev = this.rev;
+    this.setBusy(true);
+    try {
+      const plan = await this.preview(this.rows.map(r => ({ ...r })), this.author);
+      this.setBusy(false);
+      if (this.closed) return;
+      if (rev !== this.rev) { this.plan = null; return; } // 期间内容变过:丢弃过期的预览
+      this.plan = plan;
+      this.draw('');
+    } catch (e) {
+      this.setBusy(false);
+      if (this.closed) return;
+      this.plan = null;
+      this.draw(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** 保存失败时弹窗保持打开、草稿保留,原因显示在弹窗里;成功才关闭。弹窗已被关掉时,失败改用提示告诉用户。 */
+  private async doSave(): Promise<void> {
+    if (this.busy) return;
+    this.setBusy(true);
+    try {
+      await this.onSave(this.rows.map(r => ({ ...r })), this.author);
+      this.setBusy(false);
+      if (!this.closed) this.close();
+    } catch (e) {
+      this.setBusy(false);
+      const msg = e instanceof Error ? e.message : String(e);
+      if (this.closed) new Notice(`周报没有保存成功:${msg}`, 10000);
+      else this.draw(msg);
+    }
+  }
+
+  override onClose(): void {
+    this.closed = true;
+    this.planEl = null;
+    this.controls = [];
+    this.contentEl.empty();
+  }
+}
