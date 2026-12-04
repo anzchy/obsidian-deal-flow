@@ -1,6 +1,6 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { dealLabels, type Deal } from '../core/deals';
-import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, makeBusy, styleModal } from './dialog';
+import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, fieldHint, makeBusy, styleModal } from './dialog';
 
 /** 登记默认材料夹:选项目,粘贴绝对路径(Finder 里右键 → 拷贝为路径名)。 */
 export class FolderModal extends Modal {
@@ -31,7 +31,7 @@ export class FolderModal extends Modal {
     dealSelect.value = this.defaultDealId ?? this.deals[0]!.id;
     const pathField = dialogField(body, '材料夹的绝对路径 · 在 Finder 里右键文件夹 → 拷贝为路径名');
     const input = pathField.createEl('input', { type: 'text', placeholder: '/Users/你/Documents/…/示例项目甲' });
-    const hint = pathField.createDiv({ cls: 'df-hint deal-flow-hint' });
+    const hint = fieldHint(pathField, '', 'deal-flow-hint');
     const error = body.createDiv({ cls: 'df-msg df-error deal-flow-error', attr: ALERT_ATTR });
     const refresh = (): void => {
       const cur = this.currentPath(dealSelect.value);

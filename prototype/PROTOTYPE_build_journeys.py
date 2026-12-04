@@ -62,6 +62,7 @@ def MD(s):
     """转义后再渲染 **粗体** 与 `代码`(旅程文字里只用了这两种行内语法)。"""
     s = html.escape(s)
     s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', s)
     return re.sub(r"`(.+?)`", r"<code>\1</code>", s)
 
 # 1) 索引表:旅程 -> (起点→结果, 版本)
@@ -92,7 +93,7 @@ for sec in sections:
         text = re.sub(r"〔.+?〕", "", text).strip()
         branches.append(dict(name=name, at=int(at) if at else (int(back.group(1)) if back else None),
                              back=int(back.group(1)) if back else None, text=text, ids=ids.group(1) if ids else ""))
-    prose = [l.strip() for l in body.split("\n") if l.strip() and not l.startswith(("|", "- ", "支线", "主路径", "#"))]
+    prose = [re.sub(r"^>\s*", "", l.strip()) for l in body.split("\n") if l.strip() and not l.startswith(("|", "- ", "支线", "主路径", "#"))]
     journeys.append(dict(id=jid, head=head, steps=steps, branches=branches, prose=" ".join(prose)))
 
 def tags(ids):

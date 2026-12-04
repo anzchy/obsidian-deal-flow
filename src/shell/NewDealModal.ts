@@ -1,7 +1,7 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { checkNewDeal, dealLabels, listDeals } from '../core/deals';
 import type { VaultFiles } from '../core/bases';
-import { ALERT_ATTR, dialogActions, dialogField, dialogHead, makeBusy, styleModal } from './dialog';
+import { dialogActions, dialogField, dialogHead, fieldHint, makeBusy, styleModal } from './dialog';
 
 /** 新建项目的小窗:输入公司名;遇到同名/同别名项目时先提示,再点一次才真正新建(绝不自动合并)。 */
 export class NewDealModal extends Modal {
@@ -22,14 +22,16 @@ export class NewDealModal extends Modal {
     const body = contentEl.createDiv({ cls: 'df-body' });
     const field = dialogField(body, '公司名称');
     const input = field.createEl('input', { type: 'text', placeholder: '公司名称' });
-    field.createDiv({ cls: 'df-hint', text: '只建一个项目笔记,不会改动你的任何文件夹。' });
+    fieldHint(field, '只建一个项目笔记,不会改动你的任何文件夹。');
     // 同名提示是说明(灰条),空名与保存失败是错误(红条)
-    const warning = body.createDiv({ cls: 'df-msg deal-flow-warning', attr: ALERT_ATTR });
+    const warning = body.createDiv({ cls: 'df-msg deal-flow-warning' });
     const { primary: button, cancel } = dialogActions(contentEl, '新建', () => this.close());
     const setBusy = makeBusy(button, button.textContent || '新建', [input, cancel, button]);
     const note = (text: string, error: boolean): void => {
       warning.setText(text);
       if (error) warning.addClass('df-error'); else warning.removeClass('df-error');
+      // 只有错误才按 alert 立即播报;同名提示是说明,礼貌播报即可
+      warning.setAttribute('role', error ? 'alert' : 'status');
     };
 
     const submit = async (): Promise<void> => {

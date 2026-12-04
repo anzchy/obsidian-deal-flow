@@ -108,7 +108,8 @@ const CSS=`.dlg-wrap{max-width:1040px;margin:0 auto}
 .dlg-ntag{font-size:11px;margin-right:8px;padding:1px 6px;border-radius:999px;background:color-mix(in srgb,var(--bg) 22%,transparent)}
 .dlg-sheet{display:flex;gap:18px;flex-wrap:wrap;margin-top:18px;color:var(--muted);font-size:12px}.dlg-sheet b{color:var(--text);font-weight:600}
 /* 原型把 Obsidian 变量接到原型 token;这里只做别名,真实插件里由 Obsidian 主题提供 */
-.dfx{--text-normal:var(--text);--text-muted:var(--muted);--text-faint:var(--faint);--background-primary:var(--bg);--background-secondary:var(--surface);--background-primary-alt:var(--field);--background-modifier-hover:var(--hover);--background-modifier-border:var(--border);--background-modifier-border-focus:var(--faint);--interactive-accent:var(--accent);--interactive-accent-hover:var(--accent);--text-on-accent:var(--on-accent);--df-ok:var(--ok);--df-warn:var(--warn);--df-bad:var(--bad)}
+.dfx{--text-normal:var(--text);--text-muted:var(--muted);--text-faint:var(--faint);--background-primary:var(--bg);--background-secondary:var(--surface);--background-primary-alt:var(--field);--background-modifier-hover:var(--hover);--background-modifier-border:var(--border);--background-modifier-border-focus:var(--faint);--interactive-accent:var(--accent);--interactive-accent-hover:var(--accent);--text-on-accent:var(--on-accent);--df-ok:var(--ok)}
+@media(prefers-color-scheme:dark){.dfx{--df-warn:#e3b45a;--df-bad:#f07a74}}
 body.embed .dlg-sub,body.embed .dlg-cap,body.embed .dlg-sheet{display:none}body.embed .dlg-stage{border:0;border-radius:0;min-height:100vh;padding-top:28px}`;
 function render(){const {m,s}=cur();
  const tabs=DLG.map(x=>'<span class="t'+(x[0]==m[0]?' on':'')+'" data-dlg="'+x[0]+'">'+x[1]+'</span>').join('');

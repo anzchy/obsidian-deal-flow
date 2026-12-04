@@ -17,13 +17,22 @@ export function dialogHead(root: HTMLElement, title: string, sub?: string): void
 }
 
 /**
- * 带标签的一栏。外层是 `<label>`,控件放在它里面:点标签就聚焦控件,读屏器也能把标签和控件关联起来,
- * 不需要为每个控件生成 id。调用方在返回的元素里继续 createEl 控件与提示。
+ * 带标签的一栏:`div.df-field > label`,控件放在 `<label>` 里:点标签就聚焦控件,读屏器也能把标签和控件关联起来,
+ * 不需要为每个控件生成 id。调用方在返回的 `<label>` 里继续 createEl 控件;说明文字用 `fieldHint`。
  */
 export function dialogField(body: HTMLElement, label: string): HTMLElement {
-  const f = body.createEl('label', { cls: 'df-field' });
+  const wrap = body.createDiv({ cls: 'df-field' });
+  const f = wrap.createEl('label', { cls: 'df-fl' });
   f.createEl('span', { cls: 'df-label', text: label });
   return f;
+}
+
+/**
+ * 字段下面的说明文字。放在 `<label>` 外面:`<label>` 里只允许行内内容,而且放进去会让整段说明
+ * 被拼进控件的可访问名称。`dialogField` 返回的是 `<label>`,说明挂到它的父级 `.df-field` 上。
+ */
+export function fieldHint(field: HTMLElement, text: string, cls = ''): HTMLElement {
+  return field.parentElement!.createDiv({ cls: `df-hint ${cls}`.trim(), text });
 }
 
 /** 提示条的两种语义:错误是 alert(读屏器立即播报),预览/说明是 status(礼貌播报)。 */

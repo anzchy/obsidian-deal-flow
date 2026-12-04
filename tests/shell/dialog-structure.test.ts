@@ -77,13 +77,36 @@ describe('accessibility hooks', () => {
     const names = row.all().filter(c => ['select', 'input', 'button'].includes(c.tag)).map(c => c.attrs['aria-label']);
     expect(names).toEqual(['公司', '删除这一行', '类型', '内容', '日期']);
   });
-  it('announces errors as alerts and the preview as a status', async () => {
-    const m = make.report(); m.open();
+  it('announces errors as alerts and the preview as a polite status', async () => {
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',
+      async () => ({ add: [], keep: [], remove: [], files: ['周报/x.md'] }), async () => undefined);
+    m.open();
     const { contentEl } = m as unknown as Opened;
     expect(contentEl.find('div', 'deal-flow-msg')!.attrs.role).toBe('alert');
-    const dealM = make.deal(); dealM.open();
-    expect((dealM as unknown as Opened).contentEl.find('div', 'deal-flow-warning')!.attrs.role).toBe('alert');
+    expect(contentEl.find('div', 'deal-flow-plan')).toBeUndefined();
     contentEl.find('button', 'preview')!.fire('click'); await tick();
+    const plan = contentEl.find('div', 'deal-flow-plan')!;
+    expect(plan.attrs.role).toBe('status');
+    expect(plan.attrs['aria-live']).toBe('polite');
+  });
+  it('only a real error in the new-project dialog is an alert; the same-name hint is a status', async () => {
+    const files = new Map([['项目/甲.md', '---\ndeal_id: d-1\nname: 示例项目甲\naliases: []\ntags: [deal]\n---\n']]);
+    const m = new NewDealModal({} as never, files, async () => undefined); m.open();
+    const { contentEl } = m as unknown as Opened;
+    const warning = contentEl.find('div', 'deal-flow-warning')!;
+    contentEl.find('button', 'submit')!.fire('click'); await tick();
+    expect(warning.attrs.role).toBe('alert');
+    contentEl.find('input')!.value = '示例项目甲';
+    contentEl.find('button', 'submit')!.fire('click'); await tick();
+    expect(warning.attrs.role).toBe('status');
+  });
+  it('keeps field hints outside the <label> so they do not become the control\'s accessible name', () => {
+    const m = make.folder(); m.open();
+    const { contentEl } = m as unknown as Opened;
+    for (const label of contentEl.all().filter(c => c.tag === 'label')) {
+      expect(label.all().some(c => has(c, 'df-hint'))).toBe(false);
+    }
+    expect(contentEl.find('div', 'deal-flow-hint')!.parent!.cls).toContain('df-field');
   });
 });
 
@@ -101,6 +124,18 @@ describe('busy and failure handling in the small dialogs', () => {
     expect(primary.text).toBe('保存中…');
     release(); await tick();
   });
+  it('restores every control and the primary text after a failed submit', async () => {
+    let fail: (e: Error) => void = () => undefined;
+    const m = new FolderModal({} as never, deals, null, () => null, () => new Promise<void>((_r, rej) => { fail = rej; }));
+    m.open();
+    const { contentEl } = m as unknown as Opened;
+    contentEl.find('input')!.value = '/x';
+    contentEl.find('button', 'submit')!.fire('click');
+    fail(new Error('路径不存在:/x')); await tick();
+    const controls = contentEl.all().filter(c => ['input', 'select', 'button'].includes(c.tag));
+    expect(controls.some(c => c.disabled)).toBe(false);
+    expect(contentEl.find('button', 'submit')!.text).toBe('登记');
+  });
   it('keeps the dialog open with the reason in the error bar when a submit fails', async () => {
     const m = new FolderModal({} as never, deals, null, () => null, async () => { throw new Error('路径不存在:/x'); });
     m.open();
@@ -109,6 +144,7 @@ describe('busy and failure handling in the small dialogs', () => {
     contentEl.find('button', 'submit')!.fire('click'); await tick();
     expect((m as unknown as Opened).opened).toBe(true);
     expect(contentEl.find('div', 'deal-flow-error')!.text).toBe('路径不存在:/x');
+    expect(contentEl.find('input')!.value).toBe('/x'); // 输入保留
     expect(contentEl.find('button', 'submit')!.disabled).toBe(false);
     expect(contentEl.find('button', 'submit')!.text).toBe('登记');
   });
@@ -146,5 +182,29 @@ describe('weekly report busy states', () => {
     contentEl.find('button', 'preview')!.fire('click');
     expect(save.text).toBe('保存周报');
     release(); await tick();
+  });
+  it('writes 保存中… on the primary button and disables every control while saving, then restores them', async () => {
+    let finish: () => void = () => undefined;
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',
+      async () => ({ add: [], keep: [], remove: [], files: [] }), () => new Promise<void>(r => { finish = r; }));
+    m.open();
+    const { contentEl } = m as unknown as Opened;
+    const save = contentEl.find('button', 'save')!;
+    save.fire('click');
+    expect(save.text).toBe('保存中…');
+    const controls = contentEl.all().filter(c => ['input', 'select', 'button'].includes(c.tag));
+    expect(controls.every(c => c.disabled)).toBe(true);
+    finish(); await tick();
+  });
+  it('re-enables the controls and restores 保存周报 when saving fails, keeping the typed author', async () => {
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',
+      async () => ({ add: [], keep: [], remove: [], files: [] }), async () => { throw new Error('已有周报正在保存,请稍后再试。'); });
+    m.open();
+    const { contentEl } = m as unknown as Opened;
+    contentEl.find('button', 'save')!.fire('click'); await tick();
+    expect(contentEl.find('div', 'deal-flow-msg')!.text).toBe('已有周报正在保存,请稍后再试。');
+    expect(contentEl.find('button', 'save')!.text).toBe('保存周报');
+    expect(contentEl.find('button', 'save')!.disabled).toBe(false);
+    expect(contentEl.find('input', 'author')!.value).toBe('作者甲');
   });
 });
