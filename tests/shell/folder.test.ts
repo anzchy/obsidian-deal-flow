@@ -86,7 +86,7 @@ describe('FolderModal', () => {
     const m = new FolderModal({} as never, deals, pre, id => cur[id] ?? null, async (d, p) => { out.push([d, p]); });
     m.open();
     const el = (m as unknown as { contentEl: FakeEl }).contentEl;
-    return { el, select: el.find('select')!, input: el.find('input')!, hint: el.find('div', 'deal-flow-hint')!, button: el.find('button')! };
+    return { el, select: el.find('select')!, input: el.find('input')!, hint: el.find('div', 'deal-flow-hint')!, button: el.find('button', 'submit')! };
   };
   it('preselects the open project, shows the current path, and submits', async () => {
     const out: Array<[string, string]> = [];
@@ -99,7 +99,7 @@ describe('FolderModal', () => {
     const m = new FolderModal({} as never, deals, 'd-1', () => null, async () => { throw new Error('路径不存在:/x'); });
     m.open();
     const el = (m as unknown as { contentEl: FakeEl }).contentEl;
-    el.find('input')!.value = '/x'; el.find('button')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    el.find('input')!.value = '/x'; el.find('button', 'submit')!.fire('click'); await new Promise(r => setTimeout(r, 0));
     expect((m as unknown as { opened: boolean }).opened).toBe(true);
     expect(el.find('div', 'deal-flow-error')!.text).toBe('路径不存在:/x');
     expect(el.find('input')!.value).toBe('/x');
@@ -109,7 +109,7 @@ describe('FolderModal', () => {
     const m = new FolderModal({} as never, deals, 'd-1', () => null, async (_d, p) => { out.push(p); });
     m.open();
     const el = (m as unknown as { contentEl: FakeEl }).contentEl;
-    el.find('input')!.value = '/ok'; el.find('button')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    el.find('input')!.value = '/ok'; el.find('button', 'submit')!.fire('click'); await new Promise(r => setTimeout(r, 0));
     expect(out).toEqual(['/ok']); expect((m as unknown as { opened: boolean }).opened).toBe(false);
   });
   it('states that nothing in the folder will be changed', () => {
@@ -164,7 +164,7 @@ describe('FolderModal submits the chosen same-name project (audit low)', () => {
     expect(el.find('div', 'deal-flow-hint')!.text).toContain('还没有登记');
     sel.value = 'd-2bbbbbbb'; sel.fire('change');
     expect(el.find('div', 'deal-flow-hint')!.text).toContain('/已登记/路径');
-    el.find('input')!.value = '/新路径'; el.find('button')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    el.find('input')!.value = '/新路径'; el.find('button', 'submit')!.fire('click'); await new Promise(r => setTimeout(r, 0));
     expect(out).toEqual([['d-2bbbbbbb', '/新路径']]);
   });
 });

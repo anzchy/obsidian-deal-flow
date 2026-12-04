@@ -179,7 +179,7 @@
 | UI-03 | 状态不只靠颜色 | Absent | 无 | V1.1 | US77、US76 | — | 阶段、超期、结局各有形状或文字标识;仅用灰度也能区分 |
 | UI-04 | 动效轻且遵守减少动效 | Absent | 无 | V1.1 | US79 | — | 系统开启「减少动效」后,抽屉与视图切换无动画 |
 | UI-05 | 仅桌面 | Partial | 集成 | S1 | — | `manifest.json`、`src/main.ts` | 清单标记为仅桌面;在移动端 Obsidian 里无法启用,并有说明 限制：真机未验;移动端实际无法启用未验,仅验证了清单声明与代码里的桌面检查 |
-| UI-06 | 弹窗样式一致 | Partial | 集成 | S3 | US75、US78 | `styles.css`、`src/shell/dialog.ts`、`src/shell/ReportModal.ts`、`src/shell/NewDealModal.ts`、`src/shell/NewEngagementModal.ts`、`src/shell/FolderModal.ts` | 打开「写周报」「新建项目」「新建跟进」「登记材料夹」:控件高度与圆角统一、没有 Obsidian 默认的灰色按钮块,每个弹窗只有一个主按钮;保存被拒或失败的提示紧贴底部操作条上方,一眼看得见;浅色与深色主题下文字与边框都可读 限制：真机未验,只有静态样式与 DOM 结构的自动化测试;原型「弹窗与提示」页是同一份 `styles.css` 渲染的状态稿([DESIGN.md §10](../DESIGN.md));视图更新提示弹窗(VIEW-12,#33)尚未采用这套结构;第三方主题下的表现未验 |
+| UI-06 | 弹窗样式一致 | Partial | 集成 | S3 | US75、US78 | `styles.css`、`src/shell/dialog.ts`、`src/shell/ReportModal.ts`、`src/shell/NewDealModal.ts`、`src/shell/NewEngagementModal.ts`、`src/shell/FolderModal.ts` | 打开「写周报」「新建项目」「新建跟进」「登记材料夹」:控件高度与圆角统一、没有 Obsidian 默认的灰色按钮块,每个弹窗只有一个主按钮;保存被拒或失败的提示紧贴底部操作条上方,一眼看得见;浅色与深色主题下文字与边框都可读 限制：真机未验;自动化只覆盖 DOM 结构与行为(`tests/shell/dialog-structure.test.ts`:头/体/尾与 `df-modal` 作用域、每个弹窗恰有一个主按钮、取消可关闭、忙碌态禁用控件并写「保存中…」、失败时错误条在体内且保留输入、关闭后失败改用通知、标签包住控件、读屏属性),**不校验 `styles.css` 的实际渲染**;原型「弹窗与提示」页是同一份样式渲染的状态稿([DESIGN.md §10](../DESIGN.md));Obsidian 自带按钮样式的优先级是否被盖过、固定底栏、第三方主题下的表现都要真机确认;视图更新提示弹窗(#33,账簿行随 #41)还没有采用这套结构 |
 
 ### 待办与下一步(V1.1)
 

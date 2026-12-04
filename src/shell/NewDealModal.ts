@@ -1,12 +1,13 @@
-import { Modal, type App } from 'obsidian';
+import { Modal, Notice, type App } from 'obsidian';
 import { checkNewDeal, dealLabels, listDeals } from '../core/deals';
 import type { VaultFiles } from '../core/bases';
-import { dialogActions, dialogField, dialogHead, styleModal } from './dialog';
+import { ALERT_ATTR, dialogActions, dialogField, dialogHead, makeBusy, styleModal } from './dialog';
 
 /** 新建项目的小窗:输入公司名;遇到同名/同别名项目时先提示,再点一次才真正新建(绝不自动合并)。 */
 export class NewDealModal extends Modal {
   private confirmedFor: string | null = null;
   private busy = false;
+  private closed = false;
 
   constructor(app: App, private readonly files: VaultFiles, private readonly onSubmit: (name: string) => Promise<void>) {
     super(app);
@@ -14,6 +15,7 @@ export class NewDealModal extends Modal {
   }
 
   override onOpen(): void {
+    this.closed = false;
     const { contentEl } = this;
     contentEl.empty();
     dialogHead(contentEl, '新建项目');
@@ -21,28 +23,40 @@ export class NewDealModal extends Modal {
     const field = dialogField(body, '公司名称');
     const input = field.createEl('input', { type: 'text', placeholder: '公司名称' });
     field.createDiv({ cls: 'df-hint', text: '只建一个项目笔记,不会改动你的任何文件夹。' });
-    const warning = body.createDiv({ cls: 'df-msg deal-flow-warning' });
-    const button = dialogActions(contentEl, '新建', () => this.close());
+    // 同名提示是说明(灰条),空名与保存失败是错误(红条)
+    const warning = body.createDiv({ cls: 'df-msg deal-flow-warning', attr: ALERT_ATTR });
+    const { primary: button, cancel } = dialogActions(contentEl, '新建', () => this.close());
+    const setBusy = makeBusy(button, button.textContent || '新建', [input, cancel, button]);
+    const note = (text: string, error: boolean): void => {
+      warning.setText(text);
+      if (error) warning.addClass('df-error'); else warning.removeClass('df-error');
+    };
 
     const submit = async (): Promise<void> => {
+      if (this.busy) return;
       const name = input.value.trim();
-      if (name === '') { warning.setText('请输入公司名称'); return; }
+      if (name === '') { note('请输入公司名称', true); return; }
       const dups = checkNewDeal(this.files, name);
       if (dups.length > 0 && this.confirmedFor !== name) {
         this.confirmedFor = name;
         const labels = dealLabels(listDeals(this.files));
-        warning.setText(`已有相似项目:${dups.map(d => labels[d.id] ?? d.name).join('、')}。再点一次「仍然新建」会新建一个独立的项目,不会合并。`);
+        note(`已有相似项目:${dups.map(d => labels[d.id] ?? d.name).join('、')}。再点一次「仍然新建」会新建一个独立的项目,不会合并。`, false);
         button.setText('仍然新建');
         return;
       }
-      if (this.busy) return;
-      this.busy = true;
+      this.busy = true; setBusy(true);
       try { await this.onSubmit(name); this.busy = false; this.close(); }
-      catch (e) { this.busy = false; warning.setText(e instanceof Error ? e.message : String(e)); }
+      catch (e) {
+        this.busy = false;
+        const msg = e instanceof Error ? e.message : String(e);
+        // 提交进行中弹窗被关掉了(Esc):错误不能写进已清空的界面,改用通知告诉用户
+        if (this.closed) { new Notice(`项目没有新建成功:${msg}`, 10000); return; }
+        setBusy(false); button.setText(this.confirmedFor === name ? '仍然新建' : '新建'); note(msg, true);
+      }
     };
     button.addEventListener('click', () => { void submit(); });
-    input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter') void submit(); });
+    input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing) void submit(); });
   }
 
-  override onClose(): void { this.contentEl.empty(); }
+  override onClose(): void { this.closed = true; this.contentEl.empty(); }
 }

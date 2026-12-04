@@ -58,6 +58,12 @@ BRANCH_PREVIEW = [
 md = open(MD, encoding="utf-8").read()
 E = html.escape
 
+def MD(s):
+    """转义后再渲染 **粗体** 与 `代码`(旅程文字里只用了这两种行内语法)。"""
+    s = html.escape(s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    return re.sub(r"`(.+?)`", r"<code>\1</code>", s)
+
 # 1) 索引表:旅程 -> (起点→结果, 版本)
 index = {}
 for m in re.finditer(r"^\| \*\*(J\d+) ([^*]+)\*\* \| (.+?) \| (.+?) \| (.+?) \| (.+?) \|$", md, re.M):
@@ -76,7 +82,7 @@ for sec in sections:
     branches = []
     for line in body.split("\n"):
         line = line.strip()
-        mb = re.match(r"^(?:- |支线[::])\*\*(.+?)\*\*(?:[((]第 (\d+) 步[))])?[::](.*)$", line)
+        mb = re.match(r"^(?:- |支线[:：])\*\*(.+?)\*\*(?:[(（]第 (\d+) 步[)）])?[:：](.*)$", line)
         if not mb:
             continue
         name, at, rest = mb.group(1), mb.group(2), mb.group(3)
@@ -111,22 +117,24 @@ def render(j):
     out = ['<section class="journey" id="%s"><div class="jh"><h2><span class="jid">%s</span>%s</h2><span class="ver">%s</span></div><div class="flow-line">%s</div>'
            % (j["id"], j["id"], E(title), E(meta.get("ver", "")), E(meta.get("flow", "")))]
     if not j["steps"]:
-        out.append('<div class="prose">%s</div></section>' % E(j["prose"]))
+        out.append('<div class="prose">%s</div></section>' % MD(j["prose"]))
         return "".join(out)
+    if j["prose"]:
+        out.append('<div class="prose" style="margin:0 0 12px">%s</div>' % MD(j["prose"]))
     out.append('<div class="grid" style="--cols:%d">' % n)
     for s in j["steps"]:
-        out.append('<div class="card step" style="grid-column:%d;grid-row:1"><div class="sh"><span class="num">%d</span><b>%s</b></div>%s<div class="see">%s</div><div class="ids">%s</div></div>'
-                   % (s["n"], s["n"], E(s["do"]), preview(j["id"], n=s["n"]), E(s["see"]), tags(s["ids"])))
+        out.append('<div class="card step%s" style="grid-column:%d;grid-row:1"><div class="sh"><span class="num">%d</span><b>%s</b></div>%s<div class="see">%s</div><div class="ids">%s</div></div>'
+                   % (" step-last" if s["n"] == n else "", s["n"], s["n"], MD(s["do"]), preview(j["id"], n=s["n"]), MD(s["see"]), tags(s["ids"])))
     loose = []
     for b in j["branches"]:
         if b["at"] is None or not (1 <= b["at"] <= n):
             loose.append(b); continue
         out.append('<div class="card branch" style="grid-column:%d"><div class="bh"><span class="bt">支线</span><b>%s</b></div>%s<div class="see">%s</div><div class="back">↩ 回到第 %s 步</div><div class="ids">%s</div></div>'
-                   % (b["at"], E(b["name"]), preview(j["id"], name=b["name"]), E(b["text"]), b["back"] or b["at"], tags(b["ids"])))
+                   % (b["at"], MD(b["name"]), preview(j["id"], name=b["name"]), MD(b["text"]), b["back"] or b["at"], tags(b["ids"])))
     out.append("</div>")
     if loose:
         out.append('<div class="loose"><span class="bt">其他支线</span>%s</div>' % "".join(
-            '<div class="lb"><b>%s</b> %s %s</div>' % (E(b["name"]), E(b["text"]), tags(b["ids"])) for b in loose))
+            '<div class="lb"><b>%s</b> %s %s</div>' % (MD(b["name"]), MD(b["text"]), tags(b["ids"])) for b in loose))
     out.append("</section>")
     return "".join(out)
 
@@ -145,7 +153,7 @@ section.journey{margin-top:26px;padding:18px 20px 22px;background:var(--bg);bord
 .flow-line{color:var(--muted);margin:4px 0 14px}.prose{color:var(--muted);max-width:900px}
 .grid{display:grid;grid-template-columns:repeat(var(--cols),320px);gap:14px 34px;overflow-x:auto;padding:4px 4px 10px;align-items:start}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;position:relative;min-width:0}
-.card.step:not(:last-of-type)::after{content:"→";position:absolute;right:-26px;top:16px;color:var(--faint);font-size:16px}
+.card.step:not(.step-last)::after{content:"→";position:absolute;right:-26px;top:16px;color:var(--faint);font-size:16px}
 .card.branch{border-style:dashed;background:transparent}
 .sh,.bh{display:flex;gap:8px;align-items:flex-start;margin-bottom:8px}.sh b,.bh b{font-weight:600}.num{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--accent);color:var(--on-accent);font-size:11px}
 .bt{flex:0 0 auto;font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--border);color:var(--muted);height:20px;display:inline-flex;align-items:center}
@@ -153,7 +161,7 @@ section.journey{margin-top:26px;padding:18px 20px 22px;background:var(--bg);bord
 .pv{display:block;position:relative;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg);text-decoration:none}.pvf{width:100%;height:212px;overflow:hidden}
 .pvf iframe{width:960px;height:680px;border:0;transform:scale(.3125);transform-origin:0 0;pointer-events:none}
 .pvl{position:absolute;left:0;right:0;bottom:0;padding:3px 8px;font-size:11px;color:var(--muted);background:color-mix(in srgb,var(--bg) 88%,transparent);border-top:1px solid var(--border)}
-.loose{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:10px;color:var(--muted);font-size:12px;align-items:center}.lb b{color:var(--text);font-weight:600}
+.loose{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:10px;color:var(--muted);font-size:12px;align-items:center}code{font:11px ui-monospace,Menlo,monospace;background:var(--field);padding:0 4px;border-radius:4px}.lb b{color:var(--text);font-weight:600}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 """
 
