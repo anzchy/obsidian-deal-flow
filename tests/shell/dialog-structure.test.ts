@@ -36,7 +36,10 @@ describe.each(Object.entries(make))('dialog structure: %s', (_name, build) => {
     const order = foot.children.filter(c => c.tag === 'button').map(c => c.cls.split(' ').at(-1));
     expect(order.at(-1)).toMatch(/^(submit|save)$/); // 主按钮在最右,Tab 顺序与视觉一致
     const cancel = buttons(foot).find(b => has(b, 'cancel'));
-    if (cancel) { cancel.fire('click'); expect((m as unknown as Opened).opened).toBe(false); }
+    if (_name === 'report') { expect(cancel).toBeUndefined(); return; } // 周报弹窗用 Obsidian 自带的关闭按钮与 Esc
+    expect(cancel).toBeDefined();
+    cancel!.fire('click');
+    expect((m as unknown as Opened).opened).toBe(false);
   });
   it('puts the error area inside the body, where the foot cannot hide it', () => {
     const m = build(); m.open();
@@ -111,7 +114,7 @@ describe('accessibility hooks', () => {
 });
 
 describe('busy and failure handling in the small dialogs', () => {
-  it('disables every control and writes 保存中… on the primary button while submitting, then restores them', async () => {
+  it('disables every control and writes 保存中… on the primary button while submitting, then closes on success', async () => {
     let release: () => void = () => undefined;
     const m = new FolderModal({} as never, deals, null, () => null, () => new Promise<void>(r => { release = r; }));
     m.open();
@@ -123,6 +126,7 @@ describe('busy and failure handling in the small dialogs', () => {
     expect(controls.every(c => c.disabled)).toBe(true);
     expect(primary.text).toBe('保存中…');
     release(); await tick();
+    expect((m as unknown as Opened).opened).toBe(false);
   });
   it('restores every control and the primary text after a failed submit', async () => {
     let fail: (e: Error) => void = () => undefined;
@@ -183,7 +187,7 @@ describe('weekly report busy states', () => {
     expect(save.text).toBe('保存周报');
     release(); await tick();
   });
-  it('writes 保存中… on the primary button and disables every control while saving, then restores them', async () => {
+  it('writes 保存中… on the primary button and disables every control while saving, then closes on success', async () => {
     let finish: () => void = () => undefined;
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',
       async () => ({ add: [], keep: [], remove: [], files: [] }), () => new Promise<void>(r => { finish = r; }));
@@ -195,16 +199,19 @@ describe('weekly report busy states', () => {
     const controls = contentEl.all().filter(c => ['input', 'select', 'button'].includes(c.tag));
     expect(controls.every(c => c.disabled)).toBe(true);
     finish(); await tick();
+    expect((m as unknown as Opened).opened).toBe(false);
   });
   it('re-enables the controls and restores 保存周报 when saving fails, keeping the typed author', async () => {
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',
       async () => ({ add: [], keep: [], remove: [], files: [] }), async () => { throw new Error('已有周报正在保存,请稍后再试。'); });
     m.open();
     const { contentEl } = m as unknown as Opened;
+    const who = contentEl.find('input', 'author')!;
+    who.value = '作者乙'; who.fire('input'); // 用户改过的作者,失败后必须还在
     contentEl.find('button', 'save')!.fire('click'); await tick();
     expect(contentEl.find('div', 'deal-flow-msg')!.text).toBe('已有周报正在保存,请稍后再试。');
     expect(contentEl.find('button', 'save')!.text).toBe('保存周报');
-    expect(contentEl.find('button', 'save')!.disabled).toBe(false);
-    expect(contentEl.find('input', 'author')!.value).toBe('作者甲');
+    expect(contentEl.all().filter(c => ['input', 'select', 'button'].includes(c.tag)).some(c => c.disabled)).toBe(false);
+    expect(contentEl.find('input', 'author')!.value).toBe('作者乙');
   });
 });

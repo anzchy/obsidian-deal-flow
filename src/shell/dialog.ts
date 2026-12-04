@@ -46,7 +46,7 @@ export interface DialogActions { primary: HTMLButtonElement; cancel: HTMLButtonE
  * 与眼睛看到的从左到右一致。每个弹窗只有一个主按钮。调用方自己给主按钮绑定提交。
  */
 export function dialogActions(root: HTMLElement, primaryText: string, onCancel: () => void, status?: string): DialogActions {
-  const foot = root.createDiv({ cls: 'df-foot df-foot-actions' });
+  const foot = root.createDiv({ cls: 'df-foot' });
   foot.createEl('span', { cls: 'df-status df-hint', text: status ?? '' });
   const cancel = foot.createEl('button', { cls: 'df-btn cancel', text: '取消' });
   cancel.addEventListener('click', onCancel);
@@ -56,7 +56,7 @@ export function dialogActions(root: HTMLElement, primaryText: string, onCancel: 
 
 /** 没有可做的事时(例如还没有项目)的操作条:只有一个关闭按钮。 */
 export function dialogCloseOnly(root: HTMLElement, onClose: () => void): void {
-  const foot = root.createDiv({ cls: 'df-foot df-foot-actions' });
+  const foot = root.createDiv({ cls: 'df-foot' });
   foot.createEl('span', { cls: 'df-status df-hint' });
   foot.createEl('button', { cls: 'df-btn cancel', text: '关闭' }).addEventListener('click', onClose);
 }
