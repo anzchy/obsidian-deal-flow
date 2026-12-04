@@ -112,6 +112,10 @@ button[disabled]{opacity:.45;cursor:not-allowed}
  * Deal Flow — 弹窗样式。规范见 DESIGN.md(§10 弹窗),形态参照 Mado:扁平控件、细分隔线、4/6/10 圆角、
  * 一个克制的弹层阴影、单一强调色。底色/文字/边框全部继承 Obsidian 主题变量,浅色/深色/第三方主题自动适配。
  * 原型(prototype/)直接内嵌本文件,所以 mockup 与真实插件是同一份样式。
+ *
+ * 作用域:每条规则都在 `.df-modal` 之下,不会泄漏到 Obsidian 其他界面或别的插件。
+ * 优先级:Obsidian 自带 `button:not(.clickable-icon)` 之类的规则优先级是 (0,1,1),
+ * 所以按钮一律写成 `.df-modal button.df-xxx`(0,2,1),否则会被默认的灰底和阴影盖掉。
  */
 
 .df-modal {
@@ -128,10 +132,10 @@ button[disabled]{opacity:.45;cursor:not-allowed}
   --df-focus: var(--background-modifier-border-focus);
   --df-accent: var(--interactive-accent);
   --df-on-accent: var(--text-on-accent);
-  /* 语义色:只用于需要注意的地方 */
+  /* 语义色:只用于需要注意的地方;浅/深色各取一个满足 4.5:1 的值 */
   --df-ok: #2fb67c;
-  --df-warn: #d9a13b;
-  --df-bad: #d6564f;
+  --df-warn: #9a6a10;
+  --df-bad: #b8322c;
   /* 形状(Mado:控件 6、内层 4、弹层 10) */
   --df-r-control: 6px;
   --df-r-inner: 4px;
@@ -139,36 +143,44 @@ button[disabled]{opacity:.45;cursor:not-allowed}
   --df-h: 30px;
 
   --dialog-width: 460px;
+  width: min(var(--dialog-width), 94vw);
+  max-height: min(90vh, 880px);
+  display: flex;
+  flex-direction: column;
   padding: 0;
+  overflow: hidden;
   border-radius: var(--df-r-modal);
   font-size: 13px;
   color: var(--df-text);
 }
-.df-modal.df-wide { --dialog-width: 720px; max-width: 94vw; }
+.df-modal.df-wide { --dialog-width: 720px; }
 .theme-light .df-modal { --interactive-accent: #202020; --interactive-accent-hover: #3b3b3b; --text-on-accent: #fff; }
-.theme-dark .df-modal { --interactive-accent: #ededed; --interactive-accent-hover: #d4d4d4; --text-on-accent: #171717; }
+.theme-dark .df-modal {
+  --interactive-accent: #ededed; --interactive-accent-hover: #d4d4d4; --text-on-accent: #171717;
+  --df-warn: #e3b45a; --df-bad: #f07a74;
+}
 
-.df-modal .modal-content { padding: 0; }
+.df-modal .modal-content { padding: 0; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .df-modal .modal-close-button { top: 12px; right: 12px; }
 
-/* ── 结构:头 / 体 / 尾 ───────────────────────────── */
-.df-head { padding: 18px 22px 12px; }
-.df-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; letter-spacing: -0.01em; }
-.df-sub { margin-top: 3px; font-size: 12px; color: var(--df-muted); }
-.df-body { padding: 4px 22px 14px; display: flex; flex-direction: column; gap: 14px; }
-.df-foot {
-  display: flex; align-items: center; gap: 8px;
-  padding: 12px 22px; border-top: 1px solid var(--df-border);
+/* ── 结构:头 / 体 / 尾(头尾固定,体滚动,所以尾部的提示和按钮永远在视口里)── */
+.df-modal .df-head { flex: 0 0 auto; padding: 18px 44px 12px 22px; }
+.df-modal .df-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; letter-spacing: -0.01em; }
+.df-modal .df-sub { margin-top: 3px; font-size: 12px; color: var(--df-muted); }
+.df-modal .df-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 22px 14px; display: flex; flex-direction: column; gap: 14px; }
+.df-modal .df-foot {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+  padding: 12px 22px; border-top: 1px solid var(--df-border); background: var(--df-bg);
 }
-.df-foot .df-status { flex: 1; min-width: 0; }
-.df-foot .df-spacer { flex: 1; }
-/* 小弹窗的操作条:DOM 里主按钮在前(Tab 先到),显示时主按钮在最右、取消在它左边、状态文字在最左 */
-.df-foot-actions { flex-direction: row-reverse; justify-content: flex-start; }
+.df-modal .df-foot .df-status { flex: 1; min-width: 0; }
+.df-modal .df-foot .df-spacer { flex: 1; }
+/* 小弹窗的操作条:状态文字在左,取消、主按钮靠右;DOM 顺序就是视觉顺序,Tab 键从左到右 */
+.df-modal .df-foot-actions .df-status { order: -1; }
 
 /* ── 表单控件 ───────────────────────────── */
-.df-field { display: flex; flex-direction: column; gap: 6px; }
-.df-label { font-size: 12px; color: var(--df-muted); }
-.df-hint { font-size: 12px; line-height: 1.6; color: var(--df-muted); }
+.df-modal .df-field { display: flex; flex-direction: column; gap: 6px; }
+.df-modal .df-label { font-size: 12px; color: var(--df-muted); }
+.df-modal .df-hint { font-size: 12px; line-height: 1.6; color: var(--df-muted); }
 
 .df-modal input[type="text"],
 .df-modal select {
@@ -180,7 +192,7 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 .df-modal input[type="text"]::placeholder { color: var(--df-faint); }
 .df-modal select {
   appearance: none; -webkit-appearance: none; padding-right: 26px; cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%239a9aa2' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%237a7a84' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 9px center;
 }
 .df-modal input[type="text"]:hover,
@@ -191,81 +203,77 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 .df-modal select option { background: var(--df-bg); color: var(--df-text); }
 
 /* ── 按钮(不用 Obsidian 默认的灰块与阴影)────────── */
-.df-btn {
+.df-modal button.df-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: var(--df-h); padding: 0 14px; font: inherit; font-size: 13px; font-weight: 500;
   color: var(--df-text); background: transparent; border: 1px solid var(--df-border);
   border-radius: var(--df-r-control); box-shadow: none; cursor: pointer; white-space: nowrap;
 }
-.df-btn:hover:not(:disabled) { background: var(--df-hover); }
-.df-btn:focus-visible { outline: 2px solid var(--df-accent); outline-offset: 2px; }
-.df-btn:disabled { opacity: .45; cursor: default; }
-.df-btn.df-primary { background: var(--df-accent); color: var(--df-on-accent); border-color: transparent; }
-.df-btn.df-primary:hover:not(:disabled) { background: var(--interactive-accent-hover, var(--df-accent)); opacity: .92; }
-.df-btn.df-ghost { border-color: transparent; color: var(--df-muted); padding: 0 8px; }
-.df-iconbtn {
+.df-modal button.df-btn:hover:not(:disabled) { background: var(--df-hover); }
+.df-modal button.df-btn:focus-visible { outline: 2px solid var(--df-accent); outline-offset: 2px; }
+.df-modal button.df-btn:disabled { opacity: .45; cursor: default; }
+.df-modal button.df-btn.df-primary { background: var(--df-accent); color: var(--df-on-accent); border-color: transparent; }
+.df-modal button.df-btn.df-primary:hover:not(:disabled) { background: var(--df-accent); opacity: .9; }
+.df-modal button.df-btn.df-ghost { border-color: transparent; color: var(--df-muted); padding: 0 8px; }
+.df-modal button.df-iconbtn {
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
   width: var(--df-h); height: var(--df-h); padding: 0; font: inherit; font-size: 15px; line-height: 1;
-  color: var(--df-faint); background: transparent; border: 0; border-radius: var(--df-r-control);
+  color: var(--df-muted); background: transparent; border: 0; border-radius: var(--df-r-control);
   box-shadow: none; cursor: pointer;
 }
-.df-iconbtn:hover:not(:disabled) { color: var(--df-text); background: var(--df-hover); }
-.df-iconbtn:focus-visible { outline: 2px solid var(--df-accent); outline-offset: 1px; }
-.df-iconbtn:disabled { opacity: .35; cursor: default; }
+.df-modal button.df-iconbtn:hover:not(:disabled) { color: var(--df-text); background: var(--df-hover); }
+.df-modal button.df-iconbtn:focus-visible { outline: 2px solid var(--df-accent); outline-offset: 1px; }
+.df-modal button.df-iconbtn:disabled { opacity: .35; cursor: default; }
 
 /* ── 周报:记录行(扁平行 + 细分隔线,不做卡片)──────── */
-.df-rows { display: flex; flex-direction: column; }
-.df-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--df-border-subtle); }
-.df-row:first-child { border-top: 0; padding-top: 4px; }
-.df-row-top, .df-row-bot { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.df-row-top > .deal { flex: 1 1 0; min-width: 0; }
-.df-row-top > .engagement, .df-row-top > .df-note { flex: 1 1 0; min-width: 0; }
-.df-row-bot > .type { flex: 0 0 88px; width: 88px; }
-.df-row-bot > .text { flex: 1 1 auto; min-width: 0; }
-.df-row-bot > .day { flex: 0 0 118px; width: 118px; font-variant-numeric: tabular-nums; }
-.df-note { display: flex; align-items: center; gap: 7px; height: var(--df-h); font-size: 12px; color: var(--df-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.df-note::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--df-faint); }
-.df-add {
+.df-modal .df-rows { display: flex; flex-direction: column; }
+.df-modal .df-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--df-border-subtle); }
+.df-modal .df-row:first-child { border-top: 0; padding-top: 4px; }
+.df-modal .df-row-top, .df-modal .df-row-bot { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.df-modal .df-row-top > .deal { flex: 1 1 0; min-width: 0; }
+.df-modal .df-row-top > .engagement, .df-modal .df-row-top > .df-note { flex: 1 1 0; min-width: 0; }
+.df-modal .df-row-bot > .type { flex: 0 0 88px; width: 88px; }
+.df-modal .df-row-bot > .text { flex: 1 1 auto; min-width: 0; }
+.df-modal .df-row-bot > .day { flex: 0 0 118px; width: 118px; font-variant-numeric: tabular-nums; }
+.df-modal .df-note { display: flex; align-items: center; gap: 7px; height: var(--df-h); font-size: 12px; color: var(--df-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.df-modal .df-note::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--df-faint); }
+.df-modal button.df-add {
   display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: var(--df-h);
   font: inherit; font-size: 12px; color: var(--df-muted); background: transparent;
   border: 1px dashed var(--df-border); border-radius: var(--df-r-control); box-shadow: none; cursor: pointer;
 }
-.df-add:hover:not(:disabled) { background: var(--df-hover); color: var(--df-text); }
-.df-add:disabled { opacity: .45; cursor: default; }
+.df-modal button.df-add:hover:not(:disabled) { background: var(--df-hover); color: var(--df-text); }
+.df-modal button.df-add:focus-visible { outline: 2px solid var(--df-accent); outline-offset: 2px; }
+.df-modal button.df-add:disabled { opacity: .45; cursor: default; }
 
 /* ── 提示条:错误 / 信息 / 预览 ───────────── */
-.df-msg { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; font-size: 12px; line-height: 1.6; border-radius: var(--df-r-control); background: var(--df-surface); color: var(--df-muted); }
-.df-msg::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: var(--df-faint); }
-.df-msg.df-error { color: var(--df-bad); background: color-mix(in srgb, var(--df-bad) 10%, transparent); }
-.df-msg.df-error::before { background: var(--df-bad); }
-.df-msg.df-plan { color: var(--df-text); }
-.df-msg:empty { display: none; }
-/* 旧的行内消息容器(保存失败/预览文案)沿用类名 */
-.deal-flow-msg:not(:empty), .deal-flow-error:not(:empty) { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; font-size: 12px; line-height: 1.6; border-radius: var(--df-r-control); color: var(--df-bad); background: color-mix(in srgb, var(--df-bad) 10%, transparent); }
-.deal-flow-msg:empty, .deal-flow-error:empty { display: none; }
-.deal-flow-plan { padding: 8px 12px; font-size: 12px; line-height: 1.6; border-radius: var(--df-r-control); background: var(--df-surface); color: var(--df-text); }
-.deal-flow-hint { font-size: 12px; line-height: 1.6; color: var(--df-muted); }
+.df-modal .df-msg { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; font-size: 12px; line-height: 1.6; border-radius: var(--df-r-control); background: var(--df-surface); color: var(--df-muted); }
+.df-modal .df-msg::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: var(--df-faint); }
+.df-modal .df-msg.df-error { color: var(--df-bad); background: color-mix(in srgb, var(--df-bad) 10%, transparent); }
+.df-modal .df-msg.df-error::before { background: var(--df-bad); }
+.df-modal .df-msg.df-plan { color: var(--df-text); }
+.df-modal .df-msg:empty { display: none; }
 
 /* ── 胶囊与代码 ───────────── */
-.df-pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; font-size: 11px; border-radius: 999px; background: var(--df-surface); color: var(--df-muted); white-space: nowrap; }
-.df-pill.df-warn { color: var(--df-warn); background: color-mix(in srgb, var(--df-warn) 14%, transparent); }
-.df-mono { font-family: var(--font-monospace, ui-monospace, Menlo, monospace); font-size: 12px; }
+.df-modal .df-pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; font-size: 11px; border-radius: 999px; background: var(--df-surface); color: var(--df-muted); white-space: nowrap; }
+.df-modal .df-pill.df-warn { color: var(--df-warn); background: color-mix(in srgb, var(--df-warn) 14%, transparent); }
+.df-modal .df-mono { font-family: var(--font-monospace, ui-monospace, Menlo, monospace); font-size: 12px; }
 
 /* ── 视图更新提示 ───────────── */
-.df-item { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--df-border-subtle); }
-.df-item:first-child { border-top: 0; padding-top: 4px; }
-.df-item-head { display: flex; align-items: center; gap: 8px; }
-.df-item-head b { font-weight: 600; }
-.df-item-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.df-diff { margin: 0; padding: 8px 0; max-height: 220px; overflow: auto; font: 12px/1.6 var(--font-monospace, ui-monospace, Menlo, monospace); border: 1px solid var(--df-border); border-radius: var(--df-r-control); background: var(--df-surface); }
-.df-diff div { padding: 0 12px; white-space: pre; }
-.df-diff .add { background: color-mix(in srgb, var(--df-ok) 16%, transparent); }
-.df-diff .del { background: color-mix(in srgb, var(--df-bad) 14%, transparent); }
+.df-modal .df-item { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--df-border-subtle); }
+.df-modal .df-item:first-child { border-top: 0; padding-top: 4px; }
+.df-modal .df-item-head { display: flex; align-items: center; gap: 8px; }
+.df-modal .df-item-head b { font-weight: 600; }
+.df-modal .df-item-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.df-modal .df-diff { margin: 0; padding: 8px 0; max-height: 220px; overflow: auto; font: 12px/1.6 var(--font-monospace, ui-monospace, Menlo, monospace); border: 1px solid var(--df-border); border-radius: var(--df-r-control); background: var(--df-surface); }
+.df-modal .df-diff div { padding: 0 12px; white-space: pre; }
+.df-modal .df-diff .add { background: color-mix(in srgb, var(--df-ok) 16%, transparent); }
+.df-modal .df-diff .del { background: color-mix(in srgb, var(--df-bad) 14%, transparent); }
 
 @media (max-width: 560px) {
-  .df-row-bot { flex-wrap: wrap; }
-  .df-row-bot > .text { flex-basis: 100%; order: 3; }
-  .df-head, .df-body, .df-foot { padding-left: 16px; padding-right: 16px; }
+  .df-modal .df-row-bot { flex-wrap: wrap; }
+  .df-modal .df-row-bot > .text { flex-basis: 100%; order: 3; }
+  .df-modal .df-head, .df-modal .df-body, .df-modal .df-foot { padding-left: 16px; padding-right: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .df-modal * { transition: none !important; animation: none !important; } }
 </style>
