@@ -14,7 +14,7 @@ export const ENGAGEMENT_BASE_PATH = `${FOLDERS.views}/跟进.base`;
  * 2) 版本号随文件本身流转,不需要在 `视图/` 下维护额外元数据文件,避免不同步或污染视图目录;
  * 3) 没有该注释的旧文件(升级前生成,或被手工删掉注释)统一按版本 0 处理,走相同的安全提示与备份流程。
  */
-const VERSION_LINE_RE = /^#\s*deal-flow-base-version:\s*(\d+)\s*$/m;
+const VERSION_LINE_RE = /^#\s*deal-flow-base-version:\s*(\d+)\s*$/;
 const versionHeader = (v: number): string => `# deal-flow-base-version: ${v}\n`;
 
 // 历史无标记模板(版本 0),用于判断用户是否手工改过旧版 `.base`。
@@ -144,7 +144,9 @@ const normalizeText = (s: string): string => s.replace(/\r\n/g, '\n').replace(/\
 
 /** 读取 `.base` 文件里的模板版本号;没有版本标记或格式无效时按版本 0 处理。 */
 export function parseBaseVersion(content: string): number {
-  const m = VERSION_LINE_RE.exec(content);
+  // 只认**首行**:文件中间或末尾出现同样的文字(用户的注释、多行字符串)不算版本标记,不能被它欺骗
+  const firstLine = content.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] ?? '';
+  const m = VERSION_LINE_RE.exec(firstLine);
   if (!m) return 0;
   const n = Number(m[1]);
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
@@ -211,9 +213,15 @@ export function nextBackupPath(basePath: string, existingPaths: Iterable<string>
 }
 
 /** 生成简洁的逐行差异文本(LCS),供「查看差异」展示。 */
+/** 差异最多对比这么多行;更长的文件只比较开头并提示被省略(普通 .base 只有几十行)。 */
+export const MAX_DIFF_LINES = 400;
+
 export function formatBaseDiff(currentContent: string, latestContent: string): string {
-  const a = normalizeText(currentContent).split('\n');
-  const b = normalizeText(latestContent).split('\n');
+  const allA = normalizeText(currentContent).split('\n');
+  const allB = normalizeText(latestContent).split('\n');
+  const omitted = Math.max(0, allA.length - MAX_DIFF_LINES) + Math.max(0, allB.length - MAX_DIFF_LINES);
+  const a = allA.slice(0, MAX_DIFF_LINES);
+  const b = allB.slice(0, MAX_DIFF_LINES);
   const m = a.length;
   const n = b.length;
   const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
@@ -232,6 +240,7 @@ export function formatBaseDiff(currentContent: string, latestContent: string): s
   }
   while (i < m) lines.push(`- ${a[i++]}`);
   while (j < n) lines.push(`+ ${b[j++]}`);
+  if (omitted > 0) lines.push(`… 文件很长,只对比了前 ${MAX_DIFF_LINES} 行,已省略 ${omitted} 行`);
   return lines.join('\n');
 }
 

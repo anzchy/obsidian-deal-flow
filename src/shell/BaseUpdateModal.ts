@@ -15,6 +15,9 @@ export class BaseUpdateModal extends Modal {
   private busy = false;
   private closed = false;
   private buttons: HTMLButtonElement[] = [];
+  private primaryBtn: HTMLButtonElement | null = null;
+  private primaryIdle = '更新';
+  private updating = false;
 
   constructor(
     app: App,
@@ -34,6 +37,7 @@ export class BaseUpdateModal extends Modal {
   override onClose(): void {
     this.closed = true;
     this.buttons = [];
+    this.primaryBtn = null;
     this.contentEl.empty();
   }
 
@@ -44,6 +48,7 @@ export class BaseUpdateModal extends Modal {
   private setBusy(b: boolean): void {
     this.busy = b;
     for (const btn of this.buttons) btn.disabled = b;
+    this.primaryBtn?.setText(b && this.updating ? '更新中…' : this.primaryIdle);
   }
 
   private advance(): void {
@@ -119,6 +124,8 @@ export class BaseUpdateModal extends Modal {
     laterBtn.addEventListener('click', () => { if (!this.busy) this.close(); });
 
     this.buttons = [updateBtn, keepBtn, diffBtn, laterBtn];
+    this.primaryBtn = updateBtn;
+    this.primaryIdle = this.confirmModified ? '确认更新' : '更新';
     this.setBusy(this.busy);
   }
 
@@ -129,13 +136,16 @@ export class BaseUpdateModal extends Modal {
       this.draw('');
       return;
     }
+    this.updating = true;
     this.setBusy(true);
     try {
       const { backupPath } = await this.onUpdate(u);
+      this.updating = false;
       this.setBusy(false);
       new Notice(`已更新「${u.label}」到 v${u.latestVersion},旧文件已备份为「${backupPath}」`);
       if (!this.closed) this.advance();
     } catch (e) {
+      this.updating = false;
       this.setBusy(false);
       const err = e instanceof Error ? e.message : String(e);
       if (this.closed) new Notice(`更新「${u.label}」失败:${err}`, 10000);

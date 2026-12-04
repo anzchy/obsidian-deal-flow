@@ -17,6 +17,23 @@ import { readVaultFiles } from './shell/vault-port';
 import { reportErrors } from './shell/report';
 
 export default class DealFlowPlugin extends Plugin {
+  private dataChain: Promise<unknown> = Promise.resolve();
+
+  /**
+   * 读-改-写插件数据,串行执行:记住作者名与「保留我的版本」都会写同一份数据,
+   * 并发时后完成的一方不能覆盖先完成的一方写入的字段。
+   */
+  private patchData(fn: (prev: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+    const run = async (): Promise<void> => {
+      const prev = await this.loadData();
+      const base = prev && typeof prev === 'object' && !Array.isArray(prev) ? (prev as Record<string, unknown>) : {};
+      await this.saveData(fn(base));
+    };
+    const next = this.dataChain.then(run, run);
+    this.dataChain = next.catch(() => undefined);
+    return next;
+  }
+
   override async onload(): Promise<void> {
     if (!Platform.isDesktop) {
       new Notice('Deal Flow 仅支持桌面版 Obsidian。');
@@ -88,9 +105,7 @@ export default class DealFlowPlugin extends Plugin {
             // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开、草稿保留。
             const { plan, path } = await saveReport(this.app, { author, week, rows });
             try {
-              const prev = await this.loadData();
-              const base = prev && typeof prev === 'object' && !Array.isArray(prev) ? (prev as Record<string, unknown>) : {};
-              await this.saveData({ ...base, author: authorKey(author) });
+              await this.patchData(base => ({ ...base, author: authorKey(author) }));
             } catch {
               new Notice('周报已保存,但未能记住作者名,下次需要重新填写。');
             }
@@ -113,13 +128,11 @@ export default class DealFlowPlugin extends Plugin {
           new BaseUpdateModal(
             this.app,
             updates,
-            u => updateBaseWithBackup(this.app, u.path, u.latestContent),
-            async u => {
-              const prev = await this.loadData();
-              const base = prev && typeof prev === 'object' && !Array.isArray(prev) ? (prev as Record<string, unknown>) : {};
-              const nextDismissed = { ...readDismissedBaseVersions(prev), [u.path]: u.latestVersion };
-              await this.saveData({ ...base, dismissedBaseVersions: nextDismissed });
-            },
+            u => updateBaseWithBackup(this.app, u.path, u.latestContent, u.currentContent),
+            u => this.patchData(base => ({
+              ...base,
+              dismissedBaseVersions: { ...readDismissedBaseVersions(base), [u.path]: u.latestVersion },
+            })),
           ).open();
         }
       });

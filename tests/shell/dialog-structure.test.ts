@@ -251,3 +251,44 @@ describe('BaseUpdateModal uses the same dialog structure (UI-06, VIEW-12)', () =
     expect(pre.children.some(l => has(l, 'add') && l.text.startsWith('+'))).toBe(true);
   });
 });
+
+describe('BaseUpdateModal busy and failure states (#33 M2, L1)', () => {
+  const update = {
+    path: '视图/项目.base', label: '项目.base', currentVersion: 0, latestVersion: 1, whatsNew: '新增跟进汇总列',
+    modified: false, currentContent: 'a\n', latestContent: 'a\nb\n',
+  };
+  const actionsOf = (m: unknown) => (m as Opened).contentEl.find('div', 'deal-flow-actions')!;
+
+  it('writes 更新中… and disables every control while updating, then restores them after a failure and shows the reason', async () => {
+    let fail: (e: Error) => void = () => undefined;
+    const m = new BaseUpdateModal({} as never, [update], () => new Promise((_r, rej) => { fail = rej; }), async () => undefined);
+    m.open();
+    const { contentEl } = m as unknown as Opened;
+    const primary = actionsOf(m).find('button', 'update')!;
+    primary.fire('click');
+    expect(primary.text).toBe('更新中…');
+    expect(contentEl.all().filter(c => c.tag === 'button').every(b => b.disabled)).toBe(true);
+    fail(new Error('磁盘已满')); await tick();
+    const again = actionsOf(m).find('button', 'update')!;
+    expect(again.text).toBe('更新');
+    expect(again.disabled).toBe(false);
+    expect(contentEl.find('div', 'deal-flow-msg')!.text).toBe('磁盘已满');
+    expect((m as unknown as Opened).opened).toBe(true);
+  });
+  it('tells the user by notice when the dialog was closed before an update failed', async () => {
+    let fail: (e: Error) => void = () => undefined;
+    const m = new BaseUpdateModal({} as never, [update], () => new Promise((_r, rej) => { fail = rej; }), async () => undefined);
+    m.open();
+    actionsOf(m).find('button', 'update')!.fire('click');
+    m.close();
+    fail(new Error('文件在提示弹出之后被改动过')); await tick();
+    expect(Notice.messages.join('\n')).toContain('被改动过');
+  });
+  it('keeps the dialog open with the reason when saving the 「保留我的版本」 choice fails', async () => {
+    const m = new BaseUpdateModal({} as never, [update], async () => ({ backupPath: 'x' }), async () => { throw new Error('写不进插件数据'); });
+    m.open();
+    actionsOf(m).find('button', 'keep')!.fire('click'); await tick();
+    expect((m as unknown as Opened).contentEl.find('div', 'deal-flow-msg')!.text).toBe('写不进插件数据');
+    expect((m as unknown as Opened).opened).toBe(true);
+  });
+});

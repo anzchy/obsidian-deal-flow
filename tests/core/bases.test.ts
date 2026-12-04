@@ -161,3 +161,34 @@ describe('every file the plugin generated in the past is recognised as unmodifie
     expect(u!.whatsNew).toContain('来源');
   });
 });
+
+describe('the version marker is only the first line (#33 M1)', () => {
+  const body = 'filters: {}\n';
+  it('accepts a marker on the first line, including CRLF and a BOM', () => {
+    expect(parseBaseVersion('# deal-flow-base-version: 3\n' + body)).toBe(3);
+    expect(parseBaseVersion('# deal-flow-base-version: 3\r\n' + body)).toBe(3);
+    expect(parseBaseVersion('﻿# deal-flow-base-version: 3\n' + body)).toBe(3);
+  });
+  it('ignores the same text anywhere else in the file, so user content cannot fake a version', () => {
+    expect(parseBaseVersion(body + '# deal-flow-base-version: 99\n')).toBe(0);
+    expect(parseBaseVersion('# 我的注释\n# deal-flow-base-version: 99\n' + body)).toBe(0);
+    expect(parseBaseVersion('# deal-flow-base-version: abc\n# deal-flow-base-version: 99\n' + body)).toBe(0);
+  });
+  it('a file with a fake marker further down is still offered the update', () => {
+    const sneaky = OLD_V0_PROJECT_BASE + '# deal-flow-base-version: 99\n';
+    const [u] = findOutdatedBases(new Map([[PROJECT_BASE_PATH, sneaky]]));
+    expect(u).toMatchObject({ currentVersion: 0, modified: true });
+  });
+});
+
+describe('formatBaseDiff stays bounded for very long files (#33 L2)', () => {
+  it('compares only the first lines and says how many were omitted', () => {
+    const big = Array.from({ length: 1000 }, (_v, i) => `line ${i}`).join('\n');
+    const out = formatBaseDiff(big, big + '\nextra');
+    expect(out.split('\n').length).toBeLessThan(500);
+    expect(out).toContain('已省略');
+  });
+  it('does not change the output for a normal short file', () => {
+    expect(formatBaseDiff('a\nb', 'a\nb\nc')).toBe('  a\n  b\n+ c');
+  });
+});
