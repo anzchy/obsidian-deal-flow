@@ -162,14 +162,16 @@ export interface StageViolation { engagementId: string; path: string; problems: 
  * 插件拦不住用户在 Obsidian 里直接改属性,所以这里只负责发现并说清楚,不自动改回。
  */
 export function findStageViolations(vault: VaultFiles): StageViolation[] {
-  const events = new Map<string, Array<{ day: string; stage: string | null; outcome: string | null }>>();
+  // 每条决策事件是图上的一条边:从 stage_from 到(stage_to 或「结局:X」)。
+  const events = new Map<string, Array<{ from: string | null; to: string }>>();
   for (const [path, content] of vault) {
     if (!path.startsWith(`${FOLDERS.events}/`) || !path.endsWith('.md')) continue;
     const { data } = parseFrontmatter(content);
     if (!isLockedEvent(data) || typeof data.engagement_id !== 'string' || data.engagement_id === '') continue;
     const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
     const list = events.get(data.engagement_id) ?? [];
-    list.push({ day: str(data.day) ?? '', stage: str(data.stage_to), outcome: str(data.outcome) });
+    const out_ = str(data.outcome);
+    list.push({ from: str(data.stage_from), to: out_ !== null ? `结局:${out_}` : str(data.stage_to)! });
     events.set(data.engagement_id, list);
   }
   const out: StageViolation[] = [];
@@ -190,16 +192,30 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
     if (typeof data.deal_id === 'string' && !dealIds.has(data.deal_id)) p.push('指向的项目不存在');
     const hist = events.get(data.engagement_id) ?? [];
     if (p.length === 0) {
-      // 周报可以补记本周任意一天,所以事件的日期不能当先后顺序用。能做的核对是:当前状态必须是某条决策事件的结果;
-      // 一条事件都没有时,必须还是刚新建的「线索」。手改成任何没有事件记录过的状态都会被发现。
-      const explained = hist.some(e => (e.outcome !== null ? e.outcome === o && s === null : e.stage === s && o === null));
-      if (hist.length === 0 ? (s !== '线索' || o !== null) : !explained) {
-        p.push(hist.length === 0
-          ? `当前是「${o ?? s}」,但没有任何记录这次变化的决策事件`
-          : `当前是「${o ?? s}」,但没有任何一条决策事件把它改成这个状态`);
+      const now = o !== null ? `结局:${o}` : s!;
+      if (hist.length === 0) {
+        if (now !== '线索') p.push(`当前是「${o ?? s}」,但没有任何记录这次变化的决策事件`);
+      } else if (!chainReaches(hist, now)) {
+        p.push(`当前是「${o ?? s}」,但决策事件记录的变化链走不到这个状态(可能有事件被删除,或属性被手改过)`);
       }
     }
     if (p.length > 0) out.push({ engagementId: data.engagement_id, path, problems: p });
   }
   return out;
+}
+
+/**
+ * 事件链能不能从最初的「线索」走到 now:每条事件是一条边(from → to)。周报可以补记本周任意一天,事件日期不能当先后顺序用,
+ * 所以不按顺序走,而是看「流守恒」:一条从「线索」出发、到 now 结束的路径,经过的每条边各出一次、进一次,
+ * 除起点(净出 1)和终点(净进 1)外每个节点进出相等;起点就是终点时全部相等。插件生成的任何合法操作序列都满足,
+ * 手改状态、删事件、结局后复活、手改后再正常推进,都会破坏它。
+ * 事件缺少 stage_from(不是插件写的)时无法这样核对,退而只要求 now 是某条事件的结果。
+ */
+function chainReaches(hist: ReadonlyArray<{ from: string | null; to: string }>, now: string): boolean {
+  if (hist.some(e => e.from === null)) return hist.some(e => e.to === now);
+  const net = new Map<string, number>();
+  const bump = (k: string, d: number): void => { net.set(k, (net.get(k) ?? 0) + d); };
+  for (const e of hist) { bump(e.from!, -1); bump(e.to, 1); }
+  if (now !== '线索') { bump('线索', 1); bump(now, -1); } // 把期望的起终点补进去,之后每个节点都应为 0
+  return [...net.values()].every(v => v === 0);
 }

@@ -15,7 +15,7 @@ export interface NewEngagementInput { dealId: string; fund: string }
 /** 对一篇已有笔记的单个属性的修改;由外壳用原子的读-改-写应用,避免覆盖期间发生的其它改动。 */
 export interface FieldPatch { path: string; key: string; value: Value }
 
-const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
 
 /** 跟进目录下带 engagement_id 的笔记即跟进。 */
 export function listEngagements(vault: VaultFiles): Engagement[] {

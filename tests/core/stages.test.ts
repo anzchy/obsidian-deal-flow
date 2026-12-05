@@ -259,7 +259,9 @@ describe('findStageViolations (property edits cannot silently bypass the rules)'
   it('a state that the decision events explain is fine, including after an outcome', () => {
     const v = vault(eng('eng-a', 'd-1', { stage: '深入' }), ev('ev-1', 'eng-a', '2026-12-01', 'stage_from: 线索\nstage_to: 初聊\n'), ev('ev-2', 'eng-a', '2026-12-03', 'stage_from: 初聊\nstage_to: 深入\n'));
     expect(findStageViolations(v)).toEqual([]);
-    const ended = vault(eng('eng-b', 'd-1', { outcome: '放弃', drop: '团队不稳' }), ev('ev-3', 'eng-b', '2026-12-03', 'stage_from: 尽调\noutcome: 放弃\nreason: 团队不稳\n'));
+    const ended = vault(eng('eng-b', 'd-1', { outcome: '放弃', drop: '团队不稳' }),
+      ev('ev-3', 'eng-b', '2026-12-01', 'stage_from: 线索\nstage_to: 初聊\n'), ev('ev-4', 'eng-b', '2026-12-02', 'stage_from: 初聊\nstage_to: 尽调\n'),
+      ev('ev-5', 'eng-b', '2026-12-03', 'stage_from: 尽调\noutcome: 放弃\nreason: 团队不稳\n'));
     expect(findStageViolations(ended)).toEqual([]);
   });
   it('flags a stage edited by hand with no decision event behind it', () => {
@@ -269,7 +271,41 @@ describe('findStageViolations (property edits cannot silently bypass the rules)'
   });
   it('flags a hand edit to a state that no decision event ever produced', () => {
     const v = vault(eng('eng-a', 'd-1', { stage: '投决' }), ev('ev-1', 'eng-a', '2026-12-03', 'stage_from: 线索\nstage_to: 初聊\n'));
-    expect(findStageViolations(v)[0]!.problems[0]).toMatch(/没有任何一条决策事件把它改成这个状态/);
+    expect(findStageViolations(v)[0]!.problems[0]).toMatch(/变化链走不到这个状态/);
+  });
+  describe('the chain of decision events must reach the current state (no loopholes)', () => {
+    const chain = (...steps: string[]) => steps.map((s, i) => ev(`ev-${i + 1}`, 'eng-a', `2026-12-0${i + 1}`, s));
+    const up = (a: string, b: string) => `stage_from: ${a}\nstage_to: ${b}\n`;
+    it('a legitimate advance / regress / advance history is consistent in any file order and with back-dated days', () => {
+      const evs = chain(up('线索', '初聊'), up('初聊', '深入'), `${up('深入', '初聊')}reason: 回头看\n`, up('初聊', '深入'));
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '深入' }), ...evs))).toEqual([]);
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '深入' }), ...[...evs].reverse()))).toEqual([]);
+    });
+    it('back to 线索 through a regress is consistent', () => {
+      const evs = chain(up('线索', '初聊'), `${up('初聊', '线索')}reason: 暂缓\n`);
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '线索' }), ...evs))).toEqual([]);
+    });
+    it('hand-resurrecting an ended engagement (outcome removed, stage put back) is found', () => {
+      const evs = chain(up('线索', '初聊'), up('初聊', '深入'), 'stage_from: 深入\noutcome: 放弃\nreason: 估值\n');
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '深入' }), ...evs))).toHaveLength(1);
+    });
+    it('hand-moving back to a stage that was passed through earlier (skipping the regress reason) is found', () => {
+      const evs = chain(up('线索', '初聊'), up('初聊', '深入'), up('深入', '立项'));
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '初聊' }), ...evs))).toHaveLength(1);
+    });
+    it('deleting the last (regress) event is found even though an earlier event also led to the same stage', () => {
+      const evs = chain(up('线索', '初聊'), up('初聊', '深入')); // 第三条「深入 → 初聊」被删了
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '初聊' }), ...evs))).toHaveLength(1);
+    });
+    it('a hand-made jump followed by a legitimate step does not make the jump disappear', () => {
+      const evs = chain(up('尽调', '投决')); // 手改线索 → 尽调(没有事件),再用插件推进到投决
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '投决' }), ...evs))).toHaveLength(1);
+    });
+    it('events written by hand without stage_from cannot be chain-checked: only "some event produced this state" is required', () => {
+      const evs = [ev('ev-1', 'eng-a', '2026-12-01', 'stage_to: 深入\n')];
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '深入' }), ...evs))).toEqual([]);
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '投决' }), ...evs))).toHaveLength(1);
+    });
   });
   it('flags an engagement reset to 线索 by hand after it had moved on (no event ever led back to 线索)', () => {
     const v = vault(eng('eng-a', 'd-1', { stage: '线索' }), ev('ev-1', 'eng-a', '2026-12-03', 'stage_from: 线索\nstage_to: 初聊\n'));
