@@ -210,6 +210,53 @@ describe('the snapshot covers everything that decides what gets written (audit r
   });
 });
 
+describe('the decision events being absorbed are re-checked at write time (audit round 4)', () => {
+  const E1 = '---\nevent_id: ev-1\ndeal_id: d-1\nengagement_id: eng-a\ntype: 决策\nweek: 2026-11-30\nday: 2026-12-03\nauthor: 作者甲\nstage_from: 线索\nstage_to: 初聊\n---\n决策\n';
+  const E2 = E1.replace(/ev-1/g, 'ev-2').replace('eng-a', 'eng-b');
+  const setup = () => makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '深入'), ['事件/ev-1.md', E1], ['事件/ev-2.md', E2]]));
+
+  it('an event edited (same id, new stages) after the in-lock check but before the write cancels, and nothing is written', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.read;
+    let n = 0;
+    // 锁内重算读事件之后、写入前重读跟进的那一刻,事件被同步改了(落盘)
+    fake.app.vault.read = async f => {
+      const v = await orig(f);
+      if (f.path === '跟进/eng-a.md' && ++n === 2) fake.store.set('事件/ev-1.md', E1.replace('stage_to: 初聊', 'stage_to: 深入'));
+      return v;
+    };
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('在你确认之后被改动过');
+    expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data).not.toHaveProperty('stage_baseline');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('batch: the first note is written, then the second one\'s event changes before commit → everything is rolled back', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a', 'eng-b');
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => {
+      const r = await orig(f, fn);
+      if (f.path === '跟进/eng-a.md') fake.store.set('事件/ev-2.md', E2.replace('stage_to: 初聊', 'stage_to: 深入')); // 第一条写完之后,第二条的事件被改
+      return r;
+    };
+    const before = snapshot(fake);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('在你确认之后被改动过');
+    expect(fake.store.get('跟进/eng-a.md')).toBe(before.get('跟进/eng-a.md'));   // 第一条被还原
+    expect(parseFrontmatter(fake.store.get('跟进/eng-b.md')!).data).not.toHaveProperty('stage_baseline');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('an absorbed event that was moved away before the write also cancels', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.read;
+    let n = 0;
+    fake.app.vault.read = async f => { const v = await orig(f); if (f.path === '跟进/eng-a.md' && ++n === 2) fake.store.delete('事件/ev-1.md'); return v; };
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('被改动过');
+  });
+});
+
 describe('duplicate engagement ids cannot lend their eligibility to another note (audit high #2)', () => {
   it('both notes are reported as unacceptable, and nothing can be baselined', async () => {
     const dup = Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), ['跟进/另一篇.md', eng('eng-a', 'd-1', '尽调')[1]]]);

@@ -130,6 +130,8 @@ export interface NoteEdit {
   path: string; guards: Array<{ key: string; equals: Value }>; patches: Array<{ key: string; value: Value }>;
   /** 要求笔记此刻逐字节等于这份原文(用户确认时看到的那一份);比逐个字段的守卫更强,任何字段变了都会取消 */
   exact?: string;
+  /** 这次修改所依据的其他笔记(例如被吸收的决策事件)的 [路径, 原文]:写入前与提交前由写入器再逐字节核对,变了就取消并回滚 */
+  relatedExact?: Array<[string, string]>;
 }
 
 const normValue = (v: unknown): unknown => (typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null)); // 空串、空白与 null 视为同一个「空」,与 listEngagements 一致
@@ -286,6 +288,7 @@ export function baselineEdit(c: BaselineCandidate): NoteEdit {
       { key: 'stage', equals: e.stage }, { key: 'outcome', equals: e.outcome },
       { key: 'drop_reason', equals: c.dropReason }, { key: 'stage_baseline', equals: c.baseline },
     ],
+    relatedExact: c.eventTexts, // 被吸收的决策事件在写入前、提交前也必须还是你看到的那份
     exact: c.noteText, // 兜底:整篇笔记逐字节等于用户看到的那份(基金、开始日期、旧吸收列表……任何字段变了都会取消,不必逐个枚举)
     patches: [
       { key: 'stage_baseline', value: stateLabel(e.stage, e.outcome) },
