@@ -18,7 +18,7 @@ import { NewDealModal } from './shell/NewDealModal';
 import { DealIdentityModal } from './shell/DealIdentityModal';
 import { addAliasToDeal, renameDealNote } from './shell/deal-identity';
 import { NewEngagementModal } from './shell/NewEngagementModal';
-import { readVaultFiles } from './shell/vault-port';
+import { readStageFiles, readVaultFiles } from './shell/vault-port';
 import { reportErrors } from './shell/report';
 
 export default class DealFlowPlugin extends Plugin {
@@ -182,7 +182,7 @@ export default class DealFlowPlugin extends Plugin {
       id: 'accept-baseline',
       name: '把跟进的当前状态记作起点',
       callback: () => reportErrors(async () => {
-        const items = baselineCandidates(await readVaultFiles(this.app, true));
+        const items = baselineCandidates(await readStageFiles(this.app));
         new BaselineModal(this.app, items, async shown => {
           // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开。
           const n = await acceptStageBaseline(this.app, shown);

@@ -17,6 +17,20 @@ export async function readVaultFiles(app: App, withReports = false): Promise<Map
   return out;
 }
 
+/**
+ * 只读阶段检查用得着的文件:项目、跟进、事件目录里的 md。比 readVaultFiles(app, true) 小得多(不读视图、设置、周报),
+ * 「记作起点」的整体验证要读两遍,范围越小,扫描越快、同步改动撞上扫描的窗口越窄。
+ */
+export async function readStageFiles(app: App): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const roots = [`${FOLDERS.deals}/`, `${FOLDERS.engagements}/`, `${FOLDERS.events}/`];
+  for (const f of app.vault.getFiles()) {
+    if (f.extension !== 'md' || !roots.some(p => f.path.startsWith(p))) continue;
+    out.set(f.path, await app.vault.read(f));
+  }
+  return out;
+}
+
 export async function ensureFolder(app: App, path: string): Promise<void> {
   const parts = path.split('/').slice(0, -1);
   let cur = '';

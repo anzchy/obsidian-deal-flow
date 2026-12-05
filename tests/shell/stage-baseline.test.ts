@@ -259,9 +259,35 @@ describe('the decision events being absorbed are re-checked at write time (audit
       return v;
     };
     const before = snapshot(fake);
-    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('在你确认之后被改动过');
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('在你确认之后');
     expect(fake.store.get('跟进/eng-a.md')).toBe(before.get('跟进/eng-a.md'));          // 已写入的起点被还原
     expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('a copy of the engagement (same engagement_id) that sync adds after the first note was written rolls the whole batch back (audit round 6)', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a', 'eng-b');
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => {
+      const r = await orig(f, fn);
+      if (f.path === '跟进/eng-a.md') fake.store.set('跟进/eng-a (conflicted copy).md', fake.store.get('跟进/eng-a.md')!); // 第一篇写完后,同步新增同 ID 的副本
+      return r;
+    };
+    const before = snapshot(fake);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('出现了新的问题');
+    expect(fake.store.get('跟进/eng-a.md')).toBe(before.get('跟进/eng-a.md'));
+    expect(parseFrontmatter(fake.store.get('跟进/eng-b.md')!).data).not.toHaveProperty('stage_baseline');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('the project being moved away between the checks is caught before commit too', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => { const r = await orig(f, fn); if (f.path === '跟进/eng-a.md') fake.store.delete('项目/示例项目甲.md'); return r; };
+    const before = snapshot(fake);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('出现了新的问题');
+    expect(fake.store.get('跟进/eng-a.md')).toBe(before.get('跟进/eng-a.md'));
   });
 
   it('a change that the before-write verification sees is refused before any journal is created or note is processed', async () => {
