@@ -624,6 +624,41 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     await expect(createDealAndOpen(committed.app as never, { name: '新项目' }, () => '12345678')).resolves.toBeDefined();
   });
 
+  it('save read-back and startup recovery use the SAME rule: a non-boolean committed flag is never "not committed" — the restart keeps the notes and the journal and pauses writes (audit round 15)', async () => {
+    const two = twoNotes();
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const orig = two.app.vault.process;
+    two.app.vault.process = async (f, fn) => {
+      const r = await orig(f, fn);
+      if (f.path === JOURNAL_PATH) { const j = JSON.parse(two.store.get(JOURNAL_PATH)!) as Record<string, unknown>; j.committed = 'true'; two.store.set(JOURNAL_PATH, JSON.stringify(j)); throw new Error('写入返回前出错'); }
+      return r;
+    };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toBeInstanceOf(CommitPendingError);
+    const journalBefore = two.store.get(JOURNAL_PATH)!;
+    const notes = Object.fromEntries(two.store);
+    // 「重启」:模块级的暂停状态清空,恢复读到这份日志
+    two.app.vault.process = orig;
+    unblockWrites();
+    await expect(recoverPending(two.app as never, () => undefined)).rejects.toThrow('无法读取');
+    expect(Object.fromEntries(two.store)).toEqual(notes);                                  // 笔记一个字节都没动(没有被回滚)
+    expect(two.store.get(JOURNAL_PATH)).toBe(journalBefore);                               // 日志原样保留
+    await expect(createDealAndOpen(two.app as never, { name: '新项目' }, () => '12345678')).rejects.toBeInstanceOf(WritesPausedError); // 仍然暂停
+  });
+
+  it('recovery checks EVERY path in the journal before touching anything (audit round 15)', async () => {
+    const two = twoNotes();
+    const aText = two.store.get('跟进/eng-a.md')!;
+    const aAfter = aText.replace('stage: 尽调', 'stage: 投决');
+    two.store.set('跟进/eng-a.md', aAfter);                                                 // 合法条目:本来可以还原
+    two.store.set(JOURNAL_PATH, JSON.stringify({ created: [], modified: [
+      { path: '跟进/eng-a.md', before: aText, after: aAfter },
+      { path: '设置/基金.md', before: 'x', after: 'y' },                                      // 非法路径排在后面
+    ] }));
+    const before = Object.fromEntries(two.store);
+    await expect(recoverPending(two.app as never)).rejects.toThrow('没有做任何还原或删除');
+    expect(Object.fromEntries(two.store)).toEqual(before);                                  // 合法的那条也没有被还原
+  });
+
   it('a journal with the same paths but another batch id, or a non-boolean committed flag, is not "this batch": the state stays unknown (audit round 14)', async () => {
     for (const mutate of [(j: Record<string, unknown>) => { j.batch = 'another-batch'; }, (j: Record<string, unknown>) => { j.committed = 'true'; }]) {
       unblockWrites(); // 上一轮的暂停状态不带到这一轮

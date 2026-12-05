@@ -24,7 +24,7 @@ export function serialized<T>(run: () => Promise<T>, opts: { allowWhenBlocked?: 
     if (blocked !== null && !opts.allowWhenBlocked) return Promise.reject(new WritesPausedError(blocked));
     return run();
   };
-  const next = tail.then(guarded, guarded);
+  const next = tail.then(guarded); // tail 永远是已兑现的(下面吸收了所有拒绝),不需要 onRejected
   tail = next.catch(() => undefined);
   return next;
 }

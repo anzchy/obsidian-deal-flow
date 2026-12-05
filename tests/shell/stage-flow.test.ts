@@ -237,7 +237,7 @@ describe('recoverPending restores modified notes after a crash', () => {
     const { fake } = await seed();
     fake.store.set('设置/基金.md', '原内容');
     fake.store.set(JOURNAL_PATH, JSON.stringify({ created: [], modified: [{ path: '设置/基金.md', before: 'x', after: '原内容' }] }));
-    await expect(recoverPending(fake.app as never)).rejects.toThrow('没能回滚');
+    await expect(recoverPending(fake.app as never)).rejects.toThrow('没有做任何还原或删除');
     expect(fake.store.get('设置/基金.md')).toBe('原内容');
     expect(fake.store.has(JOURNAL_PATH)).toBe(true);
   });

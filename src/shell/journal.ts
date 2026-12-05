@@ -249,6 +249,9 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
       if (!raw || typeof raw !== 'object' || !Array.isArray((raw as Journal).created)) throw new Error('bad shape');
       const mod = (raw as Journal).modified;
       if (mod !== undefined && (!Array.isArray(mod) || mod.some(m => !m || typeof m.path !== 'string' || typeof m.before !== 'string' || typeof m.after !== 'string'))) throw new Error('bad shape');
+      // 提交标记必须是布尔(或没有):与保存读回同一条规则。「"true"」之类读不懂的值不能当成「未提交」去回滚——那会撤销已经提交的结果
+      const c = (raw as { committed?: unknown }).committed;
+      if (c !== undefined && typeof c !== 'boolean') throw new Error('bad shape');
       journal = raw as Journal;
     } catch {
       throw unresolved(`保存日志「${j.path}」无法读取。我没有删除它,请检查周报/事件目录是否有未完成的文件。`);
@@ -257,6 +260,10 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
       try { await app.vault.delete(j); } catch { throw unresolved(`保存日志「${j.path}」已标记为已提交,但没能删除。请手动删除它后重启 Obsidian。`); }
       unblockWrites();
       return 0;
+    }
+    // 动手之前先校验日志里的**全部**路径:有任何一条不在允许范围内,就一条也不还原、不删除(不能先改了合法的、再对非法的报错)
+    if ((journal.modified ?? []).some(m => !safeToModify(m.path)) || journal.created.some(p => typeof p !== 'string' || !safeToDelete(p))) {
+      throw unresolved('保存日志里列出了不允许还原或删除的路径,为安全起见没有做任何还原或删除,保存日志已保留。请检查周报/事件目录。');
     }
     let removed = 0;
     let allOk = true;
