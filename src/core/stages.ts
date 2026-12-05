@@ -188,6 +188,13 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
   const events = lockedEvents(vault);
   const out: StageViolation[] = [];
   const dealIds = new Set(listDeals(vault).map(d => d.id));
+  const idCount = new Map<string, number>();
+  for (const [path, content] of vault) {
+    if (!path.startsWith(`${FOLDERS.engagements}/`) || !path.endsWith('.md')) continue;
+    const id = parseFrontmatter(content).data.engagement_id;
+    if (typeof id === 'string' && id !== '') idCount.set(id, (idCount.get(id) ?? 0) + 1);
+  }
+  const dupIds = new Set([...idCount].filter(([, n]) => n > 1).map(([id]) => id));
   for (const [path, content] of vault) {
     if (!path.startsWith(`${FOLDERS.engagements}/`) || !path.endsWith('.md')) continue;
     const { data } = parseFrontmatter(content);
@@ -196,9 +203,15 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
     const o = typeof data.outcome === 'string' && data.outcome.trim() !== '' ? data.outcome : null;
     const drop = typeof data.drop_reason === 'string' ? data.drop_reason.trim() : '';
     const p: string[] = [];
-    const rawBase = typeof data.stage_baseline === 'string' && data.stage_baseline.trim() !== '' ? data.stage_baseline.trim() : null;
-    if (rawBase !== null && !validState(rawBase)) p.push(`起点记录「${rawBase}」无效`);
-    const start = rawBase !== null && validState(rawBase) ? rawBase : '线索'; // 用户确认过的起点,没有就是新建时的「线索」
+    // 起点记录:没写或写空视为没有;写了就必须是合法状态(布尔值、列表等一律算无效,不能被当成「没有」而被覆盖)
+    const rawBaseVal: unknown = data.stage_baseline;
+    const hasBase = !(rawBaseVal === undefined || rawBaseVal === null || (typeof rawBaseVal === 'string' && rawBaseVal.trim() === ''));
+    const rawBase = hasBase ? (typeof rawBaseVal === 'string' ? rawBaseVal.trim() : String(rawBaseVal)) : null;
+    const baseOk = rawBase !== null && typeof rawBaseVal === 'string' && validState(rawBase);
+    if (hasBase && !baseOk) p.push(`起点记录「${rawBase}」无效`);
+    const start = baseOk ? rawBase! : '线索'; // 用户确认过的起点,没有就是新建时的「线索」
+    if (dupIds.has(data.engagement_id)) p.push(`跟进 ID「${data.engagement_id}」在多篇笔记里重复,无法确定记录属于哪一篇`);
+    if (typeof data.deal_id !== 'string' || data.deal_id.trim() === '') p.push('缺少项目 ID');
     if (s !== null && o !== null) p.push(`同时有阶段「${s}」和结局「${o}」(二者互斥)`);
     if (s === null && o === null) p.push('既没有阶段也没有结局');
     if (s !== null && stageIndex(s) === -1) p.push(`阶段「${s}」不在 ${STAGES.join('、')} 里`);
@@ -206,7 +219,8 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
     if (o === '放弃' && drop === '') p.push('放弃但没有放弃原因');
     if (typeof data.deal_id === 'string' && !dealIds.has(data.deal_id)) p.push('指向的项目不存在');
     // 记作起点时已经吸收的旧事件不再参与:起点之前的历史,就是用户确认过的那个状态
-    const absorbed = new Set(Array.isArray(data.stage_baseline_events) ? data.stage_baseline_events.filter((x): x is string => typeof x === 'string') : []);
+    // (只在起点记录有效时才应用;无效或没有起点时,残留的吸收列表不能让后来的事件被忽略)
+    const absorbed = new Set(baseOk && Array.isArray(data.stage_baseline_events) ? data.stage_baseline_events.filter((x): x is string => typeof x === 'string') : []);
     const hist = (events.get(data.engagement_id) ?? []).filter(e => !absorbed.has(e.id));
     let baselinable = false;
     if (p.length === 0) {
@@ -231,7 +245,7 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
  * 事件缺少 stage_from(不是插件写的)时无法这样核对,退而只要求 now 是某条事件的结果。
  */
 function chainReaches(hist: ReadonlyArray<{ from: string | null; to: string }>, start: string, now: string): boolean {
-  if (hist.some(e => e.from === null)) return now === start || hist.some(e => e.to === now);
+  if (hist.some(e => e.from === null)) return hist.some(e => e.to === now);
   const net = new Map<string, number>();
   const bump = (k: string, d: number): void => { net.set(k, (net.get(k) ?? 0) + d); };
   for (const e of hist) { bump(e.from!, -1); bump(e.to, 1); }
@@ -252,25 +266,28 @@ export function baselineEdit(e: Pick<Engagement, 'path' | 'stage' | 'outcome'>, 
     guards: [{ key: 'stage', equals: e.stage }, { key: 'outcome', equals: e.outcome }],
     patches: [
       { key: 'stage_baseline', value: stateLabel(e.stage, e.outcome) },
-      ...(absorbedEventIds.length > 0 ? [{ key: 'stage_baseline_events', value: [...absorbedEventIds] }] : []),
+      { key: 'stage_baseline_events', value: [...absorbedEventIds] }, // 每次确认都写出完整列表(含空列表),旧的残留不能保留
     ],
   };
 }
 
 export interface BaselineCandidate { engagement: Engagement; label: string; problem: string; /** 记作起点时一并吸收的现有决策事件 ID */ absorbedEventIds: string[] }
 
+/** 用户在弹窗里看到的那一份:提交时用它在锁内逐项核对,任何一项变了就整批取消 */
+export const candidateKey = (c: BaselineCandidate): string => [c.engagement.path, c.engagement.id, stateLabel(c.engagement.stage, c.engagement.outcome), c.absorbedEventIds.join(',')].join('|');
+
 /** 可以记作起点的跟进:被一致性检查报出、且只是缺事件记录的(数据本身非法的不在其中,不能靠它掩盖)。 */
 export function baselineCandidates(vault: VaultFiles): BaselineCandidate[] {
-  const bad = new Map(findStageViolations(vault).filter(v => v.baselinable).map(v => [v.engagementId, v]));
+  const bad = new Map(findStageViolations(vault).filter(v => v.baselinable).map(v => [v.path, v])); // 按笔记路径绑定:重复的 ID 不能让别的笔记沾光
   if (bad.size === 0) return [];
   const deals = listDeals(vault);
   const es = listEngagements(vault);
   const dl = dealSuggestionLabels(deals, es);
   const events = lockedEvents(vault);
-  return es.filter(e => bad.has(e.id)).map(engagement => ({
+  return es.filter(e => bad.has(e.path)).map(engagement => ({
     engagement,
     absorbedEventIds: [...new Set([...(events.get(engagement.id) ?? []).map(x => x.id)])].sort(),
     label: `${dl[engagement.dealId] ?? engagement.dealId} · ${engagement.fund} · 当前「${engagement.outcome ?? engagement.stage ?? '?'}」${engagement.started ? ` · ${engagement.started}` : ''} · ${engagement.id.replace(/^eng-/, '')}`,
-    problem: bad.get(engagement.id)!.problems[0]!,
+    problem: bad.get(engagement.path)!.problems[0]!,
   })).sort((a, b) => a.label.localeCompare(b.label));
 }

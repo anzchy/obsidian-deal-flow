@@ -25,12 +25,12 @@ describe('stage_baseline: accepting the current state as the starting point', ()
     expect(baselineCandidates(v).map(c => c.engagement.id)).toEqual(['eng-a']);
   });
 
-  it('after accepting it, the check is quiet — and only one line was added to the note', () => {
+  it('after accepting it, the check is quiet — and only the two baseline lines were added to the note', () => {
     const v = vault(eng('eng-a', 'd-1', { stage: '尽调' }));
     const before = v.get('跟进/eng-a.md')!;
     apply(v, 'eng-a');
     expect(findStageViolations(v)).toEqual([]);
-    expect(v.get('跟进/eng-a.md')).toBe(before.replace('started: 2026-11-01', 'started: 2026-11-01').replace(/\n---\n跟进/, '\nstage_baseline: 尽调\n---\n跟进'));
+    expect(v.get('跟进/eng-a.md')).toBe(before.replace(/\n---\n跟进/, '\nstage_baseline: 尽调\nstage_baseline_events: []\n---\n跟进')); // 只多了两行,其余字节不动
     expect(parseFrontmatter(v.get('跟进/eng-a.md')!).data.stage_baseline).toBe('尽调');
   });
 
