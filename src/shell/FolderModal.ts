@@ -1,5 +1,5 @@
 import { Modal, Notice, type App } from 'obsidian';
-import { dealLabels, type Deal } from '../core/deals';
+import { dealSuggestionLabels, type Deal } from '../core/deals';
 import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, fieldHint, makeBusy, styleModal } from './dialog';
 
 /** 登记默认材料夹:选项目,粘贴绝对路径(Finder 里右键 → 拷贝为路径名)。 */
@@ -12,6 +12,7 @@ export class FolderModal extends Modal {
     private readonly defaultDealId: string | null,
     private readonly currentPath: (dealId: string) => string | null,
     private readonly onSubmit: (dealId: string, path: string) => Promise<void>,
+    private readonly engagements: ReadonlyArray<{ dealId: string; started: string }> = [],
   ) { super(app); styleModal(this); }
 
   override onOpen(): void {
@@ -26,7 +27,7 @@ export class FolderModal extends Modal {
       return;
     }
     const dealSelect = dialogField(body, '项目').createEl('select');
-    const labels = dealLabels(this.deals);
+    const labels = dealSuggestionLabels(this.deals, this.engagements);
     for (const d of this.deals) dealSelect.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
     dealSelect.value = this.defaultDealId ?? this.deals[0]!.id;
     const pathField = dialogField(body, '材料夹的绝对路径 · 在 Finder 里右键文件夹 → 拷贝为路径名');

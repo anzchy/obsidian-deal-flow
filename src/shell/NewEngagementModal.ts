@@ -1,5 +1,5 @@
 import { Modal, Notice, type App } from 'obsidian';
-import { dealLabels, type Deal } from '../core/deals';
+import { dealSuggestionLabels, type Deal } from '../core/deals';
 import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, makeBusy, styleModal } from './dialog';
 
 /** 新建跟进的小窗:选项目、选基金(只能从受控列表选)。 */
@@ -12,6 +12,7 @@ export class NewEngagementModal extends Modal {
     private readonly funds: readonly string[],
     private readonly defaultDealId: string | null,
     private readonly onSubmit: (dealId: string, fund: string) => Promise<void>,
+    private readonly engagements: ReadonlyArray<{ dealId: string; started: string }> = [],
   ) { super(app); styleModal(this); }
 
   override onOpen(): void {
@@ -26,7 +27,7 @@ export class NewEngagementModal extends Modal {
       return;
     }
     const dealSelect = dialogField(body, '项目').createEl('select');
-    const labels = dealLabels(this.deals);
+    const labels = dealSuggestionLabels(this.deals, this.engagements);
     for (const d of this.deals) dealSelect.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
     dealSelect.value = this.defaultDealId ?? this.deals[0]!.id;
     const fundSelect = dialogField(body, '基金 · 只能从列表选;在「设置/基金.md」里增删').createEl('select');

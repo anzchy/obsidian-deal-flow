@@ -3,6 +3,8 @@ import { makeFakeApp } from '../fakes/fake-app';
 import { ReportModal } from '../../src/shell/ReportModal';
 import { DealIdentityModal } from '../../src/shell/DealIdentityModal';
 import { NewDealModal } from '../../src/shell/NewDealModal';
+import { NewEngagementModal } from '../../src/shell/NewEngagementModal';
+import { FolderModal } from '../../src/shell/FolderModal';
 import { addAliasToDeal, renameDealNote } from '../../src/shell/deal-identity';
 import { createDealAndOpen, ensureScaffold, saveReport } from '../../src/shell/actions';
 import { parseFrontmatter } from '../../src/core/frontmatter';
@@ -190,6 +192,28 @@ describe('DealIdentityModal', () => {
     const el = (m as unknown as { contentEl: FakeEl }).contentEl;
     expect(el.find('input')).toBeUndefined();
     expect(el.find('button', 'cancel')!.text).toBe('关闭');
+  });
+});
+
+describe('project dropdowns in 新建跟进 and 登记材料夹 use the same labels as the weekly report', () => {
+  const expected = ['示例项目甲 · 固态电池 · 2025', '示例项目乙', '示例项目庚 · 机器人', '示例项目庚 · 储能'];
+  it('新建跟进 shows 赛道 and 年份, and still tells same-name projects apart', () => {
+    const m = new NewEngagementModal({} as never, deals, ['主基金'], null, async () => {}, engagements);
+    m.open();
+    const sel = (m as unknown as { contentEl: FakeEl }).contentEl.find('select')!;
+    expect(texts(sel)).toEqual(expected);
+  });
+  it('登记材料夹 shows the same', () => {
+    const m = new FolderModal({} as never, deals, null, () => null, async () => {}, engagements);
+    m.open();
+    const sel = (m as unknown as { contentEl: FakeEl }).contentEl.find('select')!;
+    expect(texts(sel)).toEqual(expected);
+  });
+  it('without engagements or sectors the labels are exactly what they were before', () => {
+    const plain: Deal[] = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }];
+    const m = new NewEngagementModal({} as never, plain, ['主基金'], null, async () => {});
+    m.open();
+    expect(texts((m as unknown as { contentEl: FakeEl }).contentEl.find('select')!)).toEqual(['示例项目甲']);
   });
 });
 

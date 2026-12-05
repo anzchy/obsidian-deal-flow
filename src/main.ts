@@ -100,7 +100,7 @@ export default class DealFlowPlugin extends Plugin {
         new NewEngagementModal(this.app, deals, parseFunds(files), preselect, async (dealId, fund) => {
           const { engagement } = await createEngagementAndOpen(this.app, { dealId, fund });
           new Notice(`已为「${dealLabels(deals)[dealId] ?? dealId}」新建跟进:${engagement.fund} · ${engagement.stage ?? '线索'}`);
-        }).open();
+        }, listEngagements(files)).open();
       }),
     });
     this.addCommand({
@@ -118,7 +118,7 @@ export default class DealFlowPlugin extends Plugin {
         new FolderModal(this.app, deals, preselect, current, async (dealId, path) => {
           const saved = await registerFolder(this.app, dealId, path);
           new Notice(`已为「${dealLabels(deals)[dealId] ?? dealId}」登记材料夹:${saved}`);
-        }).open();
+        }, listEngagements(files)).open();
       }),
     });
     this.addCommand({
