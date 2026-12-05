@@ -106,7 +106,10 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     const f = asFile(app, ed.path);
     if (!f) throw new Error(`找不到要更新的笔记「${ed.path}」,已取消保存。`);
     const before = await app.vault.read(f);
-    modified.push({ path: ed.path, before, after: applyNoteEdit(before, ed) });
+    let after: string;
+    try { after = applyNoteEdit(before, ed); }
+    catch (e) { const msg = e instanceof Error ? e.message : String(e); throw new Error(msg.includes(ed.path) ? msg : `「${ed.path}」:${msg}`); }
+    modified.push({ path: ed.path, before, after });
   }
   const done: string[] = [];
   const created: TFile[] = [];
