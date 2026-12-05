@@ -19,7 +19,7 @@ const snapshot = (f: ReturnType<typeof makeFakeApp>) => new Map(f.store);
 /** 与界面一样:弹窗里看到的候选(此刻的快照),再按 ID 取出用户选的 */
 const shown = (f: ReturnType<typeof makeFakeApp>, ...ids: string[]): BaselineCandidate[] => {
   const all = baselineCandidates(new Map(f.store));
-  return ids.map(id => all.find(c => c.engagement.id === id) ?? ({ engagement: { id, dealId: 'd-?', fund: '', stage: null, outcome: null, started: '', path: `跟进/${id}.md` }, label: '', problem: '', absorbedEventIds: [], dealId: '', dropReason: null, baseline: null, baselineEvents: null }));
+  return ids.map(id => all.find(c => c.engagement.id === id) ?? ({ engagement: { id, dealId: 'd-?', fund: '', stage: null, outcome: null, started: '', path: `跟进/${id}.md` }, label: '', problem: '', absorbedEventIds: [], dealId: '', dropReason: null, baseline: null, baselineEvents: null, noteText: '', eventTexts: [] }));
 };
 
 describe('acceptStageBaseline', () => {
@@ -145,8 +145,35 @@ describe('the snapshot covers everything that decides what gets written (audit r
       const v = await orig(f);
       return f.path === '跟进/eng-a.md' && ++n === 2 ? v.replace('engagement_id: eng-a', 'engagement_id: eng-zzz') : v;
     };
-    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow(/被改动过.*engagement_id/);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('被改动过');
   });
+  // 写入前最后一次重读时,任何字段(不管有没有逐个守卫)变了都必须取消:整篇原文逐字节比对兜底
+  const rewriteAtWriteTime: Array<[string, (c: string) => string]> = [
+    ['fund_id', c => c.replace('fund_id: 主基金', 'fund_id: 专项基金A')],
+    ['started', c => c.replace('started: 2026-11-01', 'started: 2026-01-01')],
+    ['deal_id', c => c.replace('deal_id: d-1', 'deal_id: d-2')],
+    ['an old absorbed-events list', c => c.replace('stage_baseline_events: [ev-old]', 'stage_baseline_events: [ev-other]')],
+    ['the body text', c => `${c}顺手加了一行\n`],
+  ];
+  for (const [name, mutate] of rewriteAtWriteTime) {
+    it(`a change to ${name} between the in-lock check and the write cancels it`, async () => {
+      const note = '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 尽调\noutcome:\nstarted: 2026-11-01\nstage_baseline: 初聊\nstage_baseline_events: [ev-old]\n---\n跟进\n';
+      const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), deal('d-2', '示例项目乙'), ['跟进/eng-a.md', note]]));
+      const seen = shown(fake, 'eng-a');
+      const orig = fake.app.vault.read;
+      let n = 0;
+      // 真的落盘:写入前最后一次重读时,磁盘上的内容已经是改过的了(之后日志的逐字节比对也以它为准,只有「整篇原文」兜底能发现)
+      fake.app.vault.read = async f => {
+        const v = await orig(f);
+        if (f.path !== '跟进/eng-a.md' || ++n !== 2) return v;
+        const m = mutate(v); fake.store.set(f.path, m); return m;
+      };
+      const before = snapshot(fake);
+      await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('在你确认之后被改动过');
+      expect(fake.store.get('跟进/eng-a.md')).toBe(mutate(before.get('跟进/eng-a.md')!)); // 笔记就是别处改成的样子,我们没有在它上面写任何东西(没有新起点、旧的吸收列表也没被替换)
+      expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+    });
+  }
   it('an existing baseline that changed after the dialog opened (it is about to be overwritten) cancels', async () => {
     const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), ['跟进/eng-a.md', '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 尽调\noutcome:\nstage_baseline: 初聊\n---\n']]));
     const seen = shown(fake, 'eng-a');
@@ -159,11 +186,27 @@ describe('the snapshot covers everything that decides what gets written (audit r
     fake.store.set('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace('原来的原因', '换了的原因'));
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('打开弹窗之后变了');
   });
-  it('the same note chosen twice in a different letter case is refused', async () => {
-    const fake = makeFakeApp(legacy());
-    const [a] = shown(fake, 'eng-a');
-    const upper = { ...a!, engagement: { ...a!.engagement, path: a!.engagement.path.toUpperCase() } };
-    await expect(acceptStageBaseline(fake.app as never, [a!, upper])).rejects.toThrow();
+  it('two notes whose paths differ only by letter case are refused together (one file on a case-insensitive disk)', async () => {
+    const mk = (path: string, id: string) => [path, `---\nengagement_id: ${id}\ndeal_id: d-1\nfund_id: 主基金\nstage: 尽调\noutcome:\nstarted: 2026-11-01\n---\n`] as const;
+    const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), mk('跟进/x.md', 'eng-x'), mk('跟进/X.md', 'eng-y')]));
+    const seen = shown(fake, 'eng-x', 'eng-y');                    // 两个都是有效的候选,路径只差大小写
+    const before = snapshot(fake);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('重复');
+    expect(snapshot(fake)).toEqual(before);
+  });
+  it('a decision event edited after the dialog opened (same id, different stages) cancels instead of being absorbed', async () => {
+    const e1 = `---\nevent_id: ev-1\ndeal_id: d-1\nengagement_id: eng-a\ntype: 决策\nweek: 2026-11-30\nday: 2026-12-03\nauthor: 作者甲\nstage_from: 线索\nstage_to: 初聊\n---\n决策\n`;
+    const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), ['事件/ev-1.md', e1]]));
+    const seen = shown(fake, 'eng-a');
+    fake.store.set('事件/ev-1.md', e1.replace('stage_to: 初聊', 'stage_to: 深入'));
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('打开弹窗之后变了');
+  });
+  it('an event id shared with an event of ANOTHER engagement also makes the engagement unacceptable', () => {
+    const ev = (path: string, eng_: string) => [path, `---\nevent_id: ev-1\ndeal_id: d-1\nengagement_id: ${eng_}\ntype: 决策\nweek: 2026-11-30\nday: 2026-12-03\nauthor: 作者甲\nstage_from: 线索\nstage_to: 初聊\n---\n决策\n`] as const;
+    const v = new Map(Object.entries(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '初聊'), ev('事件/ev-1.md', 'eng-a'), ev('事件/ev-1-dup.md', 'eng-b')])));
+    const r = findStageViolations(v);
+    expect(r.find(x => x.engagementId === 'eng-a')!.baselinable).toBe(false);
+    expect(baselineCandidates(v)).toEqual([]);
   });
 });
 

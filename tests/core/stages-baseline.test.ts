@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { applyNoteEdit, baselineCandidates, baselineEdit, findStageViolations, stateLabel } from '../../src/core/stages';
 import { buildStageDecision } from '../../src/core/reports';
-import { listEngagements } from '../../src/core/engagements';
 import { parseFrontmatter } from '../../src/core/frontmatter';
 
 const deal = (id: string, name: string) => [`项目/${name}.md`, `---\ndeal_id: ${id}\nname: ${name}\naliases: []\ntags: [deal]\nengagement_summary: []\n---\n# ${name}\n`] as const;

@@ -126,13 +126,18 @@ export function summaryAfter(all: readonly Engagement[], e: Engagement, c: Stage
  * 对一篇已有笔记的修改:只改 patches 里列出的属性,其余字节原样。guards 是修改前笔记上必须仍然成立的属性值
  * (例如跟进的阶段仍是构建时看到的那个),不成立说明期间被别处改过,整次保存取消,绝不拿旧快照覆盖。
  */
-export interface NoteEdit { path: string; guards: Array<{ key: string; equals: Value }>; patches: Array<{ key: string; value: Value }> }
+export interface NoteEdit {
+  path: string; guards: Array<{ key: string; equals: Value }>; patches: Array<{ key: string; value: Value }>;
+  /** 要求笔记此刻逐字节等于这份原文(用户确认时看到的那一份);比逐个字段的守卫更强,任何字段变了都会取消 */
+  exact?: string;
+}
 
 const normValue = (v: unknown): unknown => (typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null)); // 空串、空白与 null 视为同一个「空」,与 listEngagements 一致
 const sameValue = (a: unknown, b: Value): boolean => normValue(a) === normValue(b);
 
 /** 应用一次笔记修改:先核对 guards,再逐个改属性。guards 不成立时抛错(消息可直接给用户看)。 */
 export function applyNoteEdit(content: string, edit: NoteEdit): string {
+  if (edit.exact !== undefined && content !== edit.exact) throw new Error(`「${edit.path}」在你确认之后被改动过(内容和你看到的不一样),为避免覆盖,已取消。请重新打开后再试。`);
   const { data } = parseFrontmatter(content);
   for (const g of edit.guards) {
     if (!sameValue(data[g.key], g.equals)) throw new Error(`「${edit.path}」在你操作期间被改动过(${g.key} 已经不是「${String(g.equals ?? '空')}」),为避免覆盖,已取消。请重新打开后再试。`);
@@ -164,15 +169,15 @@ const validState = (s: string): boolean => stageIndex(s) !== -1 || (s.startsWith
 const strOf = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
 
 /** 每条跟进的决策事件(带阶段变化或结局的):每条是图上的一条边,从 stage_from 到(stage_to 或「结局:X」)。 */
-function lockedEvents(vault: VaultFiles): Map<string, Array<{ id: string; from: string | null; to: string }>> {
-  const events = new Map<string, Array<{ id: string; from: string | null; to: string }>>();
+function lockedEvents(vault: VaultFiles): Map<string, Array<{ id: string; path: string; from: string | null; to: string }>> {
+  const events = new Map<string, Array<{ id: string; path: string; from: string | null; to: string }>>();
   for (const [path, content] of vault) {
     if (!path.startsWith(`${FOLDERS.events}/`) || !path.endsWith('.md')) continue;
     const { data } = parseFrontmatter(content);
     if (!isLockedEvent(data) || typeof data.engagement_id !== 'string' || data.engagement_id === '') continue;
     const list = events.get(data.engagement_id) ?? [];
     const outcome = strOf(data.outcome);
-    list.push({ id: strOf(data.event_id) ?? path, from: strOf(data.stage_from), to: outcome !== null ? `结局:${outcome}` : strOf(data.stage_to)! });
+    list.push({ id: strOf(data.event_id) ?? path, path, from: strOf(data.stage_from), to: outcome !== null ? `结局:${outcome}` : strOf(data.stage_to)! });
     events.set(data.engagement_id, list);
   }
   return events;
@@ -195,6 +200,13 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
     if (typeof id === 'string' && id !== '') idCount.set(id, (idCount.get(id) ?? 0) + 1);
   }
   const dupIds = new Set([...idCount].filter(([, n]) => n > 1).map(([id]) => id));
+  const eventIdCount = new Map<string, number>();
+  for (const [path, content] of vault) {
+    if (!path.startsWith(`${FOLDERS.events}/`) || !path.endsWith('.md')) continue;
+    const id = strOf(parseFrontmatter(content).data.event_id);
+    if (id !== null) eventIdCount.set(id, (eventIdCount.get(id) ?? 0) + 1);
+  }
+  const dupEventIds = new Set([...eventIdCount].filter(([, n]) => n > 1).map(([id]) => id)); // 整个事件目录里重复的事件 ID
   for (const [path, content] of vault) {
     if (!path.startsWith(`${FOLDERS.engagements}/`) || !path.endsWith('.md')) continue;
     const { data } = parseFrontmatter(content);
@@ -212,9 +224,9 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
     const start = baseOk ? rawBase! : '线索'; // 用户确认过的起点,没有就是新建时的「线索」
     if (dupIds.has(data.engagement_id)) p.push(`跟进 ID「${data.engagement_id}」在多篇笔记里重复,无法确定记录属于哪一篇`);
     if (typeof data.deal_id !== 'string' || data.deal_id.trim() === '') p.push('缺少项目 ID');
-    { // 同一条跟进下有两条决策事件共用一个 ID:无法确定「已吸收」指的是哪一条,不允许确认
-      const ids = (events.get(data.engagement_id) ?? []).map(e => e.id);
-      if (new Set(ids).size !== ids.length) p.push('这条跟进的决策事件里有重复的事件 ID,无法确定哪些属于起点之前');
+    { // 决策事件共用一个 ID(同一条跟进下,或与别的事件重复):无法确定「已吸收」指的是哪一条,不允许确认
+      const mine = (events.get(data.engagement_id) ?? []).map(e => e.id);
+      if (new Set(mine).size !== mine.length || mine.some(id => dupEventIds.has(id))) p.push('这条跟进的决策事件里有重复的事件 ID,无法确定哪些属于起点之前');
     }
     if (s !== null && o !== null) p.push(`同时有阶段「${s}」和结局「${o}」(二者互斥)`);
     if (s === null && o === null) p.push('既没有阶段也没有结局');
@@ -274,6 +286,7 @@ export function baselineEdit(c: BaselineCandidate): NoteEdit {
       { key: 'stage', equals: e.stage }, { key: 'outcome', equals: e.outcome },
       { key: 'drop_reason', equals: c.dropReason }, { key: 'stage_baseline', equals: c.baseline },
     ],
+    exact: c.noteText, // 兜底:整篇笔记逐字节等于用户看到的那份(基金、开始日期、旧吸收列表……任何字段变了都会取消,不必逐个枚举)
     patches: [
       { key: 'stage_baseline', value: stateLabel(e.stage, e.outcome) },
       { key: 'stage_baseline_events', value: [...c.absorbedEventIds] }, // 每次确认都写出完整列表(含空列表),旧的残留不能保留
@@ -286,6 +299,8 @@ export interface BaselineCandidate {
   /** 记作起点时一并吸收的现有决策事件 ID(没有重复,已排序) */ absorbedEventIds: string[];
   /** 下面三项是弹窗打开时看到的值,用于锁内核对与写前守卫:项目归属、放弃原因、将被覆盖的旧起点与旧吸收列表 */
   dealId: string; dropReason: string | null; baseline: string | null; baselineEvents: string[] | null;
+  /** 弹窗打开时跟进笔记的完整原文,与它关联的决策事件的 [路径, 原文](按路径排序):确认的就是这份,任何一个字节变了就整批取消 */
+  noteText: string; eventTexts: Array<[string, string]>;
 }
 
 /**
@@ -293,7 +308,7 @@ export interface BaselineCandidate {
  * 提交时在锁内逐项核对,任何一项变了就整批取消。
  */
 export const candidateKey = (c: BaselineCandidate): string => JSON.stringify([
-  c.engagement.path, c.engagement.id, c.dealId, c.engagement.stage, c.engagement.outcome, c.dropReason, c.baseline, c.baselineEvents, c.absorbedEventIds,
+  c.engagement.path, c.engagement.id, c.dealId, c.engagement.stage, c.engagement.outcome, c.dropReason, c.baseline, c.baselineEvents, c.absorbedEventIds, c.noteText, c.eventTexts,
 ]);
 
 /** 可以记作起点的跟进:被一致性检查报出、且只是缺事件记录的(数据本身非法的不在其中,不能靠它掩盖)。 */
@@ -310,11 +325,13 @@ export function baselineCandidates(vault: VaultFiles): BaselineCandidate[] {
     const list = Array.isArray(d.stage_baseline_events) ? d.stage_baseline_events.filter((x): x is string => typeof x === 'string') : null;
     return {
     engagement,
-    dealId: engagement.dealId,
+    dealId: engagement.dealId, // (与 engagement.dealId 相同,留作快照里显式的一项)
     dropReason: strOf(d.drop_reason),
     baseline: strOf(d.stage_baseline),
     baselineEvents: list,
     absorbedEventIds: (events.get(engagement.id) ?? []).map(x => x.id).sort(), // 重复 ID 的跟进不会走到这里(它们不可确认)
+    noteText: vault.get(engagement.path) ?? '',
+    eventTexts: (events.get(engagement.id) ?? []).map(x => [x.path, vault.get(x.path) ?? ''] as [string, string]).sort((a, b) => a[0].localeCompare(b[0])),
     label: `${dl[engagement.dealId] ?? engagement.dealId} · ${engagement.fund} · 当前「${engagement.outcome ?? engagement.stage ?? '?'}」${engagement.started ? ` · ${engagement.started}` : ''} · ${engagement.id.replace(/^eng-/, '')}`,
     problem: bad.get(engagement.path)!.problems[0]!,
     }; }).sort((a, b) => a.label.localeCompare(b.label));
