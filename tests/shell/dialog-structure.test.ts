@@ -7,6 +7,7 @@ import { FolderModal } from '../../src/shell/FolderModal';
 import { BaseUpdateModal } from '../../src/shell/BaseUpdateModal';
 import { DealIdentityModal } from '../../src/shell/DealIdentityModal';
 import { StageChangeModal } from '../../src/shell/StageChangeModal';
+import { BaselineModal } from '../../src/shell/BaselineModal';
 
 /** UI-06:四个弹窗共用「头 / 体 / 尾」结构与样式作用域类;每个弹窗恰有一个主按钮;取消可关闭;忙碌与失败的处理一致。 */
 const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }];
@@ -21,6 +22,7 @@ const make = {
   deal: () => new NewDealModal({} as never, new Map(), async () => undefined),
   engagement: () => new NewEngagementModal({} as never, deals, ['主基金'], null, async () => undefined),
   folder: () => new FolderModal({} as never, deals, null, () => null, async () => undefined),
+  baseline: () => new BaselineModal({} as never, [{ engagement: { id: 'eng-a', dealId: 'd-1', fund: '主基金', stage: '尽调', outcome: null, started: '2026-11-01', path: '跟进/eng-a.md' }, label: '示例项目甲 · 主基金 · 当前「尽调」', problem: '没有任何记录', absorbedEventIds: [] }], async () => undefined),
   stage: () => new StageChangeModal({} as never, deals, [{ id: 'eng-a', dealId: 'd-1', fund: '主基金', stage: '线索', outcome: null, started: '2026-11-01', path: '跟进/eng-a.md' }], null, '作者甲', async () => undefined),
   alias: () => new DealIdentityModal({} as never, 'alias', deals, null, async () => undefined),
   rename: () => new DealIdentityModal({} as never, 'rename', deals, null, async () => undefined),
