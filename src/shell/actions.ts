@@ -7,10 +7,10 @@ import { ensureFundsFile } from '../core/funds';
 import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
-import { applyNoteEdit, baselineCandidates, baselineEdit, candidateKey, relatedEventsOf, type BaselineCandidate } from '../core/stages';
+import { applyNoteEdit, baselineCandidates, baselineEdit, candidateKey, findStageViolations, relatedEventsOf, type BaselineCandidate } from '../core/stages';
 import { buildSave, buildStageDecision, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
 import { runReportSave, writeAtomicallyUnlocked } from './journal';
-import { applyWrites, asFile, modifyNote, readVaultFiles } from './vault-port';
+import { applyWrites, asFile, modifyNote, readStageFiles, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
 
 /** 8 位十六进制随机串(Web Crypto),用作 ID 的随机部分。 */
@@ -122,7 +122,7 @@ export async function acceptStageBaseline(app: App, shown: readonly BaselineCand
      * 逐项核对,任何一项变了(包括新增了冲突的事件副本)就整批取消。返回此刻的候选,供生成修改使用。
      */
     const verify = async (): Promise<BaselineCandidate[]> => {
-      const now = new Map(baselineCandidates(await readVaultFiles(app, true)).map(c => [c.engagement.path, c]));
+      const now = new Map(baselineCandidates(await readStageFiles(app)).map(c => [c.engagement.path, c]));
       return shown.map(s => {
         const c = now.get(s.engagement.path);
         if (!c) throw new Error('有跟进现在不需要记作起点,或它的数据本身有问题(请先用「检查跟进数据」看原因),已取消。');
@@ -138,8 +138,11 @@ export async function acceptStageBaseline(app: App, shown: readonly BaselineCand
     // 被吸收的事件集合与原文没变、没有新增同 ID 的冲突副本——期间被同步改过就回滚。
     const revalidate = async (phase: 'before-write' | 'before-commit'): Promise<void> => {
       if (phase === 'before-write') { await verify(); return; }
-      const files = await readVaultFiles(app, true);
+      const files = await readStageFiles(app);
+      // 提交前也要满足候选校验里的结构约束:跟进 ID 仍然唯一、项目仍存在、数据合法——写完之后,这条跟进不应再有任何问题
+      const stillBad = new Set(findStageViolations(files).map(v => v.path));
       for (const s of shown) {
+        if (stillBad.has(s.engagement.path)) throw new Error(`「${s.engagement.path}」在你确认之后出现了新的问题(例如出现了同 ID 的跟进副本、或它指向的项目不见了),为避免确认你没看到的状态,已取消。请先用「检查跟进数据」看原因。`);
         const expected = applyNoteEdit(s.noteText, baselineEdit(s));
         const related = relatedEventsOf(files, s.engagement.id);
         const same = JSON.stringify(related.texts) === JSON.stringify(s.eventTexts);
