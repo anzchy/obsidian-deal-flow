@@ -7,7 +7,7 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
   const opened: string[] = [];
   const renamed: Array<[string, string]> = [];
   let layoutCallbacks: Array<() => void> = [];
-  const failOn: { create?: (path: string) => Error | undefined; delete?: (path: string) => Error | undefined; rename?: (path: string) => Error | undefined } = {};
+  const failOn: { create?: (path: string) => Error | undefined; delete?: (path: string) => Error | undefined; rename?: (path: string) => Error | undefined; process?: (path: string) => Error | undefined } = {};
   const state: { active?: string } = {};
   const files = () => [...store.keys()].map(p => new TFile(p));
 
@@ -23,7 +23,7 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
       },
       createFolder: async (path: string) => { folders.add(path); },
       delete: async (f: TFile) => { const err = failOn.delete?.(f.path); if (err) throw err; store.delete(f.path); },
-      process: async (f: TFile, fn: (c: string) => string) => { const next = fn(store.get(f.path) ?? ''); store.set(f.path, next); return next; },
+      process: async (f: TFile, fn: (c: string) => string) => { const perr = failOn.process?.(f.path); if (perr) throw perr; const next = fn(store.get(f.path) ?? ''); store.set(f.path, next); return next; },
       getAbstractFileByPath: (path: string) => (store.has(path) ? new TFile(path) : folders.has(path) ? { path } : null),
     },
     fileManager: {

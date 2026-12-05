@@ -1,7 +1,8 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { dealSuggestionLabels, suggestDeals, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
-import { EVENT_TYPES, PROJECT_ONLY, type EventType, type Row, type SavePlan } from '../core/reports';
+import { EVENT_TYPES, PROJECT_ONLY, resolveEngagement, type EventType, type Row, type SavePlan } from '../core/reports';
+import { parseStageChoice, stageOptions } from '../core/stages';
 import { addDays, isoWeekKey } from '../core/weeks';
 import { ALERT_ATTR, STATUS_ATTR, dialogCloseOnly, dialogField, styleModal } from './dialog';
 
@@ -25,6 +26,8 @@ export class ReportModal extends Modal {
   private controls: Control[] = [];
   /** 每一行「公司」筛选框里的文字(只是界面状态,不是草稿内容,改它不会让预览失效) */
   private filters = new WeakMap<Row, string>();
+  /** 每一行「阶段变化」下拉当前选的值(界面状态;真正的内容在 row.stage 里) */
+  private stageChoices = new WeakMap<Row, string>();
   private saveBtn: HTMLButtonElement | null = null;
   /** 忙碌的原因:只有保存时主按钮才写「保存中…」,预览时保持原样 */
   private busyKind: 'preview' | 'save' | null = null;
@@ -98,7 +101,7 @@ export class ReportModal extends Modal {
       const choose = (id: string): void => {
         if (this.busy) return;
         this.filters.delete(r);
-        r.dealId = id; delete r.engagementId; // 换项目就清掉旧选择,不会带到别家公司的跟进上
+        r.dealId = id; delete r.engagementId; this.clearStage(r); // 换项目就清掉旧选择,不会带到别家公司的跟进上
         this.plan = null; this.rev++; this.draw('');
       };
       find.addEventListener('input', () => { if (this.busy) return; this.filters.set(r, find.value); fill(); });
@@ -116,7 +119,13 @@ export class ReportModal extends Modal {
       const type = this.track(bot.createEl('select', { cls: 'type', attr: { 'aria-label': '类型' } }));
       for (const t of EVENT_TYPES) type.createEl('option', { text: t, value: t });
       type.value = r.type;
-      type.addEventListener('change', () => { if (this.busy) return; r.type = type.value as EventType; this.clearPlan(); });
+      type.addEventListener('change', () => {
+        if (this.busy) return;
+        const hadStageUi = r.type === '决策';
+        r.type = type.value as EventType;
+        if (r.type !== '决策') this.clearStage(r); // 只有决策可以附阶段变化
+        if (hadStageUi || r.type === '决策') { this.plan = null; this.rev++; this.draw(''); } else this.clearPlan();
+      });
       const text = this.track(bot.createEl('input', { type: 'text', cls: 'text', placeholder: '这条要记什么?(一句话)', attr: { 'aria-label': '内容' } }));
       text.value = r.text;
       text.addEventListener('input', () => { if (this.busy) return; r.text = text.value; this.clearPlan(); });
@@ -124,6 +133,7 @@ export class ReportModal extends Modal {
       for (let k = 0; k < 7; k++) { const d = addDays(this.week, k); day.createEl('option', { text: d, value: d }); }
       day.value = r.day;
       day.addEventListener('change', () => { if (this.busy) return; r.day = day.value; this.clearPlan(); });
+      this.drawStagePicker(line, r);
     });
     const add = this.track(body.createEl('button', { text: '＋ 添加一行', cls: 'df-add add' }));
     add.addEventListener('click', () => { if (this.busy) return; this.rows.push({ dealId: '', type: '进展', text: '', day: this.rows.at(-1)?.day ?? this.week }); this.plan = null; this.rev++; this.draw(''); });
@@ -132,6 +142,7 @@ export class ReportModal extends Modal {
       const p = body.createDiv({ cls: 'df-msg df-plan deal-flow-plan', attr: STATUS_ATTR });
       this.planEl = p;
       p.createDiv({ text: `将新增 ${this.plan.add.length} 条事件(每条一篇事件笔记,编号在保存时生成),并写入周报:${this.plan.files.join('、')}` });
+      if (this.plan.changes?.length) p.createDiv({ cls: 'plan-changes', text: `并更新跟进的阶段:${this.plan.changes.join(';')}(这些决策事件写入后不可删除,只能用新事件更正)` });
     }
     const foot = contentEl.createDiv({ cls: 'df-foot' });
     foot.createEl('span', { cls: 'df-status df-hint', text: '保存前先预览:不点保存不会写任何文件' });
@@ -161,7 +172,43 @@ export class ReportModal extends Modal {
     sel.addEventListener('change', () => {
       if (this.busy) return;
       if (sel.value === '') delete r.engagementId; else r.engagementId = sel.value;
-      this.clearPlan();
+      this.clearStage(r); // 阶段选项取决于所选跟进的当前阶段:换了跟进就清掉
+      this.plan = null; this.rev++; this.draw('');
+    });
+  }
+
+  private clearStage(r: Row): void { delete r.stage; this.stageChoices.delete(r); }
+
+  /**
+   * 决策可附阶段变化(WEEK-05):只在类型为「决策」且这一行已落到一条进行中的跟进时出现。
+   * 选项只列合法的(推进只有下一步),回退与结局显示原因框(回退、放弃必填)。真正的校验仍在保存/预览时由核心再查一遍。
+   */
+  private drawStagePicker(line: HTMLElement, r: Row): void {
+    if (r.type !== '决策' || r.dealId === '') return;
+    const a = resolveEngagement(this.engagements, r);
+    if ('problem' in a) { line.createDiv({ cls: 'df-note stage-note', text: '先选跟进,才能附阶段变化' }); return; }
+    if (a.id === null) return; // 仅项目 / 没有跟进:不提供阶段变化(阶段变化必须指向一条跟进)
+    const e = this.engagements.find(x => x.id === a.id);
+    if (!e) return;
+    const options = stageOptions(e);
+    if (options.length === 0) { line.createDiv({ cls: 'df-note stage-note', text: '这条跟进已有结局,不能再改阶段' }); return; }
+    const bar = line.createDiv({ cls: 'df-row-stage' });
+    const sel = this.track(bar.createEl('select', { cls: 'stage-choice', attr: { 'aria-label': '阶段变化' } }));
+    sel.createEl('option', { text: '无阶段变化', value: '' });
+    for (const o of options) sel.createEl('option', { text: o.label, value: o.value });
+    sel.value = this.stageChoices.get(r) ?? '';
+    const chosen = options.find(o => o.value === sel.value);
+    if (chosen?.needsReason) {
+      const reason = this.track(bar.createEl('input', { type: 'text', cls: 'stage-reason', placeholder: chosen.reasonRequired ? '必填:回退原因 / 放弃原因' : '选填:原因', attr: { 'aria-label': '原因' } }));
+      reason.value = r.stage?.reason ?? '';
+      reason.addEventListener('input', () => { if (this.busy) return; r.stage = parseStageChoice(sel.value, reason.value) ?? undefined; this.clearPlan(); });
+    }
+    sel.addEventListener('change', () => {
+      if (this.busy) return;
+      this.stageChoices.set(r, sel.value);
+      const input = parseStageChoice(sel.value, '');
+      if (input === null) this.clearStage(r); else r.stage = input;
+      this.plan = null; this.rev++; this.draw('');
     });
   }
 
