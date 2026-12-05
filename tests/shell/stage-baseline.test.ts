@@ -5,7 +5,7 @@ import { makeFakeApp } from '../fakes/fake-app';
 import { BaselineModal } from '../../src/shell/BaselineModal';
 import { acceptStageBaseline, saveStageDecision } from '../../src/shell/actions';
 import { JOURNAL_PATH } from '../../src/shell/journal';
-import { baselineCandidates, findStageViolations, type BaselineCandidate } from '../../src/core/stages';
+import { baselineCandidates, candidateKey, findStageViolations, type BaselineCandidate } from '../../src/core/stages';
 import { parseFrontmatter } from '../../src/core/frontmatter';
 
 beforeEach(() => { Notice.reset(); Modal.instances.length = 0; });
@@ -19,7 +19,7 @@ const snapshot = (f: ReturnType<typeof makeFakeApp>) => new Map(f.store);
 /** 与界面一样:弹窗里看到的候选(此刻的快照),再按 ID 取出用户选的 */
 const shown = (f: ReturnType<typeof makeFakeApp>, ...ids: string[]): BaselineCandidate[] => {
   const all = baselineCandidates(new Map(f.store));
-  return ids.map(id => all.find(c => c.engagement.id === id) ?? ({ engagement: { id, dealId: 'd-?', fund: '', stage: null, outcome: null, started: '', path: `跟进/${id}.md` }, label: '', problem: '', absorbedEventIds: [] }));
+  return ids.map(id => all.find(c => c.engagement.id === id) ?? ({ engagement: { id, dealId: 'd-?', fund: '', stage: null, outcome: null, started: '', path: `跟进/${id}.md` }, label: '', problem: '', absorbedEventIds: [], dealId: '', dropReason: null, baseline: null, baselineEvents: null }));
 };
 
 describe('acceptStageBaseline', () => {
@@ -105,6 +105,68 @@ describe('what was shown is what gets confirmed (audit high #1)', () => {
   });
 });
 
+describe('the snapshot covers everything that decides what gets written (audit round 2)', () => {
+  const evNote = (id: string, engId = 'eng-a', extra = 'stage_from: 线索\nstage_to: 初聊\n') => [`事件/${id}.md`, `---\nevent_id: ${id}\ndeal_id: d-1\nengagement_id: ${engId}\ntype: 决策\nweek: 2026-11-30\nday: 2026-12-03\nauthor: 作者甲\n${extra}---\n决策\n`] as const;
+  it('re-binding the engagement to another (valid) project after the dialog opened cancels the batch', async () => {
+    const fake = makeFakeApp(legacy());
+    const seen = shown(fake, 'eng-a');
+    fake.store.set('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace('deal_id: d-1', 'deal_id: d-2'));
+    const before = snapshot(fake);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('打开弹窗之后变了');
+    expect(snapshot(fake)).toEqual(before);
+  });
+  it('the key does not collide when fields contain separators: ["ev-a,ev-b"] vs ["ev-a","ev-b"], and "|" across fields', () => {
+    const base = baselineCandidates(new Map(Object.entries(legacy())))[0]!;
+    const k = (o: Partial<BaselineCandidate>) => candidateKey({ ...base, ...o });
+    expect(k({ absorbedEventIds: ['ev-a,ev-b'] })).not.toBe(k({ absorbedEventIds: ['ev-a', 'ev-b'] }));
+    expect(k({ absorbedEventIds: ['投决|ev-x'], engagement: { ...base.engagement, id: 'eng-a', stage: '尽调' } }))
+      .not.toBe(k({ absorbedEventIds: ['ev-x'], engagement: { ...base.engagement, id: 'eng-a|尽调', stage: '投决' } }));
+  });
+  it('two decision events sharing one id make the engagement unacceptable (the "absorbed" list would be ambiguous)', () => {
+    const v = new Map(Object.entries(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), evNote('ev-1'), ['事件/ev-1-copy.md', evNote('ev-1')[1]]])));
+    const r = findStageViolations(v);
+    expect(r.find(x => x.engagementId === 'eng-a')!.baselinable).toBe(false);
+    expect(baselineCandidates(v)).toEqual([]);
+  });
+  it('a second event appearing after the dialog opened (even with a duplicate id) cancels instead of being silently absorbed', async () => {
+    const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), evNote('ev-1')]));
+    const seen = shown(fake, 'eng-a');
+    fake.store.set('事件/ev-1-copy.md', evNote('ev-1')[1]);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow();
+    expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data).not.toHaveProperty('stage_baseline');
+  });
+  it('the write-time guard also pins the engagement id, the project, the drop reason and the old baseline', async () => {
+    // 锁内重算与真正写入之间(重读那一刻)被换成「同阶段、同结局但另一条跟进」:写前守卫仍然拦住
+    const fake = makeFakeApp(legacy());
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.read;
+    let n = 0;
+    fake.app.vault.read = async f => {
+      const v = await orig(f);
+      return f.path === '跟进/eng-a.md' && ++n === 2 ? v.replace('engagement_id: eng-a', 'engagement_id: eng-zzz') : v;
+    };
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow(/被改动过.*engagement_id/);
+  });
+  it('an existing baseline that changed after the dialog opened (it is about to be overwritten) cancels', async () => {
+    const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), ['跟进/eng-a.md', '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 尽调\noutcome:\nstage_baseline: 初聊\n---\n']]));
+    const seen = shown(fake, 'eng-a');
+    fake.store.set('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace('stage_baseline: 初聊', 'stage_baseline: 深入'));
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('打开弹窗之后变了');
+  });
+  it('a 放弃 whose drop reason changed after the dialog opened cancels', async () => {
+    const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), ['跟进/eng-a.md', '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage:\noutcome: 放弃\ndrop_reason: 原来的原因\n---\n']]));
+    const seen = shown(fake, 'eng-a');
+    fake.store.set('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace('原来的原因', '换了的原因'));
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('打开弹窗之后变了');
+  });
+  it('the same note chosen twice in a different letter case is refused', async () => {
+    const fake = makeFakeApp(legacy());
+    const [a] = shown(fake, 'eng-a');
+    const upper = { ...a!, engagement: { ...a!.engagement, path: a!.engagement.path.toUpperCase() } };
+    await expect(acceptStageBaseline(fake.app as never, [a!, upper])).rejects.toThrow();
+  });
+});
+
 describe('duplicate engagement ids cannot lend their eligibility to another note (audit high #2)', () => {
   it('both notes are reported as unacceptable, and nothing can be baselined', async () => {
     const dup = Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), ['跟进/另一篇.md', eng('eng-a', 'd-1', '尽调')[1]]]);
@@ -115,9 +177,13 @@ describe('duplicate engagement ids cannot lend their eligibility to another note
     expect(r[0]!.problems.join()).toContain('重复');
     expect(baselineCandidates(v)).toEqual([]);
   });
-  it('eligibility is bound to the note path: a clean note sharing an id with an acceptable one is not offered', () => {
-    const v = new Map(Object.entries(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调')])));
-    expect(baselineCandidates(v).map(c => c.engagement.path)).toEqual(['跟进/eng-a.md']);
+  it('a duplicate that appears after the dialog opened cancels the confirmation (nothing is written to either note)', async () => {
+    const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调')]));
+    const seen = shown(fake, 'eng-a');
+    fake.store.set('跟进/另一篇.md', fake.store.get('跟进/eng-a.md')!.replace('stage: 尽调', 'stage: 线索')); // 同 ID、本来一致的另一篇
+    const before = snapshot(fake);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow();
+    expect(snapshot(fake)).toEqual(before);
   });
 });
 
@@ -138,9 +204,10 @@ describe('the baseline fields themselves are validated (audit medium #2, #3)', (
     expect(r[0]!.baselinable).toBe(false);
   });
   it('a leftover absorbed-events list does not hide new events when there is no valid baseline', () => {
-    const base = '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 深入\noutcome:\nstage_baseline_events: [ev-9]\n---\n';
+    const base = '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 线索\noutcome:\nstage_baseline_events: [ev-9]\n---\n';
     const v = new Map(Object.entries(Object.fromEntries([deal('d-1', '示例项目甲'), ['跟进/eng-a.md', base], ['事件/ev-9.md', '---\nevent_id: ev-9\ndeal_id: d-1\nengagement_id: eng-a\ntype: 决策\nday: 2026-12-03\nstage_from: 线索\nstage_to: 初聊\n---\n']])));
-    expect(findStageViolations(v)).toHaveLength(1); // 事件 ev-9 没被吸收(没有有效起点),所以仍参与核对:线索→初聊 走不到「深入」
+    // 现状是「线索」。若 ev-9 被错误地当成「已吸收」而忽略,就没有任何事件,现状=起点,会误放行;正确做法是它仍参与核对:线索→初聊 之后走不回「线索」
+    expect(findStageViolations(v)).toHaveLength(1);
   });
   it('every confirmation writes the complete absorbed list, including an empty one (stale entries cannot survive)', async () => {
     const stale = '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 尽调\noutcome:\nstage_baseline: 初聊\nstage_baseline_events: [ev-old]\n---\n';

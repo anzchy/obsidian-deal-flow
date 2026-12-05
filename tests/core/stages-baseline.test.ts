@@ -13,7 +13,7 @@ const vault = (...es: Array<readonly [string, string]>) => new Map<string, strin
 const rng = () => { let i = 0; return () => String(50000000 + i++); };
 const apply = (v: Map<string, string>, id: string): void => {
   const c = baselineCandidates(v).find(x => x.engagement.id === id)!; // 与界面一样:先看候选,再按候选记
-  v.set(c.engagement.path, applyNoteEdit(v.get(c.engagement.path)!, baselineEdit(c.engagement, c.absorbedEventIds)));
+  v.set(c.engagement.path, applyNoteEdit(v.get(c.engagement.path)!, baselineEdit(c)));
 };
 
 describe('stage_baseline: accepting the current state as the starting point', () => {
@@ -125,10 +125,11 @@ describe('stage_baseline: accepting the current state as the starting point', ()
 
   it('a baseline of the wrong state does not excuse the real one (guarded: it records exactly what was seen)', () => {
     const v = vault(eng('eng-a', 'd-1', { stage: '尽调' }));
-    const e = listEngagements(v)[0]!;
-    const edit = baselineEdit(e);
-    v.set(e.path, v.get(e.path)!.replace('stage: 尽调', 'stage: 投决')); // 记录之前被别处改了
-    expect(() => applyNoteEdit(v.get(e.path)!, edit)).toThrow(/被改动过/);
+    const c = baselineCandidates(v)[0]!;
+    const edit = baselineEdit(c);
+    const path = c.engagement.path;
+    v.set(path, v.get(path)!.replace('stage: 尽调', 'stage: 投决')); // 记录之前被别处改了
+    expect(() => applyNoteEdit(v.get(path)!, edit)).toThrow(/被改动过/);
   });
 
   it('a fresh 线索 engagement and one explained by its events are not candidates', () => {

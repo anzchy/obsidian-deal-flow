@@ -212,6 +212,10 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
     const start = baseOk ? rawBase! : '线索'; // 用户确认过的起点,没有就是新建时的「线索」
     if (dupIds.has(data.engagement_id)) p.push(`跟进 ID「${data.engagement_id}」在多篇笔记里重复,无法确定记录属于哪一篇`);
     if (typeof data.deal_id !== 'string' || data.deal_id.trim() === '') p.push('缺少项目 ID');
+    { // 同一条跟进下有两条决策事件共用一个 ID:无法确定「已吸收」指的是哪一条,不允许确认
+      const ids = (events.get(data.engagement_id) ?? []).map(e => e.id);
+      if (new Set(ids).size !== ids.length) p.push('这条跟进的决策事件里有重复的事件 ID,无法确定哪些属于起点之前');
+    }
     if (s !== null && o !== null) p.push(`同时有阶段「${s}」和结局「${o}」(二者互斥)`);
     if (s === null && o === null) p.push('既没有阶段也没有结局');
     if (s !== null && stageIndex(s) === -1) p.push(`阶段「${s}」不在 ${STAGES.join('、')} 里`);
@@ -260,21 +264,37 @@ function chainReaches(hist: ReadonlyArray<{ from: string | null; to: string }>, 
  * (它们描述的是起点之前的历史,之后的检查不再计入;事件没有可靠的先后顺序,所以不能按时间切)。
  * 守卫保证写的是用户看到的那个状态。不产生事件,不影响「最近一次」「超期未动」。
  */
-export function baselineEdit(e: Pick<Engagement, 'path' | 'stage' | 'outcome'>, absorbedEventIds: readonly string[] = []): NoteEdit {
+export function baselineEdit(c: BaselineCandidate): NoteEdit {
+  const e = c.engagement;
   return {
     path: e.path,
-    guards: [{ key: 'stage', equals: e.stage }, { key: 'outcome', equals: e.outcome }],
+    // 写前守卫覆盖:这是哪一条跟进(ID)、属于哪个项目、现在的阶段/结局/放弃原因、以及将被覆盖的旧起点——任何一项变了就取消
+    guards: [
+      { key: 'engagement_id', equals: e.id }, { key: 'deal_id', equals: c.dealId },
+      { key: 'stage', equals: e.stage }, { key: 'outcome', equals: e.outcome },
+      { key: 'drop_reason', equals: c.dropReason }, { key: 'stage_baseline', equals: c.baseline },
+    ],
     patches: [
       { key: 'stage_baseline', value: stateLabel(e.stage, e.outcome) },
-      { key: 'stage_baseline_events', value: [...absorbedEventIds] }, // 每次确认都写出完整列表(含空列表),旧的残留不能保留
+      { key: 'stage_baseline_events', value: [...c.absorbedEventIds] }, // 每次确认都写出完整列表(含空列表),旧的残留不能保留
     ],
   };
 }
 
-export interface BaselineCandidate { engagement: Engagement; label: string; problem: string; /** 记作起点时一并吸收的现有决策事件 ID */ absorbedEventIds: string[] }
+export interface BaselineCandidate {
+  engagement: Engagement; label: string; problem: string;
+  /** 记作起点时一并吸收的现有决策事件 ID(没有重复,已排序) */ absorbedEventIds: string[];
+  /** 下面三项是弹窗打开时看到的值,用于锁内核对与写前守卫:项目归属、放弃原因、将被覆盖的旧起点与旧吸收列表 */
+  dealId: string; dropReason: string | null; baseline: string | null; baselineEvents: string[] | null;
+}
 
-/** 用户在弹窗里看到的那一份:提交时用它在锁内逐项核对,任何一项变了就整批取消 */
-export const candidateKey = (c: BaselineCandidate): string => [c.engagement.path, c.engagement.id, stateLabel(c.engagement.stage, c.engagement.outcome), c.absorbedEventIds.join(',')].join('|');
+/**
+ * 用户在弹窗里看到的那一份,写成结构化的数据再序列化(不用分隔符拼接,不会因为字段里含分隔符而碰撞):
+ * 提交时在锁内逐项核对,任何一项变了就整批取消。
+ */
+export const candidateKey = (c: BaselineCandidate): string => JSON.stringify([
+  c.engagement.path, c.engagement.id, c.dealId, c.engagement.stage, c.engagement.outcome, c.dropReason, c.baseline, c.baselineEvents, c.absorbedEventIds,
+]);
 
 /** 可以记作起点的跟进:被一致性检查报出、且只是缺事件记录的(数据本身非法的不在其中,不能靠它掩盖)。 */
 export function baselineCandidates(vault: VaultFiles): BaselineCandidate[] {
@@ -284,10 +304,18 @@ export function baselineCandidates(vault: VaultFiles): BaselineCandidate[] {
   const es = listEngagements(vault);
   const dl = dealSuggestionLabels(deals, es);
   const events = lockedEvents(vault);
-  return es.filter(e => bad.has(e.path)).map(engagement => ({
+  const raw = (path: string): Record<string, unknown> => parseFrontmatter(vault.get(path) ?? '').data;
+  return es.filter(e => bad.has(e.path)).map(engagement => {
+    const d = raw(engagement.path);
+    const list = Array.isArray(d.stage_baseline_events) ? d.stage_baseline_events.filter((x): x is string => typeof x === 'string') : null;
+    return {
     engagement,
-    absorbedEventIds: [...new Set([...(events.get(engagement.id) ?? []).map(x => x.id)])].sort(),
+    dealId: engagement.dealId,
+    dropReason: strOf(d.drop_reason),
+    baseline: strOf(d.stage_baseline),
+    baselineEvents: list,
+    absorbedEventIds: (events.get(engagement.id) ?? []).map(x => x.id).sort(), // 重复 ID 的跟进不会走到这里(它们不可确认)
     label: `${dl[engagement.dealId] ?? engagement.dealId} · ${engagement.fund} · 当前「${engagement.outcome ?? engagement.stage ?? '?'}」${engagement.started ? ` · ${engagement.started}` : ''} · ${engagement.id.replace(/^eng-/, '')}`,
     problem: bad.get(engagement.path)!.problems[0]!,
-  })).sort((a, b) => a.label.localeCompare(b.label));
+    }; }).sort((a, b) => a.label.localeCompare(b.label));
 }

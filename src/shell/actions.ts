@@ -123,9 +123,9 @@ export async function acceptStageBaseline(app: App, shown: readonly BaselineCand
       const c = now.get(s.engagement.path);
       if (!c) throw new Error('有跟进现在不需要记作起点,或它的数据本身有问题(请先用「检查跟进数据」看原因),已取消。');
       if (candidateKey(c) !== candidateKey(s)) throw new Error(`「${s.engagement.path}」在你打开弹窗之后变了(现在是「${c.engagement.outcome ?? c.engagement.stage}」,你看到的是「${s.engagement.outcome ?? s.engagement.stage}」),为避免确认你没看到的状态,已取消。请重新打开后再确认。`);
-      return baselineEdit(c.engagement, c.absorbedEventIds);
+      return baselineEdit(c);
     });
-    if (new Set(edits.map(e => e.path)).size !== edits.length) throw new Error('选中的跟进里有重复,已取消。');
+    if (new Set(edits.map(e => e.path.toLowerCase())).size !== edits.length) throw new Error('选中的跟进里有重复,已取消。');
     await writeAtomicallyUnlocked(app, [], edits);
     return edits.length;
   });
