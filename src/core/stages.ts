@@ -1,6 +1,6 @@
 import { parseFrontmatter, setFrontmatterKey, type Frontmatter, type Value } from './frontmatter';
 import { FOLDERS } from './paths';
-import { summarize, type Engagement, type FieldPatch } from './engagements';
+import { listEngagements, summarize, type Engagement, type FieldPatch } from './engagements';
 import { dealSuggestionLabels, listDeals, type Deal } from './deals';
 import type { VaultFiles } from './bases';
 
@@ -154,7 +154,29 @@ export function stageChangeEdits(all: readonly Engagement[], e: Engagement, c: S
 
 // ───── 一致性检查:发现绕过校验的手工改动 ─────
 
-export interface StageViolation { engagementId: string; path: string; problems: string[] }
+/** baselinable:问题只是「事件历史解释不了当前状态」(可以由用户确认现状作为起点);数据本身非法(互斥、未知取值、项目不存在…)时为 false */
+export interface StageViolation { engagementId: string; path: string; problems: string[]; baselinable: boolean }
+
+/** 状态的统一写法:进行中是阶段名,有结局是「结局:X」。`stage_baseline` 也用这种写法。 */
+export const stateLabel = (stage: string | null, outcome: string | null): string => (outcome !== null ? `结局:${outcome}` : stage ?? '');
+const validState = (s: string): boolean => stageIndex(s) !== -1 || (s.startsWith('结局:') && isOutcome(s.slice(3)));
+
+const strOf = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
+
+/** 每条跟进的决策事件(带阶段变化或结局的):每条是图上的一条边,从 stage_from 到(stage_to 或「结局:X」)。 */
+function lockedEvents(vault: VaultFiles): Map<string, Array<{ id: string; from: string | null; to: string }>> {
+  const events = new Map<string, Array<{ id: string; from: string | null; to: string }>>();
+  for (const [path, content] of vault) {
+    if (!path.startsWith(`${FOLDERS.events}/`) || !path.endsWith('.md')) continue;
+    const { data } = parseFrontmatter(content);
+    if (!isLockedEvent(data) || typeof data.engagement_id !== 'string' || data.engagement_id === '') continue;
+    const list = events.get(data.engagement_id) ?? [];
+    const outcome = strOf(data.outcome);
+    list.push({ id: strOf(data.event_id) ?? path, from: strOf(data.stage_from), to: outcome !== null ? `结局:${outcome}` : strOf(data.stage_to)! });
+    events.set(data.engagement_id, list);
+  }
+  return events;
+}
 
 /**
  * 检查每条跟进:阶段与结局互斥、取值合法、放弃有原因,并且当前状态能被它的决策事件历史解释:
@@ -163,17 +185,7 @@ export interface StageViolation { engagementId: string; path: string; problems: 
  */
 export function findStageViolations(vault: VaultFiles): StageViolation[] {
   // 每条决策事件是图上的一条边:从 stage_from 到(stage_to 或「结局:X」)。
-  const events = new Map<string, Array<{ from: string | null; to: string }>>();
-  for (const [path, content] of vault) {
-    if (!path.startsWith(`${FOLDERS.events}/`) || !path.endsWith('.md')) continue;
-    const { data } = parseFrontmatter(content);
-    if (!isLockedEvent(data) || typeof data.engagement_id !== 'string' || data.engagement_id === '') continue;
-    const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
-    const list = events.get(data.engagement_id) ?? [];
-    const out_ = str(data.outcome);
-    list.push({ from: str(data.stage_from), to: out_ !== null ? `结局:${out_}` : str(data.stage_to)! });
-    events.set(data.engagement_id, list);
-  }
+  const events = lockedEvents(vault);
   const out: StageViolation[] = [];
   const dealIds = new Set(listDeals(vault).map(d => d.id));
   for (const [path, content] of vault) {
@@ -184,38 +196,81 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
     const o = typeof data.outcome === 'string' && data.outcome.trim() !== '' ? data.outcome : null;
     const drop = typeof data.drop_reason === 'string' ? data.drop_reason.trim() : '';
     const p: string[] = [];
+    const rawBase = typeof data.stage_baseline === 'string' && data.stage_baseline.trim() !== '' ? data.stage_baseline.trim() : null;
+    if (rawBase !== null && !validState(rawBase)) p.push(`起点记录「${rawBase}」无效`);
+    const start = rawBase !== null && validState(rawBase) ? rawBase : '线索'; // 用户确认过的起点,没有就是新建时的「线索」
     if (s !== null && o !== null) p.push(`同时有阶段「${s}」和结局「${o}」(二者互斥)`);
     if (s === null && o === null) p.push('既没有阶段也没有结局');
     if (s !== null && stageIndex(s) === -1) p.push(`阶段「${s}」不在 ${STAGES.join('、')} 里`);
     if (o !== null && !isOutcome(o)) p.push(`结局「${o}」不在 ${OUTCOMES.join('、')} 里`);
     if (o === '放弃' && drop === '') p.push('放弃但没有放弃原因');
     if (typeof data.deal_id === 'string' && !dealIds.has(data.deal_id)) p.push('指向的项目不存在');
-    const hist = events.get(data.engagement_id) ?? [];
+    // 记作起点时已经吸收的旧事件不再参与:起点之前的历史,就是用户确认过的那个状态
+    const absorbed = new Set(Array.isArray(data.stage_baseline_events) ? data.stage_baseline_events.filter((x): x is string => typeof x === 'string') : []);
+    const hist = (events.get(data.engagement_id) ?? []).filter(e => !absorbed.has(e.id));
+    let baselinable = false;
     if (p.length === 0) {
-      const now = o !== null ? `结局:${o}` : s!;
+      const now = stateLabel(s, o);
       if (hist.length === 0) {
-        if (now !== '线索') p.push(`当前是「${o ?? s}」,但没有任何记录这次变化的决策事件`);
-      } else if (!chainReaches(hist, now)) {
+        if (now !== start) { p.push(`当前是「${o ?? s}」,但没有任何记录这次变化的决策事件`); baselinable = true; }
+      } else if (!chainReaches(hist, start, now)) {
         p.push(`当前是「${o ?? s}」,但决策事件记录的变化链走不到这个状态(可能有事件被删除,或属性被手改过)`);
+        baselinable = true;
       }
     }
-    if (p.length > 0) out.push({ engagementId: data.engagement_id, path, problems: p });
+    if (p.length > 0) out.push({ engagementId: data.engagement_id, path, problems: p, baselinable });
   }
   return out;
 }
 
 /**
- * 事件链能不能从最初的「线索」走到 now:每条事件是一条边(from → to)。周报可以补记本周任意一天,事件日期不能当先后顺序用,
+ * 事件链能不能从起点(新建时的「线索」,或用户确认过的 `stage_baseline`)走到 now:每条事件是一条边(from → to)。周报可以补记本周任意一天,事件日期不能当先后顺序用,
  * 所以不按顺序走,而是看「流守恒」:一条从「线索」出发、到 now 结束的路径,经过的每条边各出一次、进一次,
  * 除起点(净出 1)和终点(净进 1)外每个节点进出相等;起点就是终点时全部相等。插件生成的任何合法操作序列都满足,
  * 手改状态、删事件、结局后复活、手改后再正常推进,都会破坏它。
  * 事件缺少 stage_from(不是插件写的)时无法这样核对,退而只要求 now 是某条事件的结果。
  */
-function chainReaches(hist: ReadonlyArray<{ from: string | null; to: string }>, now: string): boolean {
-  if (hist.some(e => e.from === null)) return hist.some(e => e.to === now);
+function chainReaches(hist: ReadonlyArray<{ from: string | null; to: string }>, start: string, now: string): boolean {
+  if (hist.some(e => e.from === null)) return now === start || hist.some(e => e.to === now);
   const net = new Map<string, number>();
   const bump = (k: string, d: number): void => { net.set(k, (net.get(k) ?? 0) + d); };
   for (const e of hist) { bump(e.from!, -1); bump(e.to, 1); }
-  if (now !== '线索') { bump('线索', 1); bump(now, -1); } // 把期望的起终点补进去,之后每个节点都应为 0
+  if (now !== start) { bump(start, 1); bump(now, -1); } // 把期望的起终点补进去,之后每个节点都应为 0
   return [...net.values()].every(v => v === 0);
+}
+
+// ───── 把现状记作起点(处理以前手工改过阶段、没有事件记录的老数据) ─────
+
+/**
+ * 记作起点:在跟进笔记上写 `stage_baseline`(状态的统一写法),并把此刻已有的决策事件 ID 记进 `stage_baseline_events`
+ * (它们描述的是起点之前的历史,之后的检查不再计入;事件没有可靠的先后顺序,所以不能按时间切)。
+ * 守卫保证写的是用户看到的那个状态。不产生事件,不影响「最近一次」「超期未动」。
+ */
+export function baselineEdit(e: Pick<Engagement, 'path' | 'stage' | 'outcome'>, absorbedEventIds: readonly string[] = []): NoteEdit {
+  return {
+    path: e.path,
+    guards: [{ key: 'stage', equals: e.stage }, { key: 'outcome', equals: e.outcome }],
+    patches: [
+      { key: 'stage_baseline', value: stateLabel(e.stage, e.outcome) },
+      ...(absorbedEventIds.length > 0 ? [{ key: 'stage_baseline_events', value: [...absorbedEventIds] }] : []),
+    ],
+  };
+}
+
+export interface BaselineCandidate { engagement: Engagement; label: string; problem: string; /** 记作起点时一并吸收的现有决策事件 ID */ absorbedEventIds: string[] }
+
+/** 可以记作起点的跟进:被一致性检查报出、且只是缺事件记录的(数据本身非法的不在其中,不能靠它掩盖)。 */
+export function baselineCandidates(vault: VaultFiles): BaselineCandidate[] {
+  const bad = new Map(findStageViolations(vault).filter(v => v.baselinable).map(v => [v.engagementId, v]));
+  if (bad.size === 0) return [];
+  const deals = listDeals(vault);
+  const es = listEngagements(vault);
+  const dl = dealSuggestionLabels(deals, es);
+  const events = lockedEvents(vault);
+  return es.filter(e => bad.has(e.id)).map(engagement => ({
+    engagement,
+    absorbedEventIds: [...new Set([...(events.get(engagement.id) ?? []).map(x => x.id)])].sort(),
+    label: `${dl[engagement.dealId] ?? engagement.dealId} · ${engagement.fund} · 当前「${engagement.outcome ?? engagement.stage ?? '?'}」${engagement.started ? ` · ${engagement.started}` : ''} · ${engagement.id.replace(/^eng-/, '')}`,
+    problem: bad.get(engagement.id)!.problems[0]!,
+  })).sort((a, b) => a.label.localeCompare(b.label));
 }

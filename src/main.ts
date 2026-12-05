@@ -4,9 +4,10 @@ import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
 import { BASE_SPECS, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
-import { readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, updateBaseWithBackup } from './shell/actions';
+import { readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
 import { StageChangeModal } from './shell/StageChangeModal';
-import { findStageViolations, type StageViolation } from './core/stages';
+import { BaselineModal } from './shell/BaselineModal';
+import { baselineCandidates, findStageViolations, type StageViolation } from './core/stages';
 import { BaseUpdateModal } from './shell/BaseUpdateModal';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
@@ -177,6 +178,18 @@ export default class DealFlowPlugin extends Plugin {
         new Notice(v.length === 0 ? '跟进数据一致:每条跟进的阶段与结局都能由决策事件解释。' : describeViolations(v, 8), v.length === 0 ? 5000 : 15000);
       }),
     });
+    this.addCommand({
+      id: 'accept-baseline',
+      name: '把跟进的当前状态记作起点',
+      callback: () => reportErrors(async () => {
+        const items = baselineCandidates(await readVaultFiles(this.app, true));
+        new BaselineModal(this.app, items, async ids => {
+          // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开。
+          const n = await acceptStageBaseline(this.app, ids);
+          new Notice(`已把 ${n} 条跟进的当前状态记作起点。`);
+        }).open();
+      }),
+    });
     this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openLedger(this.app)) });
 
     this.app.workspace.onLayoutReady(() => {
@@ -227,5 +240,6 @@ export default class DealFlowPlugin extends Plugin {
 function describeViolations(v: readonly StageViolation[], max: number): string {
   const lines = v.slice(0, max).map(x => `· ${x.path}:${x.problems.join(';')}`);
   const more = v.length > max ? [`……还有 ${v.length - max} 条`] : [];
-  return [`有 ${v.length} 条跟进的阶段与记录对不上(可能是在 Obsidian 里直接改了属性):`, ...lines, ...more, '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。'].join('\n');
+  const tail = v.some(x => x.baselinable) ? '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。这些状态如果本来就对(比如以前手工改过),用「把跟进的当前状态记作起点」确认。' : '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。';
+  return [`有 ${v.length} 条跟进的阶段与记录对不上(可能是在 Obsidian 里直接改了属性):`, ...lines, ...more, tail].join('\n');
 }

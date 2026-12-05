@@ -7,6 +7,7 @@ import { ensureFundsFile } from '../core/funds';
 import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
+import { baselineCandidates, baselineEdit } from '../core/stages';
 import { buildSave, buildStageDecision, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
 import { runReportSave, writeAtomicallyUnlocked } from './journal';
 import { applyWrites, asFile, modifyNote, readVaultFiles } from './vault-port';
@@ -106,6 +107,24 @@ export async function saveStageDecision(app: App, input: StageDecisionInput, ran
     const { writes, edits, summary } = buildStageDecision(files, input, random);
     await writeAtomicallyUnlocked(app, writes, edits);
     return summary;
+  });
+}
+
+/**
+ * 把这些跟进的当前状态记作起点(只给被一致性检查报出、且只是缺事件记录的跟进)。一次写入全有或全无,与周报保存共用同一把锁。
+ * 返回记了几条。数据本身有问题的(互斥、未知取值、项目不存在…)或现在已经一致的,会被拒绝并说明。
+ */
+export async function acceptStageBaseline(app: App, ids: readonly string[]): Promise<number> {
+  return runReportSave(async () => {
+    if (ids.length === 0) throw new Error('没有选中任何跟进。');
+    const candidates = new Map(baselineCandidates(await readVaultFiles(app, true)).map(c => [c.engagement.id, c]));
+    const edits = ids.map(id => {
+      const c = candidates.get(id);
+      if (!c) throw new Error('有跟进现在不需要记作起点,或它的数据本身有问题(请先用「检查跟进数据」看原因),已取消。');
+      return baselineEdit(c.engagement, c.absorbedEventIds);
+    });
+    await writeAtomicallyUnlocked(app, [], edits);
+    return edits.length;
   });
 }
 
