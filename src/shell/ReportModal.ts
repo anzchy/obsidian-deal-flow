@@ -1,5 +1,5 @@
 import { Modal, Notice, type App } from 'obsidian';
-import { dealLabels, type Deal } from '../core/deals';
+import { dealSuggestionLabels, suggestDeals, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
 import { EVENT_TYPES, PROJECT_ONLY, type EventType, type Row, type SavePlan } from '../core/reports';
 import { addDays, isoWeekKey } from '../core/weeks';
@@ -23,6 +23,8 @@ export class ReportModal extends Modal {
   private rev = 0;
   private planEl: HTMLElement | null = null;
   private controls: Control[] = [];
+  /** 每一行「公司」筛选框里的文字(只是界面状态,不是草稿内容,改它不会让预览失效) */
+  private filters = new WeakMap<Row, string>();
   private saveBtn: HTMLButtonElement | null = null;
   /** 忙碌的原因:只有保存时主按钮才写「保存中…」,预览时保持原样 */
   private busyKind: 'preview' | 'save' | null = null;
@@ -67,21 +69,47 @@ export class ReportModal extends Modal {
     const who = this.track(field.createEl('input', { type: 'text', cls: 'author', placeholder: '你的名字' }));
     who.value = this.author;
     who.addEventListener('input', () => { if (this.busy) return; this.author = who.value; this.clearPlan(); });
-    const labels = dealLabels(this.deals);
+    const labels = dealSuggestionLabels(this.deals, this.engagements);
     const table = body.createDiv({ cls: 'df-rows deal-flow-rows' });
     this.rows.forEach((r, i) => {
       const line = table.createDiv({ cls: 'df-row deal-flow-row' });
       const top = line.createDiv({ cls: 'df-row-top' });
       const bot = line.createDiv({ cls: 'df-row-bot' });
+      const find = this.track(top.createEl('input', { type: 'text', cls: 'deal-filter', placeholder: '输入名字或别名…', attr: { 'aria-label': '按名字或别名筛选公司' } }));
+      find.value = this.filters.get(r) ?? '';
       const deal = this.track(top.createEl('select', { cls: 'deal', attr: { 'aria-label': '公司' } }));
-      deal.createEl('option', { text: '选择公司…', value: '' });
-      for (const d of this.deals) deal.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
-      deal.value = r.dealId;
-      deal.addEventListener('change', () => {
+      /** 按筛选框重建下拉:列出匹配的项目(别名命中的注明是哪个别名);已选中的项目始终保留,免得筛选把它挤掉 */
+      const fill = (): void => {
+        deal.empty();
+        deal.createEl('option', { text: (this.filters.get(r) ?? '').trim() !== '' ? '选择公司(按输入筛选)…' : '选择公司…', value: '' });
+        const hits = suggestDeals(this.deals, this.filters.get(r) ?? '');
+        const shown = new Set<string>();
+        for (const h of hits) {
+          shown.add(h.deal.id);
+          const base = labels[h.deal.id] ?? h.deal.name;
+          deal.createEl('option', { text: h.via === 'alias' ? `${base}(别名:${h.alias})` : base, value: h.deal.id });
+        }
+        const picked = this.deals.find(d => d.id === r.dealId);
+        if (picked && !shown.has(picked.id)) deal.createEl('option', { text: labels[picked.id] ?? picked.name, value: picked.id });
+        deal.value = r.dealId;
+        if (hits.length === 0 && (this.filters.get(r) ?? '') !== '') hint.setText('没有项目叫这个名字或别名;可先用「新建项目」建一个。'); else hint.setText('');
+      };
+      const hint = line.createDiv({ cls: 'df-note filter-note', attr: STATUS_ATTR });
+      const choose = (id: string): void => {
         if (this.busy) return;
-        r.dealId = deal.value; delete r.engagementId; // 换项目就清掉旧选择,不会带到别家公司的跟进上
+        this.filters.delete(r);
+        r.dealId = id; delete r.engagementId; // 换项目就清掉旧选择,不会带到别家公司的跟进上
         this.plan = null; this.rev++; this.draw('');
+      };
+      find.addEventListener('input', () => { if (this.busy) return; this.filters.set(r, find.value); fill(); });
+      // 回车 = 人明确选了当前第一个匹配项(没有匹配或输入为空时什么都不做;系统从不替人挑)
+      find.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        const first = suggestDeals(this.deals, this.filters.get(r) ?? '')[0];
+        if ((this.filters.get(r) ?? '').trim() !== '' && first) choose(first.deal.id);
       });
+      fill();
+      deal.addEventListener('change', () => choose(deal.value));
       this.drawEngagementPicker(top, r);
       const del = this.track(top.createEl('button', { text: '✕', cls: 'df-iconbtn del', attr: { 'aria-label': '删除这一行', title: '删除这一行' } }));
       del.addEventListener('click', () => { if (this.busy) return; this.rows.splice(i, 1); this.plan = null; this.rev++; this.draw(''); });

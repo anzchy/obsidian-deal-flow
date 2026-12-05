@@ -5,6 +5,7 @@ import { NewDealModal } from '../../src/shell/NewDealModal';
 import { NewEngagementModal } from '../../src/shell/NewEngagementModal';
 import { FolderModal } from '../../src/shell/FolderModal';
 import { BaseUpdateModal } from '../../src/shell/BaseUpdateModal';
+import { DealIdentityModal } from '../../src/shell/DealIdentityModal';
 
 /** UI-06:四个弹窗共用「头 / 体 / 尾」结构与样式作用域类;每个弹窗恰有一个主按钮;取消可关闭;忙碌与失败的处理一致。 */
 const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }];
@@ -19,6 +20,8 @@ const make = {
   deal: () => new NewDealModal({} as never, new Map(), async () => undefined),
   engagement: () => new NewEngagementModal({} as never, deals, ['主基金'], null, async () => undefined),
   folder: () => new FolderModal({} as never, deals, null, () => null, async () => undefined),
+  alias: () => new DealIdentityModal({} as never, 'alias', deals, null, async () => undefined),
+  rename: () => new DealIdentityModal({} as never, 'rename', deals, null, async () => undefined),
 };
 beforeEach(() => Notice.reset());
 
@@ -79,7 +82,7 @@ describe('accessibility hooks', () => {
     const { contentEl } = m as unknown as Opened;
     const row = contentEl.find('div', 'deal-flow-row')!;
     const names = row.all().filter(c => ['select', 'input', 'button'].includes(c.tag)).map(c => c.attrs['aria-label']);
-    expect(names).toEqual(['公司', '删除这一行', '类型', '内容', '日期']);
+    expect(names).toEqual(['按名字或别名筛选公司', '公司', '删除这一行', '类型', '内容', '日期']);
   });
   it('announces errors as alerts and the preview as a polite status', async () => {
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',

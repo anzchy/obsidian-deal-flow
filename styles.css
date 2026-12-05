@@ -124,7 +124,10 @@
 .df-modal .df-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--df-border-subtle); }
 .df-modal .df-row:first-child { border-top: 0; padding-top: 4px; }
 .df-modal .df-row-top, .df-modal .df-row-bot { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.df-modal .df-row-top > .deal-filter { flex: 0 0 132px; width: 132px; min-width: 0; }
 .df-modal .df-row-top > .deal { flex: 1 1 0; min-width: 0; }
+.df-modal .df-row > .filter-note { height: auto; min-height: var(--df-h); white-space: normal; }
+.df-modal .df-row > .filter-note:empty { display: none; }
 .df-modal .df-row-top > .engagement, .df-modal .df-row-top > .df-note { flex: 1 1 0; min-width: 0; }
 .df-modal .df-row-bot > .type { flex: 0 0 88px; width: 88px; }
 .df-modal .df-row-bot > .text { flex: 1 1 auto; min-width: 0; }
