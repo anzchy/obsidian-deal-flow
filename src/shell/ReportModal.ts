@@ -4,6 +4,7 @@ import { attributableEngagements, engagementLabels, type Engagement } from '../c
 import { EVENT_TYPES, PROJECT_ONLY, resolveEngagement, type EventType, type Row, type SavePlan } from '../core/reports';
 import { parseStageChoice, stageOptions } from '../core/stages';
 import { addDays, isoWeekKey } from '../core/weeks';
+import { CommitPendingError } from './journal';
 import { ALERT_ATTR, STATUS_ATTR, dialogCloseOnly, dialogField, styleModal } from './dialog';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
@@ -259,7 +260,7 @@ export class ReportModal extends Modal {
       this.setBusy(false);
       this.plan = null;
       const msg = e instanceof Error ? e.message : String(e);
-      if (this.closed) new Notice(`周报没有保存成功:${msg}`, 10000);
+      if (this.closed) new Notice(`${e instanceof CommitPendingError ? '周报保存的结果待确认' : '周报没有保存成功'}:${msg}`, 10000);
       else this.draw(msg);
     }
   }

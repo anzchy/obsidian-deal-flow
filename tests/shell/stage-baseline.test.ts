@@ -3,8 +3,9 @@ import DealFlowPlugin from '../../src/main';
 import { Modal, Notice, TFile, type Command, type FakeEl } from '../mocks/obsidian';
 import { makeFakeApp } from '../fakes/fake-app';
 import { BaselineModal } from '../../src/shell/BaselineModal';
-import { acceptStageBaseline, saveStageDecision } from '../../src/shell/actions';
-import { JOURNAL_PATH, recoverPending } from '../../src/shell/journal';
+import { acceptStageBaseline, createDealAndOpen, registerFolder, saveStageDecision } from '../../src/shell/actions';
+import { CommitPendingError, JOURNAL_PATH, recoverPending } from '../../src/shell/journal';
+import { WritesPausedError } from '../../src/shell/lock';
 import { isStagePath } from '../../src/shell/vault-port';
 import { baselineCandidates, candidateKey, findStageViolations, type BaselineCandidate } from '../../src/core/stages';
 import { parseFrontmatter } from '../../src/core/frontmatter';
@@ -559,6 +560,65 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     expect(parseFrontmatter(two.store.get('跟进/eng-a.md')!).data).toHaveProperty('stage_baseline');
     expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).toHaveProperty('stage_baseline');
     expect(two.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('while the outcome is unconfirmed (journal kept), every other plugin write is paused — so it cannot touch the same notes — until the restart recovery has finished (audit round 13)', async () => {
+    const two = twoNotes();
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const aBefore = two.store.get('跟进/eng-a.md')!, bBefore = two.store.get('跟进/eng-b.md')!;
+    const orig = two.app.vault.process;
+    two.app.vault.process = async (f, fn) => { if (f.path === JOURNAL_PATH) { breakJournalReads(two); throw new Error('日志写不了'); } return orig(f, fn); };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toBeInstanceOf(CommitPendingError);
+    expect(two.listenerCount()).toBe(0);                                                         // 监听器已解绑,锁也已释放
+    const files = Object.fromEntries(two.store);
+    const port = { assertDirectory: () => undefined };
+    await expect(registerFolder(two.app as never, 'd-1', '/tmp/材料', port as never)).rejects.toBeInstanceOf(WritesPausedError);
+    await expect(createDealAndOpen(two.app as never, { name: '新项目' }, () => '12345678')).rejects.toThrow('所有写入已暂停');
+    await expect(saveStageDecision(two.app as never, { engagementId: 'eng-a', change: { toStage: '立项' }, author: '作者甲', day: '2026-12-03' }, () => '1')).rejects.toThrow('所有写入已暂停');
+    expect(Object.fromEntries(two.store)).toEqual(files);                                         // 暂停期间没有任何写入
+    two.app.vault.process = orig;
+    two.app.vault.read = (async (f: { path: string }) => two.store.get(f.path) ?? '') as typeof two.app.vault.read;
+    await recoverPending(two.app as never, () => undefined);                                      // 「重启」:恢复收尾
+    expect(two.store.get('跟进/eng-a.md')).toBe(aBefore);
+    expect(two.store.get('跟进/eng-b.md')).toBe(bBefore);
+    await expect(registerFolder(two.app as never, 'd-1', '/tmp/材料', port as never)).resolves.toBe('/tmp/材料');  // 恢复之后可以继续写
+  });
+
+  it('a failed rollback that keeps the journal also pauses writes, and its error is the neutral "pending" kind', async () => {
+    const two = twoNotes();
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const orig = two.app.vault.process;
+    let bCalls = 0;
+    two.app.vault.process = async (f, fn) => {
+      if (f.path === JOURNAL_PATH) two.externalWrite('事件/ev-77.md', unrelatedEvent);
+      if (f.path === '跟进/eng-b.md' && ++bCalls === 2) throw new Error('磁盘暂时不可写');
+      return orig(f, fn);
+    };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toBeInstanceOf(CommitPendingError);
+    await expect(createDealAndOpen(two.app as never, { name: '新项目' }, () => '12345678')).rejects.toBeInstanceOf(WritesPausedError);
+  });
+
+  it('a readable journal that is NOT this batch\'s (e.g. "{}") does not count as "pending": the state stays unknown and nothing is rolled back (audit round 13)', async () => {
+    const two = twoNotes();
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const orig = two.app.vault.process;
+    two.app.vault.process = async (f, fn) => { const r = await orig(f, fn); if (f.path === JOURNAL_PATH) { two.store.set(JOURNAL_PATH, '{}'); throw new Error('写入返回前出错'); } return r; };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toBeInstanceOf(CommitPendingError);
+    expect(parseFrontmatter(two.store.get('跟进/eng-a.md')!).data).toHaveProperty('stage_baseline');   // 没有回滚
+    expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).toHaveProperty('stage_baseline');
+  });
+
+  it('a closed dialog reports an unconfirmed outcome neutrally, not as "did not succeed" (audit round 13)', async () => {
+    let fail!: (e: Error) => void;
+    const modal = new BaselineModal({} as never, baselineCandidates(new Map(Object.entries(legacy()))), () => new Promise<void>((_r, rej) => { fail = rej; }));
+    modal.open();
+    const el = (modal as unknown as { contentEl: FakeEl }).contentEl;
+    const sel = el.find('select', 'baseline-choice')!; sel.value = '*'; sel.fire('change');
+    el.find('button', 'submit')!.fire('click');
+    modal.close();
+    fail(new CommitPendingError('提交状态无法确认:已保留'));
+    await tick();
+    expect(Notice.messages).toEqual(['记作起点的结果待确认:提交状态无法确认:已保留']);
   });
 
   it('marker did NOT land, the write threw, and the journal cannot be read back: also unknown — and the restart then restores both notes (audit round 12)', async () => {

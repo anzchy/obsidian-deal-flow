@@ -2,6 +2,7 @@ import { Modal, Notice, type App } from 'obsidian';
 import type { Deal } from '../core/deals';
 import type { Engagement } from '../core/engagements';
 import { parseStageChoice, stageOptions, stageTargetLabels, type StageChangeInput } from '../core/stages';
+import { CommitPendingError } from './journal';
 import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, fieldHint, makeBusy, styleModal } from './dialog';
 
 /**
@@ -81,7 +82,7 @@ export class StageChangeModal extends Modal {
       catch (e) {
         this.busy = false;
         const msg = e instanceof Error ? e.message : String(e);
-        if (this.closed) { new Notice(`阶段没有更改成功:${msg}`, 10000); return; }
+        if (this.closed) { new Notice(`${e instanceof CommitPendingError ? '阶段变更的结果待确认' : '阶段没有更改成功'}:${msg}`, 10000); return; }
         setBusy(false); error.setText(msg);
       }
     };

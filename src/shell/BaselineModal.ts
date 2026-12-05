@@ -1,5 +1,6 @@
 import { Modal, Notice, type App } from 'obsidian';
 import type { BaselineCandidate } from '../core/stages';
+import { CommitPendingError } from './journal';
 import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, fieldHint, makeBusy, styleModal } from './dialog';
 
 const ALL = '*';
@@ -62,7 +63,7 @@ export class BaselineModal extends Modal {
         (e: unknown) => {
           this.busy = false;
           const msg = e instanceof Error ? e.message : String(e);
-          if (this.closed) { new Notice(`没有记作起点:${msg}`, 10000); return; }
+          if (this.closed) { new Notice(`${e instanceof CommitPendingError ? '记作起点的结果待确认' : '没有记作起点'}:${msg}`, 10000); return; }
           setBusy(false); error.setText(msg);
         },
       );

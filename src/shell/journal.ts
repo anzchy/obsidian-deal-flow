@@ -3,7 +3,7 @@ import { FOLDERS } from '../core/paths';
 import type { Write } from '../core/bases';
 import { applyNoteEdit, type NoteEdit } from '../core/stages';
 import { asFile, ensureFolder } from './vault-port';
-import { serialized } from './lock';
+import { blockWrites, serialized, unblockWrites } from './lock';
 
 // 不用点号开头的文件名:Obsidian 的文件索引会忽略隐藏文件,恢复时可能读不到。
 export const JOURNAL_PATH = '设置/保存日志.json';
@@ -12,6 +12,12 @@ const ROLLBACK_ROOTS = [`${FOLDERS.events}/`, `${FOLDERS.reports}/`];
 /** 被修改的笔记:改之前与改之后的完整内容。恢复时只有当前内容仍等于「改之后」才还原成「改之前」,绝不覆盖中断之后用户又改过的内容。 */
 interface Modified { path: string; before: string; after: string }
 interface Journal { created: string[]; modified?: Modified[]; committed?: boolean }
+
+/** 这次保存的结果还没有确认(保存日志已保留,等重启后的恢复收尾)。界面应显示中性的「待确认」,而不是「没有保存成功」。 */
+export class CommitPendingError extends Error {
+  constructor(message: string) { super(message); this.name = 'CommitPendingError'; }
+}
+const PAUSE_REASON = '上一次保存的结果还没有确认(保存日志已保留),为避免改动同一批笔记,所有写入已暂停。请重启 Obsidian,让插件按日志收尾后再继续。'
 
 /** 只允许改跟进与项目笔记(阶段变化只会改这两类);事件/周报仍然只新建、不修改。 */
 const MODIFY_ROOTS = [`${FOLDERS.engagements}/`, `${FOLDERS.deals}/`];
@@ -30,11 +36,17 @@ let recoveringCount = 0;
  * 绝不能当成「未提交」去回滚:万一标记其实已落盘,回滚到一半失败,重启时恢复会读到已提交、只清日志,半批结果就永远留下了。
  * 读两次,仍不明就是不知道。
  */
-async function readMarker(app: App): Promise<'committed' | 'pending' | 'unknown'> {
+async function readMarker(app: App, created: readonly string[], modified: readonly Modified[]): Promise<'committed' | 'pending' | 'unknown'> {
   for (let i = 0; i < 2; i++) {
     const j = findJournal(app);
     if (!j) continue;
-    try { return (JSON.parse(await app.vault.read(j)) as Journal).committed === true ? 'committed' : 'pending'; } catch { /* 再试一次 */ }
+    try {
+      const raw = JSON.parse(await app.vault.read(j)) as Journal;
+      // 必须确实是本批的日志(created 与 modified 的路径一致),不是别的批次或随便一个能解析的 JSON,才能据此判断提交状态
+      const mine = Array.isArray(raw.created) && JSON.stringify(raw.created) === JSON.stringify(created)
+        && JSON.stringify((raw.modified ?? []).map(m => m.path)) === JSON.stringify(modified.map(m => m.path));
+      if (mine) return raw.committed === true ? 'committed' : 'pending';
+    } catch { /* 再试一次 */ }
   }
   return 'unknown';
 }
@@ -157,7 +169,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     } catch (me) {
       // 回调里的检查不通过 → 标记没有写 → 照常回滚。写入报错、但标记其实已经落盘 → 已经提交,保留结果,不能回滚。落盘结果不明就读回来看;
       // 读回也读不到(不知道) → 什么都不做:保留已写入的笔记与日志,重启后的恢复会按日志的实际状态收尾(已提交只清日志,未提交就还原)。
-      const marker = await readMarker(app);
+      const marker = await readMarker(app, paths, modified);
       if (marker === 'pending') throw me;
       if (marker === 'unknown') {
         unknownCommit = true;
@@ -165,7 +177,10 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       }
     }
   } catch (e) {
-    if (unknownCommit) throw new Error(`${e instanceof Error ? e.message : String(e)}(提交状态无法确认:已写入的笔记和保存日志都已保留,没有回滚。请重启 Obsidian,恢复会按日志的实际状态收尾;之后请检查相关跟进的起点是否符合预期)`);
+    if (unknownCommit) {
+      blockWrites(PAUSE_REASON);
+      throw new CommitPendingError(`${e instanceof Error ? e.message : String(e)}(提交状态无法确认:已写入的笔记和保存日志都已保留,没有回滚。请重启 Obsidian,恢复会按日志的实际状态收尾;之后请检查相关笔记是否符合预期)`);
+    }
     let rolledBack = true;
     const notRestored: string[] = [];
     for (const m of applied) { try { if ((await restoreIfUnchanged(app, m)) === 'changed') notRestored.push(m.path); } catch { rolledBack = false; } }
@@ -174,8 +189,10 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     // 回滚前这些笔记又被别处改过,没有自动还原:不能只报原来的错,否则用户不知道它们的阶段可能已经变了
     const base = e instanceof Error ? e.message : String(e);
     const notes: string[] = [];
-    if (notRestored.length > 0) notes.push(`${notRestored.join('、')} 在回滚前又被改动过,没有自动还原,请检查它们的阶段、摘要与起点是否正确`);
-    if (!rolledBack) notes.push(`回滚时有文件没能还原,保存日志已保留,请重启 Obsidian 让插件尝试恢复(笔记若又被改过,恢复会跳过它并提示),并检查相关跟进的阶段与起点是否正确`);
+    if (notRestored.length > 0) notes.push(`${notRestored.join('、')} 在回滚前又被改动过,没有自动还原,请检查它们是否符合预期`);
+    if (!rolledBack) notes.push(`回滚时有文件没能还原,保存日志已保留,请重启 Obsidian 让插件尝试恢复(笔记若又被改过,恢复会跳过它并提示),并检查相关笔记是否符合预期`);
+    if (!rolledBack) blockWrites(PAUSE_REASON); // 日志保留、等重启恢复:此时其他写入不能再动同一批笔记
+    if (!rolledBack) throw new CommitPendingError(`${base}(另外:${notes.join(';')})`);
     if (notes.length > 0) throw new Error(`${base}(另外:${notes.join(';')})`);
     throw e;
   }
@@ -251,6 +268,7 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
       if (!warn) throw new Error(msg);
       warn(msg); // 日志已清,启动的其余步骤照常进行,只把话说清楚
     }
+    unblockWrites(); // 日志已经按实际状态处理完:可以继续写入了
     return removed;
-  }).finally(() => { recoveringCount--; });
+  }, { allowWhenBlocked: true }).finally(() => { recoveringCount--; });
 }
