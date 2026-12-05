@@ -50,7 +50,7 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
   const externalWrite = (path: string, content: string): void => { const had = store.has(path); store.set(path, content); emit(had ? 'modify' : 'create', path); };
   const externalDelete = (path: string): void => { store.delete(path); emit('delete', path); };
   return {
-    app, store, folders, opened, renamed, failOn, state, externalWrite, externalDelete, listenerCount: () => handlers.length,
+    app, store, folders, opened, renamed, failOn, state, externalWrite, externalDelete, emit, listenerCount: () => handlers.length,
     runLayoutReady: async () => { const cbs = layoutCallbacks; layoutCallbacks = []; cbs.forEach(c => c()); await new Promise(r => setTimeout(r, 0)); },
   };
 }

@@ -132,7 +132,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       applied.push(m);
     }
     await revalidateAll(edits, 'before-commit'); // 提交之前再整体验证一次:期间被同步改过(含新增的冲突副本)就回滚,不留下「确认的是旧版本」的记录
-    await app.vault.process(journal, () => meta(true));
+    await app.vault.process(journal, () => { for (const ed of edits) ed.lastCheck?.(); return meta(true); }); // 写提交标记的这一刻再查一次
   } catch (e) {
     let rolledBack = true;
     const notRestored: string[] = [];
@@ -140,7 +140,11 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     for (const p of done) { try { await removeIfExists(app, p); } catch { rolledBack = false; } }
     if (rolledBack) { try { await removeJournal(app); } catch { /* 日志保留,下次启动再处理 */ } }
     // 回滚前这些笔记又被别处改过,没有自动还原:不能只报原来的错,否则用户不知道它们的阶段可能已经变了
-    if (notRestored.length > 0) throw new Error(`${e instanceof Error ? e.message : String(e)}(另外:${notRestored.join('、')} 在回滚前又被改动过,没有自动还原,请检查它们的阶段与摘要是否正确)`);
+    const base = e instanceof Error ? e.message : String(e);
+    const notes: string[] = [];
+    if (notRestored.length > 0) notes.push(`${notRestored.join('、')} 在回滚前又被改动过,没有自动还原,请检查它们的阶段与摘要是否正确`);
+    if (!rolledBack) notes.push('回滚时有文件没能还原,保存日志已保留,请重启 Obsidian 让插件完成恢复,并检查相关跟进的阶段与起点是否正确');
+    if (notes.length > 0) throw new Error(`${base}(另外:${notes.join(';')})`);
     throw e;
   }
   // 已提交:删日志失败不影响结果。

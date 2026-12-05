@@ -12,7 +12,7 @@ import { buildSave, buildStageDecision, type ReportInput, type SavePlan, type St
 import { FOLDERS } from '../core/paths';
 import { runReportSave, writeAtomicallyUnlocked } from './journal';
 import { ChangeWatcher } from './change-watcher';
-import { applyWrites, asFile, modifyNote, readStageFiles, readVaultFiles } from './vault-port';
+import { applyWrites, asFile, isStagePath, modifyNote, readStageFiles, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
 
 /** 8 位十六进制随机串(Web Crypto),用作 ID 的随机部分。 */
@@ -112,9 +112,6 @@ export async function saveStageDecision(app: App, input: StageDecisionInput, ran
   });
 }
 
-/** 记作起点的整体验证用得着的目录:项目、跟进、事件。 */
-const STAGE_DIRS = [`${FOLDERS.deals}/`, `${FOLDERS.engagements}/`, `${FOLDERS.events}/`];
-
 /**
  * 把这些跟进的当前状态记作起点(只给被一致性检查报出、且只是缺事件记录的跟进)。一次写入全有或全无,与周报保存共用同一把锁。
  * 返回记了几条。数据本身有问题的(互斥、未知取值、项目不存在…)或现在已经一致的,会被拒绝并说明。
@@ -122,26 +119,26 @@ const STAGE_DIRS = [`${FOLDERS.deals}/`, `${FOLDERS.engagements}/`, `${FOLDERS.e
  * 保证「确认的就是写进去的」:
  * - `shown` 是弹窗里看到的候选快照(含整篇原文与关联事件原文);
  * - 写任何东西之前,整体重新验证一次(与快照逐项相同);标记提交之前再整体验证一次(笔记就是写出来的样子、事件集合没变、没有新问题);
- * - 从第一次验证开始到提交,监听项目/跟进/事件目录的新增、修改、删除、移动——验证扫描是顺序读的,扫描期间同步改动的文件它自己看不到;
+ * - 从监听开始到提交,盯着项目/跟进/事件目录的新增、修改、删除、移动——验证扫描是顺序读的,扫描期间同步改动的文件它自己看不到;
+ *   我们自己要写的笔记的修改事件忽略,它们的内容在提交前验证的**最后一步**才重新读取并逐字节比对;写提交标记的那一刻还会再查一次;
  * - 任何一步不成立就取消,已写入的还原。
  */
 export async function acceptStageBaseline(app: App, shown: readonly BaselineCandidate[]): Promise<number> {
   return runReportSave(async () => {
     if (shown.length === 0) throw new Error('没有选中任何跟进。');
-    // 我们自己要写的跟进笔记不算变化(它们的内容另由整篇原文比对把关)
-    const watcher = new ChangeWatcher(app, p => p.endsWith('.md') && STAGE_DIRS.some(r => p.startsWith(r)), new Set(shown.map(s => s.engagement.path)));
-    watcher.start();
+    if (new Set(shown.map(s => s.engagement.path.toLowerCase())).size !== shown.length) throw new Error('选中的跟进里有重复,已取消。');
+    const watcher = new ChangeWatcher(app, isStagePath, new Set(shown.map(s => s.engagement.path)));
     try {
-      const current = await verifyShown(app, shown);
-      watcher.assertQuiet();
-      if (new Set(current.map(c => c.engagement.path.toLowerCase())).size !== current.length) throw new Error('选中的跟进里有重复,已取消。');
+      watcher.start();
       const revalidate = async (phase: 'before-write' | 'before-commit'): Promise<void> => {
         if (phase === 'before-write') await verifyShown(app, shown);
         else await verifyWritten(app, shown);
         watcher.assertQuiet();
       };
-      await writeAtomicallyUnlocked(app, [], current.map(c => ({ ...baselineEdit(c), revalidate })));
-      return current.length;
+      // 修改直接由弹窗里看到的快照生成;写前整体验证保证它与此刻的状态逐项相同(只扫描一遍,不再先验证一遍再验证一遍)
+      const lastCheck = (): void => watcher.assertQuiet();
+      await writeAtomicallyUnlocked(app, [], shown.map(s => ({ ...baselineEdit(s), revalidate, lastCheck })));
+      return shown.length;
     } finally {
       watcher.stop();
     }
@@ -163,7 +160,9 @@ async function verifyShown(app: App, shown: readonly BaselineCandidate[]): Promi
 
 /**
  * 提交前:笔记已经写成新样子(此时它不再是候选,不能再按候选核对),所以核对:每条跟进没有新问题(ID 仍唯一、项目仍存在、数据合法)、
- * 笔记逐字节等于「快照原文 + 我们的修改」、关联事件的 [路径, 原文] 与快照相同且没有重复的事件 ID。
+ * 关联事件的 [路径, 原文] 与快照相同且没有重复的事件 ID。
+ * **我们自己写的那几篇放在最后一步才重新读取**并逐字节比对「快照原文 + 我们的修改」:这样它们被读到之后、到提交之间只剩很短的一段,
+ * 顺序扫描前面那么长的时间里发生的外部改动不会躲过去(监听器忽略这几篇的修改事件,所以不能只靠监听)。
  */
 async function verifyWritten(app: App, shown: readonly BaselineCandidate[]): Promise<void> {
   const files = await readStageFiles(app);
@@ -173,9 +172,14 @@ async function verifyWritten(app: App, shown: readonly BaselineCandidate[]): Pro
       throw new Error(`「${s.engagement.path}」在你确认之后出现了新的问题(例如出现了同 ID 的跟进副本、或它指向的项目不见了),为避免确认你没看到的状态,已取消。请先用「检查跟进数据」看原因。`);
     }
     const related = relatedEventsOf(files, s.engagement.id);
-    const same = JSON.stringify(related.texts) === JSON.stringify(s.eventTexts);
-    if (files.get(s.engagement.path) !== applyNoteEdit(s.noteText, baselineEdit(s)) || !same || related.duplicated) {
-      throw new Error(`「${s.engagement.path}」或它记录的阶段变化在你确认之后被改动过(或出现了冲突的副本),为避免确认你没看到的内容,已取消。请重新打开后再确认。`);
+    if (JSON.stringify(related.texts) !== JSON.stringify(s.eventTexts) || related.duplicated) {
+      throw new Error(`「${s.engagement.path}」记录的阶段变化在你确认之后被改动过(或出现了冲突的副本),为避免确认你没看到的内容,已取消。请重新打开后再确认。`);
+    }
+  }
+  for (const s of shown) { // 最后一步:此刻磁盘上的内容必须就是我们写出来的
+    const f = asFile(app, s.engagement.path);
+    if (!f || (await app.vault.read(f)) !== applyNoteEdit(s.noteText, baselineEdit(s))) {
+      throw new Error(`「${s.engagement.path}」在你确认之后被改动过,为避免覆盖,已取消。请重新打开后再确认。`);
     }
   }
 }

@@ -135,6 +135,8 @@ export interface NoteEdit {
    * (写前:弹窗里看到的候选与现在完全一致;提交前:笔记就是写出来的样子、被吸收的事件集合没变、没有新增冲突副本),不成立就抛错、整批取消并回滚。只靠重读快照里的路径,发现不了同步新增的冲突副本,所以由调用方给出完整的重新验证。
    */
   revalidate?: (phase: 'before-write' | 'before-commit') => Promise<void>;
+  /** 在写入提交标记的那次写入里(同步、最后一刻)再检查一次;抛错就取消并回滚 */
+  lastCheck?: () => void;
 }
 
 const normValue = (v: unknown): unknown => (typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null)); // 空串、空白与 null 视为同一个「空」,与 listEngagements 一致

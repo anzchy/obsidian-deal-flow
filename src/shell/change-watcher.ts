@@ -1,29 +1,40 @@
-import type { App } from 'obsidian';
+import type { App, EventRef } from 'obsidian';
 
 /**
  * 在一次需要「确认的就是写进去的」的操作期间,盯着 vault 里相关路径的新增、修改、删除、移动。
  * 验证扫描是顺序读文件的:扫描过程中同步新增或改动的文件,扫描本身看不到;有了监听,一发现变化就取消。
- * `ignore` 里的路径是操作自己要写的(它们的修改事件是预期的,内容另由整篇原文比对把关)。
+ *
+ * `own` 是操作自己要写的路径:它们的「修改」事件忽略(那是我们自己的写入;不依赖 Obsidian 一次写入发几个事件,真机未验证),
+ * 它们的内容改由调用方在最后一步重新读取并逐字节比对;它们被新增、删除、移动则算外部变化。
  * 不支持 vault 事件的环境(没有 on)下什么都不做,不影响其他校验。
  */
 export class ChangeWatcher {
   readonly changed = new Set<string>();
-  private refs: unknown[] = [];
+  private refs: EventRef[] = [];
 
-  constructor(private readonly app: App, private readonly watch: (path: string) => boolean, private readonly ignore: ReadonlySet<string>) {}
+  constructor(private readonly app: App, private readonly watch: (path: string) => boolean, private readonly own: ReadonlySet<string>) {}
 
   start(): void {
-    const v = this.app.vault as unknown as { on?: (name: string, cb: (f: { path: string }, old?: string) => void) => unknown };
+    const v = this.app.vault as unknown as { on?: (name: string, cb: (f: { path: string }, old?: string) => void) => EventRef };
     if (typeof v.on !== 'function') return;
-    const note = (p: string | undefined): void => { if (p !== undefined && this.watch(p) && !this.ignore.has(p)) this.changed.add(p); };
-    for (const name of ['create', 'modify', 'delete']) this.refs.push(v.on(name, f => note(f.path)));
-    this.refs.push(v.on('rename', (f, old) => { note(f.path); note(old); }));
+    const flag = (p: string | undefined): void => { if (p !== undefined && this.watch(p)) this.changed.add(p); };
+    const modify = (p: string): void => { if (this.watch(p) && !this.own.has(p)) this.changed.add(p); };
+    try {
+      this.refs.push(v.on('create', f => flag(f.path)));
+      this.refs.push(v.on('modify', f => modify(f.path)));
+      this.refs.push(v.on('delete', f => flag(f.path)));
+      this.refs.push(v.on('rename', (f, old) => { flag(f.path); flag(old); }));
+    } catch (e) {
+      this.stop(); // 注册到一半失败:已经注册的先清掉
+      throw e;
+    }
   }
 
   stop(): void {
-    const v = this.app.vault as unknown as { offref?: (r: unknown) => void };
-    for (const r of this.refs) v.offref?.(r);
+    const v = this.app.vault as unknown as { offref?: (r: EventRef) => void };
+    const refs = this.refs;
     this.refs = [];
+    for (const r of refs) { try { v.offref?.(r); } catch { /* 一个清理失败不能挡住其余的,也不能盖住原来的错误 */ } }
   }
 
   /** 有变化就抛错(消息可直接给用户看) */

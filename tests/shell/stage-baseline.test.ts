@@ -5,6 +5,7 @@ import { makeFakeApp } from '../fakes/fake-app';
 import { BaselineModal } from '../../src/shell/BaselineModal';
 import { acceptStageBaseline, saveStageDecision } from '../../src/shell/actions';
 import { JOURNAL_PATH } from '../../src/shell/journal';
+import { isStagePath } from '../../src/shell/vault-port';
 import { baselineCandidates, candidateKey, findStageViolations, type BaselineCandidate } from '../../src/core/stages';
 import { parseFrontmatter } from '../../src/core/frontmatter';
 
@@ -82,9 +83,16 @@ describe('acceptStageBaseline', () => {
     const orig = fake.app.vault.read;
     let n = 0;
     // 候选是第一次读出来的;写入前(第二次读到这篇)它已被改成了别的阶段
-    fake.app.vault.read = async f => { const v = await orig(f); return f.path === '跟进/eng-a.md' && ++n === 3 ? v.replace('stage: 尽调', 'stage: 投决') : v; };
+    fake.app.vault.read = async f => { const v = await orig(f); return f.path === '跟进/eng-a.md' && ++n === 2 ? v.replace('stage: 尽调', 'stage: 投决') : v; };
     await expect(acceptStageBaseline(fake.app as never, shown(fake, 'eng-a'))).rejects.toThrow('被改动过');
     expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data).not.toHaveProperty('stage_baseline');
+  });
+});
+
+describe('isStagePath (what the watcher and the scan care about)', () => {
+  it('covers notes, the three folders themselves and their sub-folders, and nothing else', () => {
+    for (const p of ['项目/甲.md', '跟进/eng-a.md', '事件/ev-1.md', '事件/子目录/ev-2.md', '项目', '跟进', '事件', '事件/旧批次', '跟进/某个子文件夹']) expect(isStagePath(p), p).toBe(true);
+    for (const p of ['周报/x.md', '设置/基金.md', '视图/项目.base', '事件/图片.png', '项目/附件.pdf', '周报', '跟进记录/x.md']) expect(isStagePath(p), p).toBe(false);
   });
 });
 
@@ -143,7 +151,7 @@ describe('the snapshot covers everything that decides what gets written (audit r
     let n = 0;
     fake.app.vault.read = async f => {
       const v = await orig(f);
-      return f.path === '跟进/eng-a.md' && ++n === 3 ? v.replace('engagement_id: eng-a', 'engagement_id: eng-zzz') : v;
+      return f.path === '跟进/eng-a.md' && ++n === 2 ? v.replace('engagement_id: eng-a', 'engagement_id: eng-zzz') : v;
     };
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('被改动过');
   });
@@ -165,7 +173,7 @@ describe('the snapshot covers everything that decides what gets written (audit r
       // 真的落盘:写入前最后一次重读时,磁盘上的内容已经是改过的了(之后日志的逐字节比对也以它为准,只有「整篇原文」兜底能发现)
       fake.app.vault.read = async f => {
         const v = await orig(f);
-        if (f.path !== '跟进/eng-a.md' || ++n !== 3) return v;
+        if (f.path !== '跟进/eng-a.md' || ++n !== 2) return v;
         const m = mutate(v); fake.store.set(f.path, m); return m;
       };
       const before = snapshot(fake);
@@ -223,7 +231,7 @@ describe('the decision events being absorbed are re-checked at write time (audit
     // 锁内重算读事件之后、写入前重读跟进的那一刻,事件被同步改了(落盘)
     fake.app.vault.read = async f => {
       const v = await orig(f);
-      if (f.path === '跟进/eng-a.md' && ++n === 3) fake.store.set('事件/ev-1.md', E1.replace('stage_to: 初聊', 'stage_to: 深入'));
+      if (f.path === '跟进/eng-a.md' && ++n === 2) fake.store.set('事件/ev-1.md', E1.replace('stage_to: 初聊', 'stage_to: 深入'));
       return v;
     };
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('在你确认之后被改动过');
@@ -252,10 +260,10 @@ describe('the decision events being absorbed are re-checked at write time (audit
     const seen = shown(fake, 'eng-a');
     const orig = fake.app.vault.read;
     let n = 0;
-    // 读到的顺序:1 锁内核对 / 2 写前整体验证 / 3 日志读「改之前」 / 4 提交前验证。在第 3 次读之后同步新增一篇同 ID 的冲突副本
+    // 读到的顺序:1 写前整体验证 / 2 日志读「改之前」 / 3 提交前扫描 / 4 提交前最后重读。在第 2 次读之后同步新增一篇同 ID 的冲突副本
     fake.app.vault.read = async f => {
       const v = await orig(f);
-      if (f.path === '跟进/eng-a.md' && ++n === 3) fake.store.set('事件/ev-1 (conflicted copy).md', E1.replace('决策\n', '同步产生的冲突副本\n'));
+      if (f.path === '跟进/eng-a.md' && ++n === 2) fake.store.set('事件/ev-1 (conflicted copy).md', E1.replace('决策\n', '同步产生的冲突副本\n'));
       return v;
     };
     const before = snapshot(fake);
@@ -303,7 +311,7 @@ describe('the decision events being absorbed are re-checked at write time (audit
     let n = 0;
     fake.app.vault.read = async f => {
       const v = await origRead(f);
-      if (f.path === '跟进/eng-a.md' && ++n === 2) fake.store.set('事件/ev-1.md', E1.replace('stage_to: 初聊', 'stage_to: 深入')); // 第 2 次读 = 写前验证;随后它读到被改的事件
+      if (f.path === '跟进/eng-a.md' && ++n === 1) fake.store.set('事件/ev-1.md', E1.replace('stage_to: 初聊', 'stage_to: 深入')); // 第 1 次读 = 写前验证;随后它读到被改的事件
       return v;
     };
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('打开弹窗之后变了');
@@ -317,7 +325,7 @@ describe('the decision events being absorbed are re-checked at write time (audit
     const seen = shown(fake, 'eng-a');
     const orig = fake.app.vault.read;
     let n = 0;
-    fake.app.vault.read = async f => { const v = await orig(f); if (f.path === '跟进/eng-a.md' && ++n === 3) fake.store.delete('事件/ev-1.md'); return v; };
+    fake.app.vault.read = async f => { const v = await orig(f); if (f.path === '跟进/eng-a.md' && ++n === 2) fake.store.delete('事件/ev-1.md'); return v; };
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('被改动过');
   });
 });
@@ -325,7 +333,7 @@ describe('the decision events being absorbed are re-checked at write time (audit
 describe('the confirmation watches the vault while it runs (audit round 6)', () => {
   const E1 = '---\nevent_id: ev-1\ndeal_id: d-1\nengagement_id: eng-a\ntype: 决策\nweek: 2026-11-30\nday: 2026-12-03\nauthor: 作者甲\nstage_from: 线索\nstage_to: 初聊\n---\n决策\n';
   const setup = () => makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), ['事件/ev-1.md', E1]]));
-  /** 在第 n 次读 eng-a 时执行 act(第 1 次 = 第一次验证;第 2 次 = 写前验证;第 3 次 = 日志读「改之前」;第 4 次 = 提交前验证) */
+  /** 在第 n 次读 eng-a 时执行 act(1 = 写前整体验证;2 = 日志读「改之前」;3 = 提交前扫描;4 = 提交前最后一步重读) */
   const onRead = (fake: ReturnType<typeof makeFakeApp>, n: number, act: () => void) => {
     const orig = fake.app.vault.read;
     let k = 0;
@@ -336,14 +344,14 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
   it('an unrelated note that appears during the confirmation cancels it — the content checks alone cannot see this', async () => {
     const fake = setup();
     const seen = shown(fake, 'eng-a');
-    onRead(fake, 3, () => fake.externalWrite('事件/ev-77.md', unrelatedEvent));
+    onRead(fake, 2, () => fake.externalWrite('事件/ev-77.md', unrelatedEvent));
     const before = snapshot(fake);
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow(/确认的过程中有笔记被改动.*事件\/ev-77\.md/);
     expect(fake.store.get('跟进/eng-a.md')).toBe(before.get('跟进/eng-a.md'));      // 已写入的起点被还原
     expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
 
-  for (const [name, n] of [['the first verification', 1], ['the before-write verification', 2], ['the before-commit verification', 4]] as const) {
+  for (const [name, n] of [['the before-write verification', 1], ['the journal read', 2], ['the before-commit scan', 3], ['the final re-read of the written notes', 4]] as const) {
     it(`a change landing during ${name} is caught`, async () => {
       const fake = setup();
       const seen = shown(fake, 'eng-a');
@@ -356,7 +364,7 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
   it('a delete of a watched note is caught', async () => {
     const fake = setup();
     const seen = shown(fake, 'eng-a');
-    onRead(fake, 3, () => fake.externalDelete('事件/ev-1.md'));
+    onRead(fake, 2, () => fake.externalDelete('事件/ev-1.md'));
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow();
     expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data).not.toHaveProperty('stage_baseline');
   });
@@ -364,15 +372,77 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
   it('a rename of a watched note (moving it out of, or into, a watched folder) is caught', async () => {
     const fake = setup();
     const seen = shown(fake, 'eng-a');
-    onRead(fake, 3, () => { void fake.app.fileManager.renameFile(new TFile('事件/ev-1.md') as never, '周报/被移走的事件.md'); }); // 旧路径在被监听的目录里
+    onRead(fake, 2, () => { void fake.app.fileManager.renameFile(new TFile('事件/ev-1.md') as never, '周报/被移走的事件.md'); }); // 旧路径在被监听的目录里
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow();
     expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data).not.toHaveProperty('stage_baseline');
+  });
+
+  it('an external edit to a selected note AFTER the long scan has read it is caught by the last-step re-read (audit round 7)', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    // 3 = 提交前扫描读到这篇(之后还要读事件等其余文件);随后同步把它的阶段改成「投决」(保留我们刚写的起点)。
+    // 监听器忽略我们自己路径的修改事件,所以只有「最后一步重新读取」能发现
+    onRead(fake, 3, () => fake.externalWrite('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace('stage: 尽调', 'stage: 投决')));
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('被改动过');
+    expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data.stage).toBe('投决');  // 外部的编辑被保留,没有被我们的回滚覆盖
+  });
+
+  it('a change that lands while the commit marker is being written is caught at that last moment', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => {
+      if (f.path === JOURNAL_PATH) fake.externalWrite('事件/ev-77.md', unrelatedEvent); // 写提交标记之前的一瞬间,同步新增了一篇笔记
+      return orig(f, fn);
+    };
+    const before = snapshot(fake);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('确认的过程中有笔记被改动');
+    expect(fake.store.get('跟进/eng-a.md')).toBe(before.get('跟进/eng-a.md'));
+  });
+
+  it('a delete of an unrelated watched note is reported by the watcher (not just by the content checks)', async () => {
+    const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), ['事件/ev-1.md', E1], ['事件/ev-77.md', unrelatedEvent]]));
+    const seen = shown(fake, 'eng-a');
+    onRead(fake, 2, () => fake.externalDelete('事件/ev-77.md'));
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('确认的过程中有笔记被改动');
+  });
+
+  it('a rename into a watched folder, or of a whole watched sub-folder, is caught', async () => {
+    const into = setup();
+    const seenA = shown(into, 'eng-a');
+    into.externalWrite('周报/临时.md', unrelatedEvent);
+    onRead(into, 2, () => { void into.app.fileManager.renameFile(new TFile('周报/临时.md') as never, '事件/临时.md'); });
+    await expect(acceptStageBaseline(into.app as never, seenA)).rejects.toThrow('确认的过程中有笔记被改动');
+    const folder = setup();
+    const seenB = shown(folder, 'eng-a');
+    onRead(folder, 2, () => folder.emit('rename', '事件/旧批次改名后', '事件/旧批次'));   // 只收到文件夹事件,没有逐篇事件
+    await expect(acceptStageBaseline(folder.app as never, seenB)).rejects.toThrow('确认的过程中有笔记被改动');
+  });
+
+  it('if registering the listeners fails half-way, the ones already registered are removed and the error is not hidden', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const origOn = fake.app.vault.on;
+    let k = 0;
+    fake.app.vault.on = ((name: string, cb: Parameters<typeof origOn>[1]) => { if (++k === 3) throw new Error("注册失败"); return origOn(name, cb); }) as typeof origOn;
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('注册失败');
+    expect(fake.listenerCount()).toBe(0);
+  });
+
+  it('when the rollback itself fails after a cancel, the error says the journal was kept and what to check', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    onRead(fake, 3, () => fake.externalWrite('事件/ev-77.md', unrelatedEvent));        // 提交前扫描时发现变化 → 取消 → 回滚
+    let calls = 0;
+    fake.failOn.process = p => (p === '跟进/eng-a.md' && ++calls === 2 ? new Error('磁盘错误') : undefined); // 第 1 次是写入,第 2 次是回滚
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow(/回滚时有文件没能还原.*保存日志已保留.*重启 Obsidian/);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(true);
   });
 
   it('changes outside the watched folders (a weekly report, settings) do not matter', async () => {
     const fake = setup();
     const seen = shown(fake, 'eng-a');
-    onRead(fake, 3, () => { fake.externalWrite('周报/2026-W49-某人.md', '周报'); fake.externalWrite('设置/基金.md', '---\nfunds: [主基金]\n---\n'); });
+    onRead(fake, 2, () => { fake.externalWrite('周报/2026-W49-某人.md', '周报'); fake.externalWrite('设置/基金.md', '---\nfunds: [主基金]\n---\n'); });
     await expect(acceptStageBaseline(fake.app as never, seen)).resolves.toBe(1);
     expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data.stage_baseline).toBe('尽调');
   });
@@ -388,7 +458,7 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     expect(ok.listenerCount()).toBe(0);
     const bad = setup();
     const seen = shown(bad, 'eng-a');
-    onRead(bad, 3, () => bad.externalWrite('项目/新来的.md', 'x'));
+    onRead(bad, 2, () => bad.externalWrite('项目/新来的.md', 'x'));
     await expect(acceptStageBaseline(bad.app as never, seen)).rejects.toThrow();
     expect(bad.listenerCount()).toBe(0);
   });
