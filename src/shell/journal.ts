@@ -40,14 +40,9 @@ async function removeIfExists(app: App, path: string): Promise<boolean> {
   return true;
 }
 
-/** `relatedExact` 里列出的笔记现在必须逐字节等于确认时看到的原文;缺失或不同都抛错(消息可直接给用户看)。 */
-async function assertRelatedUnchanged(app: App, edits: readonly NoteEdit[]): Promise<void> {
-  for (const ed of edits) {
-    for (const [path, text] of ed.relatedExact ?? []) {
-      const f = asFile(app, path);
-      if (!f || (await app.vault.read(f)) !== text) throw new Error(`「${path}」在你确认之后被改动过(或被移走),它记录的阶段变化可能已经不是你看到的那一条,为避免确认没看到的内容,已取消。请重新打开后再试。`);
-    }
-  }
+/** 各个修改自带的整体重新验证(同一个函数只调一次);失败抛错,消息可直接给用户看。 */
+async function revalidateAll(edits: readonly NoteEdit[], phase: 'before-write' | 'before-commit'): Promise<void> {
+  for (const fn of new Set(edits.map(e => e.revalidate).filter((f): f is NonNullable<NoteEdit['revalidate']> => f !== undefined))) await fn(phase);
 }
 
 /** 三态:当前仍等于「改之后」→ 还原成「改之前」('restored');本来就是「改之前」→ 'already-before';都不是说明之后又被改过 → 'changed',且不动它。 */
@@ -104,6 +99,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       ? '上次保存已完成,但未能清理保存日志,请重启 Obsidian 后再保存。'
       : '检测到上次保存未完成的记录,请重启 Obsidian 让插件先完成恢复。');
   }
+  await revalidateAll(edits, 'before-write'); // 写任何东西之前:弹窗里看到的前提(含被吸收的事件集合)现在仍然成立
   // 先在内存里算好每篇被修改笔记的「改之前/改之后」:守卫(阶段仍是构建时看到的)不成立就在写任何东西之前失败。
   const modified: Modified[] = [];
   for (const ed of edits) {
@@ -112,7 +108,6 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     const before = await app.vault.read(f);
     modified.push({ path: ed.path, before, after: applyNoteEdit(before, ed) });
   }
-  await assertRelatedUnchanged(app, edits); // 写任何东西之前:这次修改所依据的其他笔记(被吸收的事件)仍是确认时看到的
   const done: string[] = [];
   const created: TFile[] = [];
   const applied: Modified[] = [];
@@ -133,7 +128,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       if (drifted) throw new Error(`「${m.path}」在保存过程中被改动过,为避免覆盖,已取消保存。`);
       applied.push(m);
     }
-    await assertRelatedUnchanged(app, edits); // 提交之前再核对一次:期间被同步改过就回滚,不留下「确认的是旧版本」的记录
+    await revalidateAll(edits, 'before-commit'); // 提交之前再整体验证一次:期间被同步改过(含新增的冲突副本)就回滚,不留下「确认的是旧版本」的记录
     await app.vault.process(journal, () => meta(true));
   } catch (e) {
     let rolledBack = true;

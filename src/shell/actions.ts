@@ -7,7 +7,7 @@ import { ensureFundsFile } from '../core/funds';
 import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
-import { baselineCandidates, baselineEdit, candidateKey, type BaselineCandidate } from '../core/stages';
+import { applyNoteEdit, baselineCandidates, baselineEdit, candidateKey, relatedEventsOf, type BaselineCandidate } from '../core/stages';
 import { buildSave, buildStageDecision, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
 import { runReportSave, writeAtomicallyUnlocked } from './journal';
 import { applyWrites, asFile, modifyNote, readVaultFiles } from './vault-port';
@@ -117,15 +117,38 @@ export async function saveStageDecision(app: App, input: StageDecisionInput, ran
 export async function acceptStageBaseline(app: App, shown: readonly BaselineCandidate[]): Promise<number> {
   return runReportSave(async () => {
     if (shown.length === 0) throw new Error('没有选中任何跟进。');
-    // 用户确认的是弹窗里看到的那一份。在锁内重新算,按「路径 + ID + 当前状态 + 已有事件」逐项核对,任何一项变了就整批取消、不写任何东西。
-    const now = new Map(baselineCandidates(await readVaultFiles(app, true)).map(c => [c.engagement.path, c]));
-    const edits = shown.map(s => {
-      const c = now.get(s.engagement.path);
-      if (!c) throw new Error('有跟进现在不需要记作起点,或它的数据本身有问题(请先用「检查跟进数据」看原因),已取消。');
-      if (candidateKey(c) !== candidateKey(s)) throw new Error(`「${s.engagement.path}」在你打开弹窗之后变了(现在是「${c.engagement.outcome ?? c.engagement.stage}」,你看到的是「${s.engagement.outcome ?? s.engagement.stage}」),为避免确认你没看到的状态,已取消。请重新打开后再确认。`);
-      return baselineEdit(c);
-    });
-    if (new Set(edits.map(e => e.path.toLowerCase())).size !== edits.length) throw new Error('选中的跟进里有重复,已取消。');
+    /**
+     * 用户确认的是弹窗里看到的那一份。重新读整个 vault 重新算候选,按「路径 + ID + 项目 + 状态 + 放弃原因 + 旧起点 + 整篇原文 + 关联事件原文」
+     * 逐项核对,任何一项变了(包括新增了冲突的事件副本)就整批取消。返回此刻的候选,供生成修改使用。
+     */
+    const verify = async (): Promise<BaselineCandidate[]> => {
+      const now = new Map(baselineCandidates(await readVaultFiles(app, true)).map(c => [c.engagement.path, c]));
+      return shown.map(s => {
+        const c = now.get(s.engagement.path);
+        if (!c) throw new Error('有跟进现在不需要记作起点,或它的数据本身有问题(请先用「检查跟进数据」看原因),已取消。');
+        if (candidateKey(c) !== candidateKey(s)) throw new Error(`「${s.engagement.path}」在你打开弹窗之后变了(现在是「${c.engagement.outcome ?? c.engagement.stage}」,你看到的是「${s.engagement.outcome ?? s.engagement.stage}」),为避免确认你没看到的状态,已取消。请重新打开后再确认。`);
+        return c;
+      });
+    };
+    const current = await verify();
+    if (new Set(current.map(c => c.engagement.path.toLowerCase())).size !== current.length) throw new Error('选中的跟进里有重复,已取消。');
+    // 写入器会在写任何东西之前、以及标记提交之前,各再整体验证一次(同一个函数),不是只重读快照里的几个路径
+    // 写入器在写任何东西之前、以及标记提交之前各调用一次(同一个函数:批量时每个时点只调一次)。
+    // 写前:弹窗里看到的与现在完全一致。提交前:笔记就是我们写出来的样子(此时它已不再是候选,所以不能再按候选核对),
+    // 被吸收的事件集合与原文没变、没有新增同 ID 的冲突副本——期间被同步改过就回滚。
+    const revalidate = async (phase: 'before-write' | 'before-commit'): Promise<void> => {
+      if (phase === 'before-write') { await verify(); return; }
+      const files = await readVaultFiles(app, true);
+      for (const s of shown) {
+        const expected = applyNoteEdit(s.noteText, baselineEdit(s));
+        const related = relatedEventsOf(files, s.engagement.id);
+        const same = JSON.stringify(related.texts) === JSON.stringify(s.eventTexts);
+        if (files.get(s.engagement.path) !== expected || !same || related.duplicated) {
+          throw new Error(`「${s.engagement.path}」或它记录的阶段变化在你确认之后被改动过(或出现了冲突的副本),为避免确认你没看到的内容,已取消。请重新打开后再确认。`);
+        }
+      }
+    };
+    const edits = current.map(c => ({ ...baselineEdit(c), revalidate }));
     await writeAtomicallyUnlocked(app, [], edits);
     return edits.length;
   });
