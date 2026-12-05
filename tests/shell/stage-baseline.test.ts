@@ -536,6 +536,58 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data.stage_baseline).toBe('尽调');
   });
 
+  /** 日志读不到(模拟读盘故障):只影响对日志文件的 read */
+  const breakJournalReads = (fake: ReturnType<typeof makeFakeApp>): void => {
+    const orig = fake.app.vault.read;
+    fake.app.vault.read = async f => { if (f.path === JOURNAL_PATH) throw new Error('读盘故障'); return orig(f); };
+  };
+  const twoNotes = () => makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '深入')]));
+
+  it('marker LANDED, the write threw, and the journal cannot be read back: the commit state is unknown — nothing is rolled back, and a restart finishes it correctly (audit round 12)', async () => {
+    const two = twoNotes();
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const orig = two.app.vault.process;
+    two.app.vault.process = async (f, fn) => { const r = await orig(f, fn); if (f.path === JOURNAL_PATH) { breakJournalReads(two); throw new Error('写入返回前出错'); } return r; };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toThrow(/提交状态无法确认.*没有回滚/);
+    expect(parseFrontmatter(two.store.get('跟进/eng-a.md')!).data).toHaveProperty('stage_baseline');   // 两篇都还在
+    expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).toHaveProperty('stage_baseline');
+    expect(JSON.parse(two.store.get(JOURNAL_PATH)!).committed).toBe(true);                             // 日志保留,标记是已提交
+    // 「重启」:读盘恢复正常。已提交 → 只清日志,两篇结果都保留(不会像以前那样回滚一半)
+    two.app.vault.process = orig;
+    two.app.vault.read = (async (f: { path: string }) => two.store.get(f.path) ?? '') as typeof two.app.vault.read;
+    await recoverPending(two.app as never, () => undefined);
+    expect(parseFrontmatter(two.store.get('跟进/eng-a.md')!).data).toHaveProperty('stage_baseline');
+    expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).toHaveProperty('stage_baseline');
+    expect(two.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('marker did NOT land, the write threw, and the journal cannot be read back: also unknown — and the restart then restores both notes (audit round 12)', async () => {
+    const two = twoNotes();
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const aBefore = two.store.get('跟进/eng-a.md')!, bBefore = two.store.get('跟进/eng-b.md')!;
+    const orig = two.app.vault.process;
+    two.app.vault.process = async (f, fn) => { if (f.path === JOURNAL_PATH) { breakJournalReads(two); throw new Error('日志写不了'); } return orig(f, fn); };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toThrow(/提交状态无法确认.*没有回滚/);
+    expect(JSON.parse(two.store.get(JOURNAL_PATH)!).committed).toBeUndefined();                        // 日志保留,标记是未提交
+    two.app.vault.process = orig;
+    two.app.vault.read = (async (f: { path: string }) => two.store.get(f.path) ?? '') as typeof two.app.vault.read;
+    await recoverPending(two.app as never, () => undefined);
+    expect(two.store.get('跟进/eng-a.md')).toBe(aBefore);                                               // 重启后两篇都被还原
+    expect(two.store.get('跟进/eng-b.md')).toBe(bBefore);
+    expect(two.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('a single failed read-back is retried once before giving up', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.process;
+    const origRead = fake.app.vault.read;
+    let journalReads = 0;
+    fake.app.vault.read = async f => { if (f.path === JOURNAL_PATH && ++journalReads === 1) throw new Error('偶发读盘故障'); return origRead(f); };
+    fake.app.vault.process = async (f, fn) => { const r = await orig(f, fn); if (f.path === JOURNAL_PATH) throw new Error('写入返回前出错'); return r; };
+    await expect(acceptStageBaseline(fake.app as never, seen)).resolves.toBe(1);                       // 第二次读到了「已提交」
+  });
+
   it('if writing the marker throws and it did NOT land, everything is rolled back', async () => {
     const fake = setup();
     const seen = shown(fake, 'eng-a');

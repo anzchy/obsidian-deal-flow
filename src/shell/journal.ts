@@ -25,11 +25,18 @@ const safeToDelete = (p: string): boolean =>
 let saving = false;
 let recoveringCount = 0;
 
-/** 保存日志现在是否已标记为「已提交」(读不到或读不懂都按未提交)。 */
-async function journalIsCommitted(app: App): Promise<boolean> {
-  const j = findJournal(app);
-  if (!j) return false;
-  try { return (JSON.parse(await app.vault.read(j)) as Journal).committed === true; } catch { return false; }
+/**
+ * 保存日志的提交标记现在是什么状态:已提交 / 未提交 / 不知道。读不到、读不懂只能是「不知道」(找不到文件也证明不了标记没写)——
+ * 绝不能当成「未提交」去回滚:万一标记其实已落盘,回滚到一半失败,重启时恢复会读到已提交、只清日志,半批结果就永远留下了。
+ * 读两次,仍不明就是不知道。
+ */
+async function readMarker(app: App): Promise<'committed' | 'pending' | 'unknown'> {
+  for (let i = 0; i < 2; i++) {
+    const j = findJournal(app);
+    if (!j) continue;
+    try { return (JSON.parse(await app.vault.read(j)) as Journal).committed === true ? 'committed' : 'pending'; } catch { /* 再试一次 */ }
+  }
+  return 'unknown';
 }
 
 /** 大小写不敏感地查找保存日志(macOS 默认文件系统大小写不敏感)。 */
@@ -121,6 +128,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
   const done: string[] = [];
   const created: TFile[] = [];
   const applied: Modified[] = [];
+  let unknownCommit = false; // 写提交标记报错、读回日志也没读到:提交状态不明,不回滚、不动日志
   const meta = (committed?: boolean): string => JSON.stringify({ created: paths, ...(modified.length > 0 ? { modified } : {}), ...(committed ? { committed: true } : {}) } satisfies Journal);
   await ensureFolder(app, JOURNAL_PATH);
   const journal = await app.vault.create(JOURNAL_PATH, meta());
@@ -147,10 +155,17 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     try {
       await app.vault.process(journal, () => { for (const fn of lastChecks) fn?.(); return meta(true); });
     } catch (me) {
-      // 回调里的检查不通过 → 标记没有写 → 照常回滚。写入报错、但标记其实已经落盘 → 已经提交,保留结果,不能回滚。落盘结果不明就读回来看。
-      if (!(await journalIsCommitted(app))) throw me;
+      // 回调里的检查不通过 → 标记没有写 → 照常回滚。写入报错、但标记其实已经落盘 → 已经提交,保留结果,不能回滚。落盘结果不明就读回来看;
+      // 读回也读不到(不知道) → 什么都不做:保留已写入的笔记与日志,重启后的恢复会按日志的实际状态收尾(已提交只清日志,未提交就还原)。
+      const marker = await readMarker(app);
+      if (marker === 'pending') throw me;
+      if (marker === 'unknown') {
+        unknownCommit = true;
+        throw me;
+      }
     }
   } catch (e) {
+    if (unknownCommit) throw new Error(`${e instanceof Error ? e.message : String(e)}(提交状态无法确认:已写入的笔记和保存日志都已保留,没有回滚。请重启 Obsidian,恢复会按日志的实际状态收尾;之后请检查相关跟进的起点是否符合预期)`);
     let rolledBack = true;
     const notRestored: string[] = [];
     for (const m of applied) { try { if ((await restoreIfUnchanged(app, m)) === 'changed') notRestored.push(m.path); } catch { rolledBack = false; } }
