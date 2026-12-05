@@ -33,6 +33,23 @@ let saving = false;
 let recoveringCount = 0;
 
 /**
+ * 保存日志的**唯一**解析器:保存读回、写入前清理遗留日志、启动恢复都用它,所以对「什么算有效日志、什么算已提交/未提交」只有一条规则。
+ * 形状不对(created 不是数组、modified 条目缺字段或类型不对、committed 不是布尔)一律返回 null——调用方按「读不懂」处理
+ * (保留日志、暂停写入、不回滚),绝不当成「未提交」。缺省的 committed 视为未提交(兼容旧日志)。
+ */
+function parseJournalText(text: string): { journal: Journal; state: 'committed' | 'pending' } | null {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return null; }
+  if (!raw || typeof raw !== 'object') return null;
+  const j = raw as Journal;
+  if (!Array.isArray(j.created)) return null;
+  if (j.modified !== undefined && (!Array.isArray(j.modified) || j.modified.some(m => !m || typeof m.path !== 'string' || typeof m.before !== 'string' || typeof m.after !== 'string'))) return null;
+  if (j.committed !== undefined && typeof j.committed !== 'boolean') return null;
+  if (j.batch !== undefined && typeof j.batch !== 'string') return null;
+  return { journal: j, state: j.committed === true ? 'committed' : 'pending' };
+}
+
+/**
  * 保存日志的提交标记现在是什么状态:已提交 / 未提交 / 不知道。读不到、读不懂只能是「不知道」(找不到文件也证明不了标记没写)——
  * 绝不能当成「未提交」去回滚:万一标记其实已落盘,回滚到一半失败,重启时恢复会读到已提交、只清日志,半批结果就永远留下了。
  * 读两次,仍不明就是不知道。
@@ -42,12 +59,10 @@ async function readMarker(app: App, batch: string, created: readonly string[], m
     const j = findJournal(app);
     if (!j) continue;
     try {
-      const raw = JSON.parse(await app.vault.read(j)) as Journal;
-      // 必须确实是本批的日志(created 与 modified 的路径一致),不是别的批次或随便一个能解析的 JSON,才能据此判断提交状态
-      const mine = raw.batch === batch && Array.isArray(raw.created) && JSON.stringify(raw.created) === JSON.stringify(created)
-        && JSON.stringify((raw.modified ?? []).map(m => m.path)) === JSON.stringify(modified.map(m => m.path))
-        && (raw.committed === undefined || typeof raw.committed === 'boolean');   // 标记值必须是布尔,「"true"」之类的损坏值不能当成 pending
-      if (mine) return raw.committed === true ? 'committed' : 'pending';
+      const parsed = parseJournalText(await app.vault.read(j));
+      // 先过共用解析器(形状与标记类型),再确认确实是本批的日志(批次号、created 与 modified 的路径一致)
+      if (parsed && parsed.journal.batch === batch && JSON.stringify(parsed.journal.created) === JSON.stringify(created)
+        && JSON.stringify((parsed.journal.modified ?? []).map(m => m.path)) === JSON.stringify(modified.map(m => m.path))) return parsed.state;
     } catch { /* 再试一次 */ }
   }
   return 'unknown';
@@ -122,10 +137,16 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
   const clash = paths.find(p => occupied(app, p));
   if (clash) throw new Error(`「${clash}」已存在,为避免覆盖已取消保存。`);
   const committedLeftover = await clearCommittedJournal(app);
-  if (findJournal(app)) {
-    throw new Error(committedLeftover
-      ? '上次保存已完成,但未能清理保存日志,请重启 Obsidian 后再保存。'
-      : '检测到上次保存未完成的记录,请重启 Obsidian 让插件先完成恢复。');
+  const leftover = findJournal(app);
+  if (leftover) {
+    if (committedLeftover) throw new Error('上次保存已完成,但未能清理保存日志,请重启 Obsidian 后再保存。');
+    // 遗留的日志既不是已提交、也没被清掉:读不懂(损坏)或确实是上次没做完的。两种都要暂停所有写入,免得别的操作去改同一批笔记
+    let readable = false;
+    try { readable = parseJournalText(await app.vault.read(leftover)) !== null; } catch { /* 读不了 = 读不懂 */ }
+    blockWrites(readable ? PAUSE_REASON : RECOVERY_PAUSE);
+    throw new CommitPendingError(readable
+      ? '检测到上次保存未完成的记录,请重启 Obsidian 让插件先完成恢复。'
+      : '检测到保存日志,但无法读取它(可能已损坏)。为避免改动同一批笔记,所有写入已暂停。请检查「设置/保存日志.json」和相关笔记,处理好后重启 Obsidian。');
   }
   await revalidateAll(edits, 'before-write'); // 写任何东西之前:弹窗里看到的前提(含被吸收的事件集合)现在仍然成立
   // 先在内存里算好每篇被修改笔记的「改之前/改之后」:守卫(阶段仍是构建时看到的)不成立就在写任何东西之前失败。
@@ -221,8 +242,8 @@ async function clearCommittedJournal(app: App): Promise<boolean> {
   const j = findJournal(app);
   if (!j) return false;
   try {
-    const raw: unknown = JSON.parse(await app.vault.read(j));
-    if (raw && typeof raw === 'object' && (raw as Journal).committed === true) {
+    const parsed = parseJournalText(await app.vault.read(j));
+    if (parsed?.state === 'committed') {
       try { await app.vault.delete(j); } catch { /* 留给外层提示 */ }
       return true;
     }
@@ -243,20 +264,11 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
     const unresolved = (msg: string): Error => { blockWrites(RECOVERY_PAUSE); return new Error(msg); };
     const j = findJournal(app);
     if (!j) { unblockWrites(); return 0; }
-    let journal: Journal;
-    try {
-      const raw: unknown = JSON.parse(await app.vault.read(j));
-      if (!raw || typeof raw !== 'object' || !Array.isArray((raw as Journal).created)) throw new Error('bad shape');
-      const mod = (raw as Journal).modified;
-      if (mod !== undefined && (!Array.isArray(mod) || mod.some(m => !m || typeof m.path !== 'string' || typeof m.before !== 'string' || typeof m.after !== 'string'))) throw new Error('bad shape');
-      // 提交标记必须是布尔(或没有):与保存读回同一条规则。「"true"」之类读不懂的值不能当成「未提交」去回滚——那会撤销已经提交的结果
-      const c = (raw as { committed?: unknown }).committed;
-      if (c !== undefined && typeof c !== 'boolean') throw new Error('bad shape');
-      journal = raw as Journal;
-    } catch {
-      throw unresolved(`保存日志「${j.path}」无法读取。我没有删除它,请检查周报/事件目录是否有未完成的文件。`);
-    }
-    if (journal.committed === true) {
+    let parsed: ReturnType<typeof parseJournalText> = null;
+    try { parsed = parseJournalText(await app.vault.read(j)); } catch { /* 读不了 = 读不懂 */ }
+    if (!parsed) throw unresolved(`保存日志「${j.path}」无法读取。我没有删除它,请检查周报/事件目录是否有未完成的文件。`);
+    const journal = parsed.journal;
+    if (parsed.state === 'committed') {
       try { await app.vault.delete(j); } catch { throw unresolved(`保存日志「${j.path}」已标记为已提交,但没能删除。请手动删除它后重启 Obsidian。`); }
       unblockWrites();
       return 0;
@@ -270,11 +282,9 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
     // 先还原被改过的笔记(阶段变化),再删本次新建的文件;内容在中断之后又被改过的笔记不动,单独报告
     const changedSince: string[] = [];
     for (const m of journal.modified ?? []) {
-      if (!safeToModify(m.path)) { allOk = false; continue; }
       try { const r = await restoreIfUnchanged(app, m); if (r === 'restored') removed++; else if (r === 'changed') changedSince.push(m.path); } catch { allOk = false; }
     }
     for (const p of journal.created) {
-      if (typeof p !== 'string' || !safeToDelete(p)) { allOk = false; continue; }
       try { if (await removeIfExists(app, p)) removed++; } catch { allOk = false; }
     }
     if (!allOk) throw unresolved('部分未完成的文件没能回滚,保存日志已保留。请检查周报/事件目录。');

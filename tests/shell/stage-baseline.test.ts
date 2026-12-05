@@ -574,7 +574,7 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     const port = { assertDirectory: () => undefined };
     await expect(registerFolder(two.app as never, 'd-1', '/tmp/材料', port as never)).rejects.toBeInstanceOf(WritesPausedError);
     await expect(createDealAndOpen(two.app as never, { name: '新项目' }, () => '12345678')).rejects.toThrow('所有写入已暂停');
-    await expect(saveStageDecision(two.app as never, { engagementId: 'eng-a', change: { toStage: '立项' }, author: '作者甲', day: '2026-12-03' }, () => '1')).rejects.toThrow('所有写入已暂停');
+    await expect(saveStageDecision(two.app as never, { engagementId: 'eng-a', change: { toStage: '投决' }, author: '作者甲', day: '2026-12-03' }, () => '1')).rejects.toThrow('所有写入已暂停');
     expect(Object.fromEntries(two.store)).toEqual(files);                                         // 暂停期间没有任何写入
     two.app.vault.process = orig;
     two.app.vault.read = (async (f: { path: string }) => two.store.get(f.path) ?? '') as typeof two.app.vault.read;
@@ -643,6 +643,30 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     expect(Object.fromEntries(two.store)).toEqual(notes);                                  // 笔记一个字节都没动(没有被回滚)
     expect(two.store.get(JOURNAL_PATH)).toBe(journalBefore);                               // 日志原样保留
     await expect(createDealAndOpen(two.app as never, { name: '新项目' }, () => '12345678')).rejects.toBeInstanceOf(WritesPausedError); // 仍然暂停
+  });
+
+  it('one parser decides what a journal is: a body that is malformed in any way is never "pending" (audit round 16)', async () => {
+    const two = twoNotes();
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const orig = two.app.vault.process;
+    two.app.vault.process = async (f, fn) => {
+      const r = await orig(f, fn);
+      if (f.path === JOURNAL_PATH) { const j = JSON.parse(two.store.get(JOURNAL_PATH)!) as { modified: Array<Record<string, unknown>> }; j.modified[0]!.before = 5; two.store.set(JOURNAL_PATH, JSON.stringify(j)); throw new Error('写入返回前出错'); } // 批次与路径都对,但某条 before 是数字
+      return r;
+    };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toBeInstanceOf(CommitPendingError);   // 不是 pending,所以没有回滚
+    expect(parseFrontmatter(two.store.get('跟进/eng-a.md')!).data).toHaveProperty('stage_baseline');
+  });
+
+  it('a leftover journal found before a save: a committed one is cleared; a malformed one (even {"committed":true}) is NOT cleared — writes are paused and the message says it cannot be read (audit round 16)', async () => {
+    const ok = twoNotes();
+    ok.store.set(JOURNAL_PATH, JSON.stringify({ created: [], committed: true }));
+    await expect(saveStageDecision(ok.app as never, { engagementId: 'eng-a', change: { toStage: '投决' }, author: '作者甲', day: '2026-12-03' }, () => '1')).resolves.toBeDefined();   // 合法的已提交日志:清掉后继续保存
+    const bad = twoNotes();
+    bad.store.set(JOURNAL_PATH, '{"committed":true}');                                              // 缺 created:不是合法日志
+    await expect(saveStageDecision(bad.app as never, { engagementId: 'eng-a', change: { toStage: '投决' }, author: '作者甲', day: '2026-12-03' }, () => '1')).rejects.toThrow('无法读取');
+    expect(bad.store.get(JOURNAL_PATH)).toBe('{"committed":true}');                                  // 原样保留
+    await expect(createDealAndOpen(bad.app as never, { name: '新项目' }, () => '12345678')).rejects.toBeInstanceOf(WritesPausedError);
   });
 
   it('recovery checks EVERY path in the journal before touching anything (audit round 15)', async () => {
