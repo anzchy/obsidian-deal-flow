@@ -150,7 +150,7 @@ describe('integration audit: recovery vs in-flight save (high #1)', () => {
     };
     const first = saveReport(fake.app as never, input(deal.id), rng());
     await new Promise(r => setTimeout(r, 10));
-    await expect(saveReport(fake.app as never, { ...input(deal.id), author: '作者乙' }, (() => { let i = 50000000; return () => String(i++); })())).rejects.toThrow('正在保存');
+    await expect(saveReport(fake.app as never, { ...input(deal.id), author: '作者乙' }, (() => { let i = 50000000; return () => String(i++); })())).rejects.toThrow('已有保存正在进行');
     release();
     await expect(first).rejects.toThrow('磁盘已满');
     fake.app.vault.create = realCreate;

@@ -7,7 +7,7 @@ import { ensureFundsFile } from '../core/funds';
 import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
-import { buildSave, type ReportInput, type SavePlan } from '../core/reports';
+import { buildSave, buildStageDecision, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
 import { runReportSave, writeAtomicallyUnlocked } from './journal';
 import { applyWrites, asFile, modifyNote, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
@@ -87,13 +87,26 @@ export function registerFolder(app: App, dealId: string, rawPath: string, port: 
 export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string }> {
   const { plan, path, note } = await runReportSave(async () => {
     const files = await readVaultFiles(app, true);
-    const { writes, plan } = buildSave(files, input, random);
-    const created = await writeAtomicallyUnlocked(app, writes);
+    const { writes, plan, edits } = buildSave(files, input, random);
+    const created = await writeAtomicallyUnlocked(app, writes, edits); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
     const path = plan.files[0]!; // 以 buildSave 为准,不另行重算
     return { plan, path, note: created.find(f => f.path === path) };
   });
   if (note) await app.workspace.getLeaf(false).openFile(note);
   return { plan, path };
+}
+
+/**
+ * 单独记录一次阶段变化(推进、回退或给出结局):事件、跟进笔记、项目摘要一起全有或全无,与周报保存共用同一把锁。
+ * 返回一句话摘要,例如「示例项目甲 · 主基金:初聊 → 深入」。
+ */
+export async function saveStageDecision(app: App, input: StageDecisionInput, random: () => string = randomHex): Promise<string> {
+  return runReportSave(async () => {
+    const files = await readVaultFiles(app, true);
+    const { writes, edits, summary } = buildStageDecision(files, input, random);
+    await writeAtomicallyUnlocked(app, writes, edits);
+    return summary;
+  });
 }
 
 /** 保存前的预览:不写任何文件。 */

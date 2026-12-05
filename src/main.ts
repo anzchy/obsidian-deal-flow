@@ -4,7 +4,9 @@ import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
 import { BASE_SPECS, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
-import { readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, updateBaseWithBackup } from './shell/actions';
+import { readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, updateBaseWithBackup } from './shell/actions';
+import { StageChangeModal } from './shell/StageChangeModal';
+import { findStageViolations, type StageViolation } from './core/stages';
 import { BaseUpdateModal } from './shell/BaseUpdateModal';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
@@ -140,19 +142,53 @@ export default class DealFlowPlugin extends Plugin {
             } catch {
               new Notice('周报已保存,但未能记住作者名,下次需要重新填写。');
             }
-            new Notice(`已保存周报:${plan.add.length} 条事件(${path})`);
+            new Notice(`已保存周报:${plan.add.length} 条事件(${path})${plan.changes?.length ? `;已更新跟进阶段:${plan.changes.join(';')}` : ''}`);
           },
           listEngagements(files),
         ).open();
+      }),
+    });
+    this.addCommand({
+      id: 'change-stage',
+      name: '更改跟进阶段',
+      callback: () => reportErrors(async () => {
+        await ensureScaffold(this.app);
+        const files = await readVaultFiles(this.app, true);
+        const deals = listDeals(files);
+        const engagements = listEngagements(files);
+        // 当前打开的是跟进笔记就选中它;是项目页且只有一条进行中的跟进也自动选中
+        const activePath = this.app.workspace.getActiveFile()?.path;
+        const active = engagements.find(e => e.path === activePath)
+          ?? (() => { const d = deals.find(x => x.path === activePath); const live = d ? engagements.filter(e => e.dealId === d.id && e.outcome === null) : []; return live.length === 1 ? live[0] : undefined; })();
+        const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
+        new StageChangeModal(this.app, deals, engagements, active?.id ?? null, remembered, async (engagementId, change, author) => {
+          // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开、输入保留。
+          const summary = await saveStageDecision(this.app, { engagementId, change, author, day: localToday() });
+          try { await this.patchData(base => ({ ...base, author: authorKey(author) })); } catch { /* 记不住作者名不影响已保存的变更 */ }
+          new Notice(`已记录:${summary}`);
+        }).open();
+      }),
+    });
+    this.addCommand({
+      id: 'check-stages',
+      name: '检查跟进数据',
+      callback: () => reportErrors(async () => {
+        const v = findStageViolations(await readVaultFiles(this.app, true));
+        new Notice(v.length === 0 ? '跟进数据一致:每条跟进的阶段与结局都能由决策事件解释。' : describeViolations(v, 8), v.length === 0 ? 5000 : 15000);
       }),
     });
     this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openLedger(this.app)) });
 
     this.app.workspace.onLayoutReady(() => {
       void reportErrors(async () => {
-        const n = await recoverPending(this.app);
-        if (n > 0) new Notice(`上次保存周报时中断,已回滚 ${n} 个未完成的文件,请重新保存。`, 10000);
+        const n = await recoverPending(this.app, msg => new Notice(msg, 15000));
+        if (n > 0) new Notice(`上次保存时中断,已回滚 ${n} 个未完成的文件,请重新保存。`, 10000);
         await ensureScaffold(this.app);
+        // 阶段只能经校验动作变化;但用户仍可能在 Obsidian 里直接改属性。启动时核对一次,对不上就说清楚(不自动改回)。检查失败不阻塞启动。
+        try {
+          const bad = findStageViolations(await readVaultFiles(this.app, true));
+          if (bad.length > 0) new Notice(describeViolations(bad, 3), 15000);
+        } catch { /* 只是提示 */ }
         const files = await readManagedBases(this.app);
         const data = await this.loadData();
         // 让记录跟上磁盘上能确认的事实。Obsidian 的 Bases 编辑器重写文件时会丢掉首行标记(真机验收 B9),
@@ -185,4 +221,11 @@ export default class DealFlowPlugin extends Plugin {
       });
     });
   }
+}
+
+/** 把一致性检查的结果写成给人看的几行:最多列 max 条,其余只给数量。 */
+function describeViolations(v: readonly StageViolation[], max: number): string {
+  const lines = v.slice(0, max).map(x => `· ${x.path}:${x.problems.join(';')}`);
+  const more = v.length > max ? [`……还有 ${v.length - max} 条`] : [];
+  return [`有 ${v.length} 条跟进的阶段与记录对不上(可能是在 Obsidian 里直接改了属性):`, ...lines, ...more, '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。'].join('\n');
 }

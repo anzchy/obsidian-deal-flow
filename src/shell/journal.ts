@@ -1,6 +1,7 @@
 import type { App, TFile } from 'obsidian';
 import { FOLDERS } from '../core/paths';
 import type { Write } from '../core/bases';
+import { applyNoteEdit, type NoteEdit } from '../core/stages';
 import { asFile, ensureFolder } from './vault-port';
 import { serialized } from './lock';
 
@@ -8,7 +9,14 @@ import { serialized } from './lock';
 export const JOURNAL_PATH = '设置/保存日志.json';
 const ROLLBACK_ROOTS = [`${FOLDERS.events}/`, `${FOLDERS.reports}/`];
 
-interface Journal { created: string[]; committed?: boolean }
+/** 被修改的笔记:改之前与改之后的完整内容。恢复时只有当前内容仍等于「改之后」才还原成「改之前」,绝不覆盖中断之后用户又改过的内容。 */
+interface Modified { path: string; before: string; after: string }
+interface Journal { created: string[]; modified?: Modified[]; committed?: boolean }
+
+/** 只允许改跟进与项目笔记(阶段变化只会改这两类);事件/周报仍然只新建、不修改。 */
+const MODIFY_ROOTS = [`${FOLDERS.engagements}/`, `${FOLDERS.deals}/`];
+const safeToModify = (p: string): boolean =>
+  MODIFY_ROOTS.some(r => p.startsWith(r)) && p.endsWith('.md') && !p.split('/').some(seg => seg === '..' || seg === '.' || seg === '');
 
 /** 只允许回滚事件/周报目录下的普通路径;按路径段判断,不误伤名字里含 ".." 的文件。 */
 const safeToDelete = (p: string): boolean =>
@@ -32,6 +40,20 @@ async function removeIfExists(app: App, path: string): Promise<boolean> {
   return true;
 }
 
+/** 三态:当前仍等于「改之后」→ 还原成「改之前」('restored');本来就是「改之前」→ 'already-before';都不是说明之后又被改过 → 'changed',且不动它。 */
+type Restore = 'restored' | 'already-before' | 'changed';
+async function restoreIfUnchanged(app: App, m: Modified): Promise<Restore> {
+  const f = asFile(app, m.path);
+  if (!f) return 'changed';
+  let result: Restore = 'changed';
+  await app.vault.process(f, cur => {
+    if (cur === m.before) { result = 'already-before'; return cur; }   // 先判「改之前」:前后相同的笔记不算还原
+    if (cur === m.after) { result = 'restored'; return m.before; }
+    return cur;
+  });
+  return result;
+}
+
 async function removeJournal(app: App): Promise<boolean> {
   const j = findJournal(app);
   if (!j) return false;
@@ -51,7 +73,7 @@ function occupied(app: App, path: string): boolean {
  */
 export function runReportSave<T>(run: () => Promise<T>): Promise<T> {
   if (recoveringCount > 0) return Promise.reject(new Error('正在恢复上次未完成的保存,请稍后再试。'));
-  if (saving) return Promise.reject(new Error('已有周报正在保存,请稍后再试。'));
+  if (saving) return Promise.reject(new Error('已有保存正在进行,请稍后再试。'));
   saving = true;
   return serialized(async () => {
     if (recoveringCount > 0) throw new Error('正在恢复上次未完成的保存,请稍后再试。');
@@ -60,9 +82,10 @@ export function runReportSave<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /** 内部无锁版本,供已在 runReportSave / serialized 内的调用方使用。 */
-export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]): Promise<TFile[]> {
+export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[], edits: readonly NoteEdit[] = []): Promise<TFile[]> {
   const paths = writes.map(w => w.path);
   if (paths.some(p => !safeToDelete(p))) throw new Error('内部错误:保存目标超出事件/周报目录。');
+  if (edits.some(e => !safeToModify(e.path)) || new Set(edits.map(e => e.path)).size !== edits.length) throw new Error('内部错误:要修改的笔记超出跟进/项目目录,或同一篇被修改了两次。');
   const clash = paths.find(p => occupied(app, p));
   if (clash) throw new Error(`「${clash}」已存在,为避免覆盖已取消保存。`);
   const committedLeftover = await clearCommittedJournal(app);
@@ -71,21 +94,43 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       ? '上次保存已完成,但未能清理保存日志,请重启 Obsidian 后再保存。'
       : '检测到上次保存未完成的记录,请重启 Obsidian 让插件先完成恢复。');
   }
+  // 先在内存里算好每篇被修改笔记的「改之前/改之后」:守卫(阶段仍是构建时看到的)不成立就在写任何东西之前失败。
+  const modified: Modified[] = [];
+  for (const ed of edits) {
+    const f = asFile(app, ed.path);
+    if (!f) throw new Error(`找不到要更新的笔记「${ed.path}」,已取消保存。`);
+    const before = await app.vault.read(f);
+    modified.push({ path: ed.path, before, after: applyNoteEdit(before, ed) });
+  }
   const done: string[] = [];
   const created: TFile[] = [];
+  const applied: Modified[] = [];
+  const meta = (committed?: boolean): string => JSON.stringify({ created: paths, ...(modified.length > 0 ? { modified } : {}), ...(committed ? { committed: true } : {}) } satisfies Journal);
   await ensureFolder(app, JOURNAL_PATH);
-  const journal = await app.vault.create(JOURNAL_PATH, JSON.stringify({ created: paths } satisfies Journal));
+  const journal = await app.vault.create(JOURNAL_PATH, meta());
   try {
     for (const w of writes) {
       await ensureFolder(app, w.path);
       done.push(w.path);
       created.push(await app.vault.create(w.path, w.content));
     }
-    await app.vault.process(journal, () => JSON.stringify({ created: paths, committed: true } satisfies Journal));
+    for (const m of modified) {
+      const f = asFile(app, m.path);
+      if (!f) throw new Error(`找不到要更新的笔记「${m.path}」,已取消保存。`);
+      let drifted = false;
+      await app.vault.process(f, cur => { if (cur !== m.before) { drifted = true; return cur; } return m.after; });
+      if (drifted) throw new Error(`「${m.path}」在保存过程中被改动过,为避免覆盖,已取消保存。`);
+      applied.push(m);
+    }
+    await app.vault.process(journal, () => meta(true));
   } catch (e) {
     let rolledBack = true;
+    const notRestored: string[] = [];
+    for (const m of applied) { try { if ((await restoreIfUnchanged(app, m)) === 'changed') notRestored.push(m.path); } catch { rolledBack = false; } }
     for (const p of done) { try { await removeIfExists(app, p); } catch { rolledBack = false; } }
     if (rolledBack) { try { await removeJournal(app); } catch { /* 日志保留,下次启动再处理 */ } }
+    // 回滚前这些笔记又被别处改过,没有自动还原:不能只报原来的错,否则用户不知道它们的阶段可能已经变了
+    if (notRestored.length > 0) throw new Error(`${e instanceof Error ? e.message : String(e)}(另外:${notRestored.join('、')} 在回滚前又被改动过,没有自动还原,请检查它们的阶段与摘要是否正确)`);
     throw e;
   }
   // 已提交:删日志失败不影响结果。
@@ -125,7 +170,7 @@ async function clearCommittedJournal(app: App): Promise<boolean> {
  * 只有日志能正常解析、且所有回滚都成功时才删除日志;否则保留并报错,绝不静默丢弃。
  * 返回回滚的文件数。
  */
-export function recoverPending(app: App): Promise<number> {
+export function recoverPending(app: App, warn?: (message: string) => void): Promise<number> {
   recoveringCount++;
   return serialized(async () => {
     const j = findJournal(app);
@@ -134,6 +179,8 @@ export function recoverPending(app: App): Promise<number> {
     try {
       const raw: unknown = JSON.parse(await app.vault.read(j));
       if (!raw || typeof raw !== 'object' || !Array.isArray((raw as Journal).created)) throw new Error('bad shape');
+      const mod = (raw as Journal).modified;
+      if (mod !== undefined && (!Array.isArray(mod) || mod.some(m => !m || typeof m.path !== 'string' || typeof m.before !== 'string' || typeof m.after !== 'string'))) throw new Error('bad shape');
       journal = raw as Journal;
     } catch {
       throw new Error(`保存日志「${j.path}」无法读取。我没有删除它,请检查周报/事件目录是否有未完成的文件。`);
@@ -141,12 +188,23 @@ export function recoverPending(app: App): Promise<number> {
     if (journal.committed === true) { await app.vault.delete(j); return 0; }
     let removed = 0;
     let allOk = true;
+    // 先还原被改过的笔记(阶段变化),再删本次新建的文件;内容在中断之后又被改过的笔记不动,单独报告
+    const changedSince: string[] = [];
+    for (const m of journal.modified ?? []) {
+      if (!safeToModify(m.path)) { allOk = false; continue; }
+      try { const r = await restoreIfUnchanged(app, m); if (r === 'restored') removed++; else if (r === 'changed') changedSince.push(m.path); } catch { allOk = false; }
+    }
     for (const p of journal.created) {
       if (typeof p !== 'string' || !safeToDelete(p)) { allOk = false; continue; }
       try { if (await removeIfExists(app, p)) removed++; } catch { allOk = false; }
     }
     if (allOk) await app.vault.delete(j);
     else throw new Error('部分未完成的文件没能回滚,保存日志已保留。请检查周报/事件目录。');
+    if (changedSince.length > 0) {
+      const msg = `上次保存中断后,这些笔记又被改动过,没有自动还原:${changedSince.join('、')}。事件已回滚,请检查它们的阶段与摘要是否正确。`;
+      if (!warn) throw new Error(msg);
+      warn(msg); // 日志已清,启动的其余步骤照常进行,只把话说清楚
+    }
     return removed;
   }).finally(() => { recoveringCount--; });
 }
