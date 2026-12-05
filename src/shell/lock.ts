@@ -16,11 +16,15 @@ export class WritesPausedError extends Error {
 
 export function blockWrites(reason: string): void { blocked = reason; }
 export function unblockWrites(): void { blocked = null; }
-export function writesBlockedReason(): string | null { return blocked; }
 
 export function serialized<T>(run: () => Promise<T>, opts: { allowWhenBlocked?: boolean } = {}): Promise<T> {
   if (blocked !== null && !opts.allowWhenBlocked) return Promise.reject(new WritesPausedError(blocked));
-  const next = tail.then(run, run);
+  // 入队时没有暂停,不等于轮到它执行时也没有:前面的操作可能刚刚进入「待确认」。执行前再查一次,已经排队的写入也不能绕过暂停。
+  const guarded = (): Promise<T> => {
+    if (blocked !== null && !opts.allowWhenBlocked) return Promise.reject(new WritesPausedError(blocked));
+    return run();
+  };
+  const next = tail.then(guarded, guarded);
   tail = next.catch(() => undefined);
   return next;
 }

@@ -11,12 +11,13 @@ const ROLLBACK_ROOTS = [`${FOLDERS.events}/`, `${FOLDERS.reports}/`];
 
 /** 被修改的笔记:改之前与改之后的完整内容。恢复时只有当前内容仍等于「改之后」才还原成「改之前」,绝不覆盖中断之后用户又改过的内容。 */
 interface Modified { path: string; before: string; after: string }
-interface Journal { created: string[]; modified?: Modified[]; committed?: boolean }
+interface Journal { created: string[]; modified?: Modified[]; committed?: boolean; /** 本批的唯一标识(同一组笔记可以出现在不同批次里,光比路径证明不了是本批) */ batch?: string }
 
 /** 这次保存的结果还没有确认(保存日志已保留,等重启后的恢复收尾)。界面应显示中性的「待确认」,而不是「没有保存成功」。 */
 export class CommitPendingError extends Error {
   constructor(message: string) { super(message); this.name = 'CommitPendingError'; }
 }
+const RECOVERY_PAUSE = '启动时发现保存日志,但没能处理完,为避免改动同一批笔记,所有写入已暂停。请先按提示检查相关笔记和保存日志(设置/保存日志.json),处理好之后重启 Obsidian。';
 const PAUSE_REASON = '上一次保存的结果还没有确认(保存日志已保留),为避免改动同一批笔记,所有写入已暂停。请重启 Obsidian,让插件按日志收尾后再继续。'
 
 /** 只允许改跟进与项目笔记(阶段变化只会改这两类);事件/周报仍然只新建、不修改。 */
@@ -36,15 +37,16 @@ let recoveringCount = 0;
  * 绝不能当成「未提交」去回滚:万一标记其实已落盘,回滚到一半失败,重启时恢复会读到已提交、只清日志,半批结果就永远留下了。
  * 读两次,仍不明就是不知道。
  */
-async function readMarker(app: App, created: readonly string[], modified: readonly Modified[]): Promise<'committed' | 'pending' | 'unknown'> {
+async function readMarker(app: App, batch: string, created: readonly string[], modified: readonly Modified[]): Promise<'committed' | 'pending' | 'unknown'> {
   for (let i = 0; i < 2; i++) {
     const j = findJournal(app);
     if (!j) continue;
     try {
       const raw = JSON.parse(await app.vault.read(j)) as Journal;
       // 必须确实是本批的日志(created 与 modified 的路径一致),不是别的批次或随便一个能解析的 JSON,才能据此判断提交状态
-      const mine = Array.isArray(raw.created) && JSON.stringify(raw.created) === JSON.stringify(created)
-        && JSON.stringify((raw.modified ?? []).map(m => m.path)) === JSON.stringify(modified.map(m => m.path));
+      const mine = raw.batch === batch && Array.isArray(raw.created) && JSON.stringify(raw.created) === JSON.stringify(created)
+        && JSON.stringify((raw.modified ?? []).map(m => m.path)) === JSON.stringify(modified.map(m => m.path))
+        && (raw.committed === undefined || typeof raw.committed === 'boolean');   // 标记值必须是布尔,「"true"」之类的损坏值不能当成 pending
       if (mine) return raw.committed === true ? 'committed' : 'pending';
     } catch { /* 再试一次 */ }
   }
@@ -141,7 +143,8 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
   const created: TFile[] = [];
   const applied: Modified[] = [];
   let unknownCommit = false; // 写提交标记报错、读回日志也没读到:提交状态不明,不回滚、不动日志
-  const meta = (committed?: boolean): string => JSON.stringify({ created: paths, ...(modified.length > 0 ? { modified } : {}), ...(committed ? { committed: true } : {}) } satisfies Journal);
+  const batch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const meta = (committed?: boolean): string => JSON.stringify({ batch, created: paths, ...(modified.length > 0 ? { modified } : {}), ...(committed ? { committed: true } : {}) } satisfies Journal);
   await ensureFolder(app, JOURNAL_PATH);
   const journal = await app.vault.create(JOURNAL_PATH, meta());
   try {
@@ -169,7 +172,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     } catch (me) {
       // 回调里的检查不通过 → 标记没有写 → 照常回滚。写入报错、但标记其实已经落盘 → 已经提交,保留结果,不能回滚。落盘结果不明就读回来看;
       // 读回也读不到(不知道) → 什么都不做:保留已写入的笔记与日志,重启后的恢复会按日志的实际状态收尾(已提交只清日志,未提交就还原)。
-      const marker = await readMarker(app, paths, modified);
+      const marker = await readMarker(app, batch, paths, modified);
       if (marker === 'pending') throw me;
       if (marker === 'unknown') {
         unknownCommit = true;
@@ -236,8 +239,10 @@ async function clearCommittedJournal(app: App): Promise<boolean> {
 export function recoverPending(app: App, warn?: (message: string) => void): Promise<number> {
   recoveringCount++;
   return serialized(async () => {
+    // 没处理完就保持(建立)写入暂停,直到日志被处理好:启动恢复失败时,其他入口不能去改同一批笔记
+    const unresolved = (msg: string): Error => { blockWrites(RECOVERY_PAUSE); return new Error(msg); };
     const j = findJournal(app);
-    if (!j) return 0;
+    if (!j) { unblockWrites(); return 0; }
     let journal: Journal;
     try {
       const raw: unknown = JSON.parse(await app.vault.read(j));
@@ -246,9 +251,13 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
       if (mod !== undefined && (!Array.isArray(mod) || mod.some(m => !m || typeof m.path !== 'string' || typeof m.before !== 'string' || typeof m.after !== 'string'))) throw new Error('bad shape');
       journal = raw as Journal;
     } catch {
-      throw new Error(`保存日志「${j.path}」无法读取。我没有删除它,请检查周报/事件目录是否有未完成的文件。`);
+      throw unresolved(`保存日志「${j.path}」无法读取。我没有删除它,请检查周报/事件目录是否有未完成的文件。`);
     }
-    if (journal.committed === true) { await app.vault.delete(j); return 0; }
+    if (journal.committed === true) {
+      try { await app.vault.delete(j); } catch { throw unresolved(`保存日志「${j.path}」已标记为已提交,但没能删除。请手动删除它后重启 Obsidian。`); }
+      unblockWrites();
+      return 0;
+    }
     let removed = 0;
     let allOk = true;
     // 先还原被改过的笔记(阶段变化),再删本次新建的文件;内容在中断之后又被改过的笔记不动,单独报告
@@ -261,14 +270,14 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
       if (typeof p !== 'string' || !safeToDelete(p)) { allOk = false; continue; }
       try { if (await removeIfExists(app, p)) removed++; } catch { allOk = false; }
     }
-    if (allOk) await app.vault.delete(j);
-    else throw new Error('部分未完成的文件没能回滚,保存日志已保留。请检查周报/事件目录。');
+    if (!allOk) throw unresolved('部分未完成的文件没能回滚,保存日志已保留。请检查周报/事件目录。');
+    try { await app.vault.delete(j); } catch { throw unresolved(`未完成的文件已回滚,但保存日志「${j.path}」没能删除。请手动删除它后重启 Obsidian。`); }
+    unblockWrites(); // 日志已经按实际状态处理完:可以继续写入了(先于下面的提示,免得提示抛错时留下暂停)
     if (changedSince.length > 0) {
-      const msg = `上次保存中断后,这些笔记又被改动过,没有自动还原:${changedSince.join('、')}。事件已回滚,请检查它们的阶段与摘要是否正确。`;
+      const msg = `上次保存中断后,这些笔记又被改动过,没有自动还原:${changedSince.join('、')}。事件已回滚,请检查它们是否符合预期。`;
       if (!warn) throw new Error(msg);
       warn(msg); // 日志已清,启动的其余步骤照常进行,只把话说清楚
     }
-    unblockWrites(); // 日志已经按实际状态处理完:可以继续写入了
     return removed;
   }, { allowWhenBlocked: true }).finally(() => { recoveringCount--; });
 }
