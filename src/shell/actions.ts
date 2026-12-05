@@ -150,7 +150,7 @@ export async function acceptStageBaseline(app: App, shown: readonly BaselineCand
 }
 
 /** 写前:重新读 项目/跟进/事件,重新算候选,按 candidateKey 与弹窗快照逐项核对;不一致就抛错。 */
-async function verifyShown(app: App, shown: readonly BaselineCandidate[]): Promise<void> { // 与快照有任何不同就抛错
+async function verifyShown(app: App, shown: readonly BaselineCandidate[]): Promise<void> {
   const now = new Map(baselineCandidates(await readStageFiles(app)).map(c => [c.engagement.path, c]));
   for (const s of shown) {
     const c = now.get(s.engagement.path);

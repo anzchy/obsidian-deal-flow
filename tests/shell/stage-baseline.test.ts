@@ -4,7 +4,7 @@ import { Modal, Notice, TFile, type Command, type FakeEl } from '../mocks/obsidi
 import { makeFakeApp } from '../fakes/fake-app';
 import { BaselineModal } from '../../src/shell/BaselineModal';
 import { acceptStageBaseline, saveStageDecision } from '../../src/shell/actions';
-import { JOURNAL_PATH } from '../../src/shell/journal';
+import { JOURNAL_PATH, recoverPending } from '../../src/shell/journal';
 import { isStagePath } from '../../src/shell/vault-port';
 import { baselineCandidates, candidateKey, findStageViolations, type BaselineCandidate } from '../../src/core/stages';
 import { parseFrontmatter } from '../../src/core/frontmatter';
@@ -471,7 +471,47 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).not.toHaveProperty('stage_baseline'); // B 被还原
   });
 
-  it('a change that arrives after the commit marker was written but before the journal is cleaned up is caught too (audit round 9)', async () => {
+  it('cancel after the marker was written + a failed rollback: the marker is withdrawn so a restart still restores the second note (audit round 10)', async () => {
+    const two = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '深入')]));
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const aBefore = two.store.get('跟进/eng-a.md')!;
+    const bBefore = two.store.get('跟进/eng-b.md')!;
+    const orig = two.app.vault.process;
+    let bCalls = 0;
+    two.app.vault.process = async (f, fn) => {
+      if (f.path === '跟进/eng-b.md' && ++bCalls === 2) throw new Error('磁盘暂时不可写');              // B 的回滚(第 2 次 process)失败
+      const r = await orig(f, fn);
+      if (f.path === JOURNAL_PATH && two.store.get(JOURNAL_PATH)?.includes('"committed":true')) two.externalWrite('跟进/eng-a.md', aBefore); // 标记刚写完:A 被覆写回确认前
+      return r;
+    };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toThrow(/回滚时有文件没能还原.*保存日志已保留/);
+    expect(JSON.parse(two.store.get(JOURNAL_PATH)!).committed).toBeUndefined();                          // 标记被撤回
+    expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).toHaveProperty('stage_baseline');     // B 此刻还留着起点
+    two.app.vault.process = orig;                                                                         // 重启:磁盘恢复正常
+    const warnings: string[] = [];
+    await recoverPending(two.app as never, m => warnings.push(m));
+    expect(two.store.get('跟进/eng-b.md')).toBe(bBefore);                                                 // B 被还原
+    expect(two.store.get('跟进/eng-a.md')).toBe(aBefore);                                                 // A 的外部版本保留
+    expect(two.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('if even withdrawing the marker fails, the error says so (a double fault is reported, not hidden)', async () => {
+    const two = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '深入')]));
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const aBefore = two.store.get('跟进/eng-a.md')!;
+    const orig = two.app.vault.process;
+    let bCalls = 0, jCalls = 0;
+    two.app.vault.process = async (f, fn) => {
+      if (f.path === '跟进/eng-b.md' && ++bCalls === 2) throw new Error('磁盘暂时不可写');
+      if (f.path === JOURNAL_PATH && ++jCalls === 2) throw new Error('日志也写不了');                    // 第 2 次写日志 = 撤回标记
+      const r = await orig(f, fn);
+      if (f.path === JOURNAL_PATH && jCalls === 1) two.externalWrite('跟进/eng-a.md', aBefore);
+      return r;
+    };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toThrow(/标记没能撤回/);
+  });
+
+  it('a change that arrives after the commit marker was written but before the journal process call returns is caught too (audit round 9)', async () => {
     const fake = setup();
     const seen = shown(fake, 'eng-a');
     const orig = fake.app.vault.process;

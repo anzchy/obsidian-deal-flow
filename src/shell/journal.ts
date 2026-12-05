@@ -114,6 +114,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
   const done: string[] = [];
   const created: TFile[] = [];
   const applied: Modified[] = [];
+  let markerAttempted = false; // 已经(尝试)写过「已提交」标记:之后若要取消并且回滚没做完,必须把标记撤回,否则重启后的恢复会把它当成功、不再还原
   const meta = (committed?: boolean): string => JSON.stringify({ created: paths, ...(modified.length > 0 ? { modified } : {}), ...(committed ? { committed: true } : {}) } satisfies Journal);
   await ensureFolder(app, JOURNAL_PATH);
   const journal = await app.vault.create(JOURNAL_PATH, meta());
@@ -135,6 +136,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     }
     await revalidateAll(edits, 'before-commit'); // 提交之前再整体验证一次:期间被同步改过(含新增的冲突副本)就回滚,不留下「确认的是旧版本」的记录
     const lastChecks = [...new Set(edits.map(e => e.lastCheck))];
+    markerAttempted = true;
     await app.vault.process(journal, () => { for (const fn of lastChecks) fn?.(); return meta(true); }); // 写提交标记的这一刻再查一次
     for (const fn of lastChecks) fn?.(); // 标记写完返回之后、清理日志并报告成功之前,这一小段里到达的变化也要消费:有就走回滚
   } catch (e) {
@@ -142,12 +144,14 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     const notRestored: string[] = [];
     for (const m of applied) { try { if ((await restoreIfUnchanged(app, m)) === 'changed') notRestored.push(m.path); } catch { rolledBack = false; } }
     for (const p of done) { try { await removeIfExists(app, p); } catch { rolledBack = false; } }
+    let unmarked = true;
+    if (!rolledBack && markerAttempted) { try { await app.vault.process(journal, () => meta()); } catch { unmarked = false; } } // 回滚没做完:把「已提交」标记撤回,让重启后的恢复继续还原
     if (rolledBack) { try { await removeJournal(app); } catch { /* 日志保留,下次启动再处理 */ } }
     // 回滚前这些笔记又被别处改过,没有自动还原:不能只报原来的错,否则用户不知道它们的阶段可能已经变了
     const base = e instanceof Error ? e.message : String(e);
     const notes: string[] = [];
     if (notRestored.length > 0) notes.push(`${notRestored.join('、')} 在回滚前又被改动过,没有自动还原,请检查它们的阶段、摘要与起点是否正确`);
-    if (!rolledBack) notes.push('回滚时有文件没能还原,保存日志已保留,请重启 Obsidian 让插件尝试恢复(笔记若又被改过,恢复会跳过它并提示),并检查相关跟进的阶段与起点是否正确');
+    if (!rolledBack) notes.push(`回滚时有文件没能还原,保存日志已保留,请重启 Obsidian 让插件尝试恢复(笔记若又被改过,恢复会跳过它并提示),并检查相关跟进的阶段与起点是否正确${unmarked ? '' : ';另外日志里的「已提交」标记没能撤回,重启后恢复可能不会还原,请手动检查'}`);
     if (notes.length > 0) throw new Error(`${base}(另外:${notes.join(';')})`);
     throw e;
   }
