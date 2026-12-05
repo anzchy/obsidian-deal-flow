@@ -22,7 +22,7 @@ const make = {
   deal: () => new NewDealModal({} as never, new Map(), async () => undefined),
   engagement: () => new NewEngagementModal({} as never, deals, ['主基金'], null, async () => undefined),
   folder: () => new FolderModal({} as never, deals, null, () => null, async () => undefined),
-  baseline: () => new BaselineModal({} as never, [{ engagement: { id: 'eng-a', dealId: 'd-1', fund: '主基金', stage: '尽调', outcome: null, started: '2026-11-01', path: '跟进/eng-a.md' }, label: '示例项目甲 · 主基金 · 当前「尽调」', problem: '没有任何记录', absorbedEventIds: [] }], async () => undefined),
+  baseline: () => new BaselineModal({} as never, [{ engagement: { id: 'eng-a', dealId: 'd-1', fund: '主基金', stage: '尽调', outcome: null, started: '2026-11-01', path: '跟进/eng-a.md' }, label: '示例项目甲 · 主基金 · 当前「尽调」', problem: '没有任何记录', absorbedEventIds: [], dealId: 'd-1', dropReason: null, baseline: null, baselineEvents: null }], async () => undefined),
   stage: () => new StageChangeModal({} as never, deals, [{ id: 'eng-a', dealId: 'd-1', fund: '主基金', stage: '线索', outcome: null, started: '2026-11-01', path: '跟进/eng-a.md' }], null, '作者甲', async () => undefined),
   alias: () => new DealIdentityModal({} as never, 'alias', deals, null, async () => undefined),
   rename: () => new DealIdentityModal({} as never, 'rename', deals, null, async () => undefined),
