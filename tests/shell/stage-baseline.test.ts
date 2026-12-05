@@ -471,59 +471,6 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).not.toHaveProperty('stage_baseline'); // B 被还原
   });
 
-  it('cancel after the marker was written + a failed rollback: the marker is withdrawn so a restart still restores the second note (audit round 10)', async () => {
-    const two = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '深入')]));
-    const seen = shown(two, 'eng-a', 'eng-b');
-    const aBefore = two.store.get('跟进/eng-a.md')!;
-    const bBefore = two.store.get('跟进/eng-b.md')!;
-    const orig = two.app.vault.process;
-    let bCalls = 0;
-    two.app.vault.process = async (f, fn) => {
-      if (f.path === '跟进/eng-b.md' && ++bCalls === 2) throw new Error('磁盘暂时不可写');              // B 的回滚(第 2 次 process)失败
-      const r = await orig(f, fn);
-      if (f.path === JOURNAL_PATH && two.store.get(JOURNAL_PATH)?.includes('"committed":true')) two.externalWrite('跟进/eng-a.md', aBefore); // 标记刚写完:A 被覆写回确认前
-      return r;
-    };
-    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toThrow(/回滚时有文件没能还原.*保存日志已保留/);
-    expect(JSON.parse(two.store.get(JOURNAL_PATH)!).committed).toBeUndefined();                          // 标记被撤回
-    expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).toHaveProperty('stage_baseline');     // B 此刻还留着起点
-    two.app.vault.process = orig;                                                                         // 重启:磁盘恢复正常
-    const warnings: string[] = [];
-    await recoverPending(two.app as never, m => warnings.push(m));
-    expect(two.store.get('跟进/eng-b.md')).toBe(bBefore);                                                 // B 被还原
-    expect(two.store.get('跟进/eng-a.md')).toBe(aBefore);                                                 // A 的外部版本保留
-    expect(two.store.has(JOURNAL_PATH)).toBe(false);
-  });
-
-  it('if even withdrawing the marker fails, the error says so (a double fault is reported, not hidden)', async () => {
-    const two = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '深入')]));
-    const seen = shown(two, 'eng-a', 'eng-b');
-    const aBefore = two.store.get('跟进/eng-a.md')!;
-    const orig = two.app.vault.process;
-    let bCalls = 0, jCalls = 0;
-    two.app.vault.process = async (f, fn) => {
-      if (f.path === '跟进/eng-b.md' && ++bCalls === 2) throw new Error('磁盘暂时不可写');
-      if (f.path === JOURNAL_PATH && ++jCalls === 2) throw new Error('日志也写不了');                    // 第 2 次写日志 = 撤回标记
-      const r = await orig(f, fn);
-      if (f.path === JOURNAL_PATH && jCalls === 1) two.externalWrite('跟进/eng-a.md', aBefore);
-      return r;
-    };
-    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toThrow(/标记没能撤回/);
-  });
-
-  it('a change that arrives after the commit marker was written but before the journal process call returns is caught too (audit round 9)', async () => {
-    const fake = setup();
-    const seen = shown(fake, 'eng-a');
-    const orig = fake.app.vault.process;
-    fake.app.vault.process = async (f, fn) => {
-      const r = await orig(f, fn);
-      if (f.path === JOURNAL_PATH) fake.externalWrite('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace(/stage_baseline.*\n/g, '')); // 标记写完、返回之前
-      return r;
-    };
-    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('确认的过程中相关目录里有内容被改动');
-    expect(fake.store.get('跟进/eng-a.md')).not.toContain('stage_baseline');
-  });
-
   it('batch: note A is overwritten while note B is being written (A\'s own write is already over) → everything is cancelled', async () => {
     const two = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '深入')]));
     const seen = shown(two, 'eng-a', 'eng-b');
@@ -543,6 +490,61 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     const orig = fake.app.vault.process;
     fake.app.vault.process = async (f, fn) => { const r = await orig(f, fn); if (f.path === '跟进/eng-a.md') { fake.emit('modify', f.path); fake.emit('modify', f.path); } return r; }; // 事件在 process 返回之前多发几次
     await expect(acceptStageBaseline(fake.app as never, shown(fake, 'eng-a'))).resolves.toBe(1);
+  });
+
+  it('the commit marker is the last cancel point: the check inside its write cancels, and until it is written the journal can never look committed (audit round 11)', async () => {
+    const two = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '深入')]));
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const bBefore = two.store.get('跟进/eng-b.md')!;
+    const orig = two.app.vault.process;
+    let bCalls = 0;
+    two.app.vault.process = async (f, fn) => {
+      if (f.path === JOURNAL_PATH) two.externalWrite('事件/ev-77.md', unrelatedEvent);     // 标记写入的这一刻:同步新增了一篇笔记 → 回调里的检查不通过
+      if (f.path === '跟进/eng-b.md' && ++bCalls === 2) throw new Error('磁盘暂时不可写');  // B 的回滚(第 2 次 process)失败
+      return orig(f, fn);
+    };
+    await expect(acceptStageBaseline(two.app as never, seen)).rejects.toThrow(/回滚时有文件没能还原.*保存日志已保留/);
+    const journal = JSON.parse(two.store.get(JOURNAL_PATH)!);
+    expect(journal.committed).toBeUndefined();                                            // 标记从未写下:此刻崩溃,重启也会继续还原
+    expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).toHaveProperty('stage_baseline');
+    two.app.vault.process = orig;                                                         // 「重启」:磁盘恢复正常
+    await recoverPending(two.app as never, () => undefined);
+    expect(two.store.get('跟进/eng-b.md')).toBe(bBefore);                                  // B 被还原
+    expect(two.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('an external edit that arrives after the marker was written is an ordinary edit after the operation: it succeeds and the edit is kept (audit round 11)', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => {
+      const r = await orig(f, fn);
+      if (f.path === JOURNAL_PATH) fake.externalWrite('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace(/stage_baseline.*\n/g, '')); // 标记已写完
+      return r;
+    };
+    await expect(acceptStageBaseline(fake.app as never, seen)).resolves.toBe(1);
+    expect(fake.store.get('跟进/eng-a.md')).not.toContain('stage_baseline');             // 外部的编辑生效,没有被我们回滚覆盖
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('if writing the marker throws but the marker did land, the operation counts as committed (nothing is rolled back)', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => { const r = await orig(f, fn); if (f.path === JOURNAL_PATH) throw new Error('写入返回前出错'); return r; };
+    await expect(acceptStageBaseline(fake.app as never, seen)).resolves.toBe(1);
+    expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data.stage_baseline).toBe('尽调');
+  });
+
+  it('if writing the marker throws and it did NOT land, everything is rolled back', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const before = snapshot(fake);
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => { if (f.path === JOURNAL_PATH) throw new Error('日志写不了'); return orig(f, fn); };
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('日志写不了');
+    expect(fake.store.get('跟进/eng-a.md')).toBe(before.get('跟进/eng-a.md'));
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
 
   it('changes outside the watched folders (a weekly report, settings) do not matter', async () => {
