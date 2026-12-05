@@ -82,7 +82,7 @@ describe('acceptStageBaseline', () => {
     const orig = fake.app.vault.read;
     let n = 0;
     // 候选是第一次读出来的;写入前(第二次读到这篇)它已被改成了别的阶段
-    fake.app.vault.read = async f => { const v = await orig(f); return f.path === '跟进/eng-a.md' && ++n === 2 ? v.replace('stage: 尽调', 'stage: 投决') : v; };
+    fake.app.vault.read = async f => { const v = await orig(f); return f.path === '跟进/eng-a.md' && ++n === 3 ? v.replace('stage: 尽调', 'stage: 投决') : v; };
     await expect(acceptStageBaseline(fake.app as never, shown(fake, 'eng-a'))).rejects.toThrow('被改动过');
     expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data).not.toHaveProperty('stage_baseline');
   });
@@ -143,7 +143,7 @@ describe('the snapshot covers everything that decides what gets written (audit r
     let n = 0;
     fake.app.vault.read = async f => {
       const v = await orig(f);
-      return f.path === '跟进/eng-a.md' && ++n === 2 ? v.replace('engagement_id: eng-a', 'engagement_id: eng-zzz') : v;
+      return f.path === '跟进/eng-a.md' && ++n === 3 ? v.replace('engagement_id: eng-a', 'engagement_id: eng-zzz') : v;
     };
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('被改动过');
   });
@@ -165,7 +165,7 @@ describe('the snapshot covers everything that decides what gets written (audit r
       // 真的落盘:写入前最后一次重读时,磁盘上的内容已经是改过的了(之后日志的逐字节比对也以它为准,只有「整篇原文」兜底能发现)
       fake.app.vault.read = async f => {
         const v = await orig(f);
-        if (f.path !== '跟进/eng-a.md' || ++n !== 2) return v;
+        if (f.path !== '跟进/eng-a.md' || ++n !== 3) return v;
         const m = mutate(v); fake.store.set(f.path, m); return m;
       };
       const before = snapshot(fake);
@@ -223,7 +223,7 @@ describe('the decision events being absorbed are re-checked at write time (audit
     // 锁内重算读事件之后、写入前重读跟进的那一刻,事件被同步改了(落盘)
     fake.app.vault.read = async f => {
       const v = await orig(f);
-      if (f.path === '跟进/eng-a.md' && ++n === 2) fake.store.set('事件/ev-1.md', E1.replace('stage_to: 初聊', 'stage_to: 深入'));
+      if (f.path === '跟进/eng-a.md' && ++n === 3) fake.store.set('事件/ev-1.md', E1.replace('stage_to: 初聊', 'stage_to: 深入'));
       return v;
     };
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('在你确认之后被改动过');
@@ -247,12 +247,51 @@ describe('the decision events being absorbed are re-checked at write time (audit
     expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
 
+  it('a conflicting copy (same event_id) that sync adds after the checks cancels and rolls the note back (audit round 5)', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.read;
+    let n = 0;
+    // 读到的顺序:1 锁内核对 / 2 写前整体验证 / 3 日志读「改之前」 / 4 提交前验证。在第 3 次读之后同步新增一篇同 ID 的冲突副本
+    fake.app.vault.read = async f => {
+      const v = await orig(f);
+      if (f.path === '跟进/eng-a.md' && ++n === 3) fake.store.set('事件/ev-1 (conflicted copy).md', E1.replace('决策\n', '同步产生的冲突副本\n'));
+      return v;
+    };
+    const before = snapshot(fake);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('在你确认之后被改动过');
+    expect(fake.store.get('跟进/eng-a.md')).toBe(before.get('跟进/eng-a.md'));          // 已写入的起点被还原
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('a change that the before-write verification sees is refused before any journal is created or note is processed', async () => {
+    const fake = setup();                                    // 文件顺序:项目、跟进(eng-a, eng-b)、事件——写前验证先读跟进、后读事件
+    const seen = shown(fake, 'eng-a');
+    const created: string[] = [];
+    const origCreate = fake.app.vault.create;
+    fake.app.vault.create = async (p: string, c: string) => { created.push(p); return origCreate(p, c); };
+    const processed: string[] = [];
+    const origProcess = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => { processed.push(f.path); return origProcess(f, fn); };
+    const origRead = fake.app.vault.read;
+    let n = 0;
+    fake.app.vault.read = async f => {
+      const v = await origRead(f);
+      if (f.path === '跟进/eng-a.md' && ++n === 2) fake.store.set('事件/ev-1.md', E1.replace('stage_to: 初聊', 'stage_to: 深入')); // 第 2 次读 = 写前验证;随后它读到被改的事件
+      return v;
+    };
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('打开弹窗之后变了');
+    expect(created).toEqual([]);                             // 连保存日志都没创建
+    expect(processed).toEqual([]);                           // 没有对任何笔记调用过 process
+    expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data).not.toHaveProperty('stage_baseline');
+  });
+
   it('an absorbed event that was moved away before the write also cancels', async () => {
     const fake = setup();
     const seen = shown(fake, 'eng-a');
     const orig = fake.app.vault.read;
     let n = 0;
-    fake.app.vault.read = async f => { const v = await orig(f); if (f.path === '跟进/eng-a.md' && ++n === 2) fake.store.delete('事件/ev-1.md'); return v; };
+    fake.app.vault.read = async f => { const v = await orig(f); if (f.path === '跟进/eng-a.md' && ++n === 3) fake.store.delete('事件/ev-1.md'); return v; };
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('被改动过');
   });
 });

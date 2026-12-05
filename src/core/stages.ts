@@ -130,8 +130,11 @@ export interface NoteEdit {
   path: string; guards: Array<{ key: string; equals: Value }>; patches: Array<{ key: string; value: Value }>;
   /** 要求笔记此刻逐字节等于这份原文(用户确认时看到的那一份);比逐个字段的守卫更强,任何字段变了都会取消 */
   exact?: string;
-  /** 这次修改所依据的其他笔记(例如被吸收的决策事件)的 [路径, 原文]:写入前与提交前由写入器再逐字节核对,变了就取消并回滚 */
-  relatedExact?: Array<[string, string]>;
+  /**
+   * 写入器在「写任何东西之前」('before-write')和「标记提交之前」('before-commit')各调用一次:重新验证这次修改所依据的整体前提
+   * (写前:弹窗里看到的候选与现在完全一致;提交前:笔记就是写出来的样子、被吸收的事件集合没变、没有新增冲突副本),不成立就抛错、整批取消并回滚。只靠重读快照里的路径,发现不了同步新增的冲突副本,所以由调用方给出完整的重新验证。
+   */
+  revalidate?: (phase: 'before-write' | 'before-commit') => Promise<void>;
 }
 
 const normValue = (v: unknown): unknown => (typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null)); // 空串、空白与 null 视为同一个「空」,与 listEngagements 一致
@@ -170,6 +173,28 @@ const validState = (s: string): boolean => stageIndex(s) !== -1 || (s.startsWith
 
 const strOf = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
 
+/** 整个事件目录里出现不止一次的 event_id。 */
+function duplicatedEventIds(vault: VaultFiles): Set<string> {
+  const count = new Map<string, number>();
+  for (const [path, content] of vault) {
+    if (!path.startsWith(`${FOLDERS.events}/`) || !path.endsWith('.md')) continue;
+    const id = strOf(parseFrontmatter(content).data.event_id);
+    if (id !== null) count.set(id, (count.get(id) ?? 0) + 1);
+  }
+  return new Set([...count].filter(([, n]) => n > 1).map(([id]) => id));
+}
+
+/** 一条跟进关联的决策事件(带阶段变化或结局的)的 [路径, 原文](按路径排序),以及其中有没有与别的事件重复的 ID。 */
+export function relatedEventsOf(vault: VaultFiles, engagementId: string): { texts: Array<[string, string]>; duplicated: boolean } {
+  const mine = lockedEvents(vault).get(engagementId) ?? [];
+  const dup = duplicatedEventIds(vault);
+  const ids = mine.map(e => e.id);
+  return {
+    texts: mine.map(e => [e.path, vault.get(e.path) ?? ''] as [string, string]).sort((a, b) => a[0].localeCompare(b[0])),
+    duplicated: new Set(ids).size !== ids.length || ids.some(id => dup.has(id)),
+  };
+}
+
 /** 每条跟进的决策事件(带阶段变化或结局的):每条是图上的一条边,从 stage_from 到(stage_to 或「结局:X」)。 */
 function lockedEvents(vault: VaultFiles): Map<string, Array<{ id: string; path: string; from: string | null; to: string }>> {
   const events = new Map<string, Array<{ id: string; path: string; from: string | null; to: string }>>();
@@ -202,13 +227,7 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
     if (typeof id === 'string' && id !== '') idCount.set(id, (idCount.get(id) ?? 0) + 1);
   }
   const dupIds = new Set([...idCount].filter(([, n]) => n > 1).map(([id]) => id));
-  const eventIdCount = new Map<string, number>();
-  for (const [path, content] of vault) {
-    if (!path.startsWith(`${FOLDERS.events}/`) || !path.endsWith('.md')) continue;
-    const id = strOf(parseFrontmatter(content).data.event_id);
-    if (id !== null) eventIdCount.set(id, (eventIdCount.get(id) ?? 0) + 1);
-  }
-  const dupEventIds = new Set([...eventIdCount].filter(([, n]) => n > 1).map(([id]) => id)); // 整个事件目录里重复的事件 ID
+  const dupEventIds = duplicatedEventIds(vault); // 整个事件目录里重复的事件 ID
   for (const [path, content] of vault) {
     if (!path.startsWith(`${FOLDERS.engagements}/`) || !path.endsWith('.md')) continue;
     const { data } = parseFrontmatter(content);
@@ -288,7 +307,6 @@ export function baselineEdit(c: BaselineCandidate): NoteEdit {
       { key: 'stage', equals: e.stage }, { key: 'outcome', equals: e.outcome },
       { key: 'drop_reason', equals: c.dropReason }, { key: 'stage_baseline', equals: c.baseline },
     ],
-    relatedExact: c.eventTexts, // 被吸收的决策事件在写入前、提交前也必须还是你看到的那份
     exact: c.noteText, // 兜底:整篇笔记逐字节等于用户看到的那份(基金、开始日期、旧吸收列表……任何字段变了都会取消,不必逐个枚举)
     patches: [
       { key: 'stage_baseline', value: stateLabel(e.stage, e.outcome) },
@@ -334,7 +352,7 @@ export function baselineCandidates(vault: VaultFiles): BaselineCandidate[] {
     baselineEvents: list,
     absorbedEventIds: (events.get(engagement.id) ?? []).map(x => x.id).sort(), // 重复 ID 的跟进不会走到这里(它们不可确认)
     noteText: vault.get(engagement.path) ?? '',
-    eventTexts: (events.get(engagement.id) ?? []).map(x => [x.path, vault.get(x.path) ?? ''] as [string, string]).sort((a, b) => a[0].localeCompare(b[0])),
+    eventTexts: relatedEventsOf(vault, engagement.id).texts,
     label: `${dl[engagement.dealId] ?? engagement.dealId} · ${engagement.fund} · 当前「${engagement.outcome ?? engagement.stage ?? '?'}」${engagement.started ? ` · ${engagement.started}` : ''} · ${engagement.id.replace(/^eng-/, '')}`,
     problem: bad.get(engagement.path)!.problems[0]!,
     }; }).sort((a, b) => a.label.localeCompare(b.label));
