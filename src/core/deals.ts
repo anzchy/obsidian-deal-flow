@@ -135,10 +135,16 @@ export function dealSuggestionLabels(
       out[d.id] = `${base(d)} · ${file} · ${d.id.replace(/^d-/, '')}`;
     }
   }
-  // 极端情形:展开后的标签与别的项目撞车(例如某项目的名字恰好等于另一项目展开后的串)——再按完整 ID 区分一次,保证两两不同
-  const seen = new Map<string, number>();
-  for (const l of Object.values(out)) seen.set(norm(l), (seen.get(norm(l)) ?? 0) + 1);
-  for (const d of deals) if ((seen.get(norm(out[d.id]!)) ?? 0) > 1) out[d.id] = `${out[d.id]} · ${d.id}`;
+  // 极端情形:展开后的标签与别的项目撞车(例如某项目的名字恰好等于另一项目展开后的串,甚至等于再追加完整 ID 之后的串)。
+  // 按顺序给每个项目定标签,撞了就追加完整 ID,仍撞就追加序号,直到不重复——保证两两不同,不论怎么构造。
+  const used = new Set<string>();
+  for (const d of deals) {
+    let label = out[d.id]!;
+    if (used.has(norm(label))) label = `${label} · ${d.id}`;
+    for (let n = 2; used.has(norm(label)); n++) label = `${out[d.id]} · ${d.id} · ${n}`;
+    used.add(norm(label));
+    out[d.id] = label;
+  }
   return out;
 }
 

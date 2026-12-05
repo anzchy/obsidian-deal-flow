@@ -170,6 +170,13 @@ describe('renameDeal (DEAL-03)', () => {
 });
 
 describe('dealSuggestionLabels: collisions across groups', () => {
+  it('stays unique even when a project is named like the label another project gets after the first fix-up', () => {
+    const mk = (id: string, name: string, path: string): Deal => ({ id, name, aliases: [], path });
+    const ds = [mk('d-aaaaaaaa', '甲', '项目/甲.md'), mk('d-bbbbbbbb', '甲', '项目/甲 (2).md'),
+      mk('d-cccccccc', '甲 · 甲 · aaaaaaaa', '项目/c.md'), mk('d-dddddddd', '甲 · 甲 · aaaaaaaa · d-aaaaaaaa', '项目/d.md')];
+    const l = dealSuggestionLabels(ds);
+    expect(new Set(Object.values(l).map(x => x.trim().toLowerCase())).size).toBe(4);
+  });
   it('stays unique even when one project is named like another project\'s expanded label', () => {
     const a = { ...deal('d-aaaa', 'X', [], undefined), path: '项目/X.md' };
     const b = { ...deal('d-bbbb', 'X', [], undefined), path: '项目/X (2).md' };
