@@ -128,7 +128,8 @@ export function summaryAfter(all: readonly Engagement[], e: Engagement, c: Stage
  */
 export interface NoteEdit { path: string; guards: Array<{ key: string; equals: Value }>; patches: Array<{ key: string; value: Value }> }
 
-const sameValue = (a: unknown, b: Value): boolean => (a ?? null) === (b ?? null) || (typeof a === 'string' && typeof b === 'string' && a.trim() === b.trim());
+const normValue = (v: unknown): unknown => (typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null)); // 空串、空白与 null 视为同一个「空」,与 listEngagements 一致
+const sameValue = (a: unknown, b: Value): boolean => normValue(a) === normValue(b);
 
 /** 应用一次笔记修改:先核对 guards,再逐个改属性。guards 不成立时抛错(消息可直接给用户看)。 */
 export function applyNoteEdit(content: string, edit: NoteEdit): string {
@@ -157,7 +158,7 @@ export interface StageViolation { engagementId: string; path: string; problems: 
 
 /**
  * 检查每条跟进:阶段与结局互斥、取值合法、放弃有原因,并且当前状态能被它的决策事件历史解释:
- * 没有任何带阶段变化/结局的事件时必须还是「线索」且没有结局;有事件时,必须等于最近一天的某条事件的结果。
+ * 没有任何带阶段变化/结局的事件时必须还是「线索」且没有结局;有事件时,必须是某条事件的结果(不比较日期:周报可补记本周任意一天)。
  * 插件拦不住用户在 Obsidian 里直接改属性,所以这里只负责发现并说清楚,不自动改回。
  */
 export function findStageViolations(vault: VaultFiles): StageViolation[] {
@@ -189,14 +190,13 @@ export function findStageViolations(vault: VaultFiles): StageViolation[] {
     if (typeof data.deal_id === 'string' && !dealIds.has(data.deal_id)) p.push('指向的项目不存在');
     const hist = events.get(data.engagement_id) ?? [];
     if (p.length === 0) {
-      if (hist.length === 0) {
-        if (s !== '线索' || o !== null) p.push(`当前是「${o ?? s}」,但没有任何记录这次变化的决策事件`);
-      } else {
-        const last = hist.reduce((m, e) => (e.day > m ? e.day : m), '');
-        const latest = hist.filter(e => e.day === last);
-        if (!latest.some(e => (e.outcome !== null ? e.outcome === o && s === null : e.stage === s && o === null))) {
-          p.push(`当前是「${o ?? s}」,与最近的决策事件(${last})记录的结果不一致`);
-        }
+      // 周报可以补记本周任意一天,所以事件的日期不能当先后顺序用。能做的核对是:当前状态必须是某条决策事件的结果;
+      // 一条事件都没有时,必须还是刚新建的「线索」。手改成任何没有事件记录过的状态都会被发现。
+      const explained = hist.some(e => (e.outcome !== null ? e.outcome === o && s === null : e.stage === s && o === null));
+      if (hist.length === 0 ? (s !== '线索' || o !== null) : !explained) {
+        p.push(hist.length === 0
+          ? `当前是「${o ?? s}」,但没有任何记录这次变化的决策事件`
+          : `当前是「${o ?? s}」,但没有任何一条决策事件把它改成这个状态`);
       }
     }
     if (p.length > 0) out.push({ engagementId: data.engagement_id, path, problems: p });

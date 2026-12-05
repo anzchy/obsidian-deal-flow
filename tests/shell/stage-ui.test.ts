@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import DealFlowPlugin from '../../src/main';
-import { Notice, type Command, type FakeEl } from '../mocks/obsidian';
+import { Modal, Notice, type Command, type FakeEl } from '../mocks/obsidian';
 import { makeFakeApp } from '../fakes/fake-app';
 import { ReportModal } from '../../src/shell/ReportModal';
 import { StageChangeModal } from '../../src/shell/StageChangeModal';
@@ -10,7 +10,12 @@ import type { Deal } from '../../src/core/deals';
 import type { Engagement } from '../../src/core/engagements';
 import type { Row, SavePlan } from '../../src/core/reports';
 
-beforeEach(() => Notice.reset());
+const failCheck = vi.hoisted(() => ({ on: false }));
+vi.mock('../../src/core/stages', async orig => {
+  const m = await orig<typeof import('../../src/core/stages')>();
+  return { ...m, findStageViolations: (...a: Parameters<typeof m.findStageViolations>) => { if (failCheck.on) throw new Error('检查坏了'); return m.findStageViolations(...a); } };
+});
+beforeEach(() => { Notice.reset(); failCheck.on = false; Modal.instances.length = 0; });
 const tick = () => new Promise(r => setTimeout(r, 0));
 const texts = (sel: FakeEl) => sel.children.map(c => c.text);
 const deals: Deal[] = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }, { id: 'd-2', name: '示例项目乙', aliases: [], path: '项目/乙.md' }];
@@ -220,6 +225,38 @@ describe('StageChangeModal (ENG-02, ENG-03, ENG-04)', () => {
     expect(calls[0]![1]).toEqual({ outcome: '放弃', reason: '估值太高' });
   });
 
+  it('never carries a reason the user can no longer see: switching to 推进 or to another engagement clears it', async () => {
+    const calls: unknown[][] = [];
+    const { engSel, choice, reason, button } = openStage([eng('eng-a', 'd-1', { stage: '深入' }), eng('eng-b', 'd-2', { stage: '深入' })], async (...a) => { calls.push(a); }, 'eng-a');
+    choose(choice, 'out:放弃'); reason.value = '团队内讧';
+    choose(choice, 'to:立项');                       // 改选推进:原因框藏起来,里面的旧文字必须清掉
+    expect(reason.value).toBe('');
+    choose(choice, 'out:放弃'); reason.value = '团队内讧';
+    engSel.value = 'eng-b'; engSel.fire('change');   // 换了公司:上一家的原因不能留下
+    expect(reason.value).toBe('');
+    choose(choice, 'to:立项'); button.fire('click'); await tick();
+    expect(calls[0]![1]).toEqual({ toStage: '立项', reason: '' });
+  });
+
+  it('even if the box still holds text, a choice that does not take a reason sends none', async () => {
+    const calls: unknown[][] = [];
+    const { choice, reason, button } = openStage([eng('eng-a', 'd-1', { stage: '深入' })], async (...a) => { calls.push(a); });
+    choose(choice, 'to:立项');
+    reason.value = '残留';
+    button.fire('click'); await tick();
+    expect(calls[0]![1]).toEqual({ toStage: '立项', reason: '' });
+  });
+
+  it('Enter in the reason or author box submits, but not during IME composition', async () => {
+    const calls: unknown[][] = [];
+    const { choice, reason, author } = openStage([eng('eng-a', 'd-1', { stage: '深入' })], async (...a) => { calls.push(a); });
+    choose(choice, 'out:放弃'); reason.value = '估值太高';
+    reason.fire('keydown', { key: 'Enter', isComposing: true }); author.fire('keydown', { key: 'Enter', isComposing: true }); await tick();
+    expect(calls).toEqual([]);
+    reason.fire('keydown', { key: 'Enter' }); await tick();
+    expect(calls).toHaveLength(1);
+  });
+
   it('keeps the dialog open with the reason shown when the save is refused (e.g. 放弃 without a reason)', async () => {
     const { choice, button, error, m } = openStage([eng('eng-a', 'd-1', { stage: '深入' })], async () => { throw new Error('放弃必须填放弃原因'); });
     choose(choice, 'out:放弃'); button.fire('click'); await tick();
@@ -302,15 +339,53 @@ describe('commands and the start-up check', () => {
     expect(Notice.messages[0]).toContain(engagement.path);
   });
 
-  it('a failing check never blocks start-up', async () => {
-    const fake = makeFakeApp();
-    const plugin = new DealFlowPlugin(fake.app as never, {} as never);
-    await plugin.onload();
-    const orig = fake.app.vault.read;
-    let n = 0;
-    fake.app.vault.read = async f => { if (++n === 1) throw new Error('读不了'); return orig(f); };
-    await fake.runLayoutReady();
-    expect((plugin as unknown as { commands: Command[] }).commands.length).toBeGreaterThan(5);
+  it('a failing check never blocks start-up: no error notice, and the steps after it still run (view versions get recorded)', async () => {
+    failCheck.on = true;
+    const { plugin } = await boot();
+    expect(Notice.messages.filter(m => m.includes('操作失败') || m.includes('检查坏了'))).toEqual([]);
+    const data = (await plugin.loadData()) as { baseVersions?: Record<string, number> } | null;
+    expect(Object.keys(data?.baseVersions ?? {}).length).toBeGreaterThan(0); // 检查之后的启动步骤确实执行了
+  });
+
+  it('start-up still reports a recovery that could not restore a note, without stopping the other start-up steps', async () => {
+    const { files, engagement, deal } = await seedVault();
+    const before = files[engagement.path]!;
+    const after = before.replace('stage: 线索', 'stage: 初聊');
+    files[engagement.path] = after.replace('stage: 初聊', 'stage: 深入'); // 中断之后又被改过
+    files['设置/保存日志.json'] = JSON.stringify({ created: [], modified: [{ path: engagement.path, before, after }] });
+    expect(deal.id).toBeDefined();
+    const { plugin } = await boot(files);
+    expect(Notice.messages.some(m => m.includes('没有自动还原') && m.includes(engagement.path))).toBe(true);
+    expect(Notice.messages.some(m => m.startsWith('操作失败'))).toBe(false);
+    const data = (await plugin.loadData()) as { baseVersions?: object } | null;
+    expect(Object.keys(data?.baseVersions ?? {}).length).toBeGreaterThan(0);
+  });
+
+  it('the change-stage command preselects the engagement of the open note and remembers the author afterwards', async () => {
+    const { files, engagement } = await seedVault();
+    const b = await boot(files);
+    b.fake.state.active = engagement.path;
+    await b.plugin.saveData({ author: '作者乙' });
+    await b.cmd('change-stage').callback!();
+    const modal = Modal.instances.at(-1) as unknown as { contentEl: FakeEl };
+    const root = modal.contentEl;
+    expect(root.find('select', 'stage-engagement')!.value).toBe(engagement.id);
+    expect(root.find('input', 'author')!.value).toBe('作者乙');
+    const choice = root.find('select', 'stage-choice')!; choice.value = 'to:初聊'; choice.fire('change');
+    root.find('input', 'author')!.value = '作者丙';
+    root.find('button', 'submit')!.fire('click'); await tick(); await tick();
+    expect(parseFrontmatter(b.fake.store.get(engagement.path)!).data.stage).toBe('初聊');
+    expect(Notice.messages.some(m => m.startsWith('已记录:'))).toBe(true);
+    expect(((await b.plugin.loadData()) as { author?: string }).author).toBe('作者丙');
+  });
+
+  it('on a project page with exactly one engagement in progress, the command preselects that engagement', async () => {
+    const { files, deal, engagement } = await seedVault();
+    const b = await boot(files);
+    b.fake.state.active = deal.path;
+    await b.cmd('change-stage').callback!();
+    const modal = Modal.instances.at(-1) as unknown as { contentEl: FakeEl };
+    expect(modal.contentEl.find('select', 'stage-engagement')!.value).toBe(engagement.id);
   });
 
   it('the event written by a stage change is not tampered with by the hand-edit check: a decision from the plugin passes', async () => {

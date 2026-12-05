@@ -181,8 +181,8 @@ export default class DealFlowPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       void reportErrors(async () => {
-        const n = await recoverPending(this.app);
-        if (n > 0) new Notice(`上次保存周报时中断,已回滚 ${n} 个未完成的文件,请重新保存。`, 10000);
+        const n = await recoverPending(this.app, msg => new Notice(msg, 15000));
+        if (n > 0) new Notice(`上次保存时中断,已回滚 ${n} 个未完成的文件,请重新保存。`, 10000);
         await ensureScaffold(this.app);
         // 阶段只能经校验动作变化;但用户仍可能在 Obsidian 里直接改属性。启动时核对一次,对不上就说清楚(不自动改回)。检查失败不阻塞启动。
         try {

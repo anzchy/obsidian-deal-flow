@@ -136,6 +136,11 @@ describe('applyNoteEdit', () => {
     expect(() => applyNoteEdit(note.replace('线索', '深入'), { path: '跟进/e1.md', guards: [{ key: 'stage', equals: '线索' }], patches: [{ key: 'stage', value: '初聊' }] }))
       .toThrow(/跟进\/e1\.md.*被改动过.*stage/);
   });
+  it('a blank or empty-string value equals null in a guard (an engagement written with outcome: "" is still in progress)', () => {
+    const blank = '---\nengagement_id: e1\nstage: 线索\noutcome: ""\n---\n';
+    expect(() => applyNoteEdit(blank, { path: 'p', guards: [{ key: 'outcome', equals: null }], patches: [{ key: 'stage', value: '初聊' }] })).not.toThrow();
+    expect(() => applyNoteEdit(blank.replace('""', "'  '"), { path: 'p', guards: [{ key: 'outcome', equals: null }], patches: [] })).not.toThrow();
+  });
   it('an empty outcome equals null in a guard', () => {
     expect(() => applyNoteEdit(note, { path: 'p', guards: [{ key: 'outcome', equals: null }], patches: [] })).not.toThrow();
     expect(() => applyNoteEdit(note.replace('outcome:', 'outcome: 放弃'), { path: 'p', guards: [{ key: 'outcome', equals: null }], patches: [] })).toThrow();
@@ -262,9 +267,18 @@ describe('findStageViolations (property edits cannot silently bypass the rules)'
     expect(r).toHaveLength(1);
     expect(r[0]!.problems[0]).toMatch(/没有任何记录这次变化的决策事件/);
   });
-  it('flags a hand edit that disagrees with the latest decision event', () => {
+  it('flags a hand edit to a state that no decision event ever produced', () => {
     const v = vault(eng('eng-a', 'd-1', { stage: '投决' }), ev('ev-1', 'eng-a', '2026-12-03', 'stage_from: 线索\nstage_to: 初聊\n'));
-    expect(findStageViolations(v)[0]!.problems[0]).toMatch(/与最近的决策事件.*不一致/);
+    expect(findStageViolations(v)[0]!.problems[0]).toMatch(/没有任何一条决策事件把它改成这个状态/);
+  });
+  it('flags an engagement reset to 线索 by hand after it had moved on (no event ever led back to 线索)', () => {
+    const v = vault(eng('eng-a', 'd-1', { stage: '线索' }), ev('ev-1', 'eng-a', '2026-12-03', 'stage_from: 线索\nstage_to: 初聊\n'));
+    expect(findStageViolations(v)).toHaveLength(1);
+  });
+  it('does not use event dates as an order: a weekly report may back-date a decision to earlier in the week (no false alarm)', () => {
+    // 周四用「更改跟进阶段」推进到初聊;随后同一天写周报,把周二例会的决策记成推进到深入(日期更早)
+    const v = vault(eng('eng-a', 'd-1', { stage: '深入' }), ev('ev-1', 'eng-a', '2026-12-03', 'stage_from: 线索\nstage_to: 初聊\n'), ev('ev-2', 'eng-a', '2026-12-01', 'stage_from: 初聊\nstage_to: 深入\n'));
+    expect(findStageViolations(v)).toEqual([]);
   });
   it('flags a deleted decision event (the history no longer explains the state)', () => {
     expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '初聊' })))[0]!.problems[0]).toMatch(/没有任何记录/);

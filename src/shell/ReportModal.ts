@@ -141,8 +141,9 @@ export class ReportModal extends Modal {
     if (this.plan) {
       const p = body.createDiv({ cls: 'df-msg df-plan deal-flow-plan', attr: STATUS_ATTR });
       this.planEl = p;
-      p.createDiv({ text: `将新增 ${this.plan.add.length} 条事件(每条一篇事件笔记,编号在保存时生成),并写入周报:${this.plan.files.join('、')}` });
-      if (this.plan.changes?.length) p.createDiv({ cls: 'plan-changes', text: `并更新跟进的阶段:${this.plan.changes.join(';')}(这些决策事件写入后不可删除,只能用新事件更正)` });
+      const lines = p.createDiv({ cls: 'plan-lines' }); // 圆点在左,几段说明在右边上下排
+      lines.createDiv({ text: `将新增 ${this.plan.add.length} 条事件(每条一篇事件笔记,编号在保存时生成),并写入周报:${this.plan.files.join('、')}` });
+      if (this.plan.changes?.length) lines.createDiv({ cls: 'plan-changes', text: `并更新跟进的阶段:${this.plan.changes.join(';')}(这些决策事件写入后不可删除,只能用新事件更正)` });
     }
     const foot = contentEl.createDiv({ cls: 'df-foot' });
     foot.createEl('span', { cls: 'df-status df-hint', text: '保存前先预览:不点保存不会写任何文件' });

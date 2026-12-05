@@ -37,7 +37,7 @@ describe('ReportModal', () => {
   it('shows what a preview would write: the count, the certain report path, and that event ids come at save time', async () => {
     const { el } = open([], async () => ({ add: [{ id: 'ev-1', dealName: '甲', type: '进展', text: 'x', day: '2026-12-03' }], keep: [], remove: [], files: ['周报/2026-W49-作者甲.md'] }));
     el().find('button', 'preview')!.fire('click'); await tick();
-    const text = el().find('div', 'deal-flow-plan')!.children[0]!.text;
+    const text = el().find('div', 'plan-lines')!.children[0]!.text;
     expect(text).toContain('将新增 1 条');
     expect(text).toContain('周报/2026-W49-作者甲.md');
     expect(text).toContain('编号在保存时生成');

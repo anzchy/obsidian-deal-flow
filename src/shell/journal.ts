@@ -41,13 +41,14 @@ async function removeIfExists(app: App, path: string): Promise<boolean> {
 }
 
 /** 当前内容仍等于「改之后」就还原成「改之前」;已经是「改之前」视为已还原;都不是说明之后又被改过,返回 false 且不动它。 */
-async function restoreIfUnchanged(app: App, m: Modified): Promise<boolean> {
+type Restore = 'restored' | 'already-before' | 'changed';
+async function restoreIfUnchanged(app: App, m: Modified): Promise<Restore> {
   const f = asFile(app, m.path);
-  if (!f) return false;
+  if (!f) return 'changed';
   let restored = false;
   await app.vault.process(f, cur => { if (cur === m.after) { restored = true; return m.before; } return cur; });
-  if (restored) return true;
-  return (await app.vault.read(f)) === m.before;
+  if (restored) return 'restored';
+  return (await app.vault.read(f)) === m.before ? 'already-before' : 'changed';
 }
 
 async function removeJournal(app: App): Promise<boolean> {
@@ -121,9 +122,12 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     await app.vault.process(journal, () => meta(true));
   } catch (e) {
     let rolledBack = true;
-    for (const m of applied) { try { await restoreIfUnchanged(app, m); } catch { rolledBack = false; } }
+    const notRestored: string[] = [];
+    for (const m of applied) { try { if ((await restoreIfUnchanged(app, m)) === 'changed') notRestored.push(m.path); } catch { rolledBack = false; } }
     for (const p of done) { try { await removeIfExists(app, p); } catch { rolledBack = false; } }
     if (rolledBack) { try { await removeJournal(app); } catch { /* 日志保留,下次启动再处理 */ } }
+    // 回滚前这些笔记又被别处改过,没有自动还原:不能只报原来的错,否则用户不知道它们的阶段可能已经变了
+    if (notRestored.length > 0) throw new Error(`${e instanceof Error ? e.message : String(e)}(另外:${notRestored.join('、')} 在回滚前又被改动过,没有自动还原,请检查它们的阶段是否正确)`);
     throw e;
   }
   // 已提交:删日志失败不影响结果。
@@ -163,7 +167,7 @@ async function clearCommittedJournal(app: App): Promise<boolean> {
  * 只有日志能正常解析、且所有回滚都成功时才删除日志;否则保留并报错,绝不静默丢弃。
  * 返回回滚的文件数。
  */
-export function recoverPending(app: App): Promise<number> {
+export function recoverPending(app: App, warn?: (message: string) => void): Promise<number> {
   recoveringCount++;
   return serialized(async () => {
     const j = findJournal(app);
@@ -185,7 +189,7 @@ export function recoverPending(app: App): Promise<number> {
     const changedSince: string[] = [];
     for (const m of journal.modified ?? []) {
       if (!safeToModify(m.path)) { allOk = false; continue; }
-      try { if (await restoreIfUnchanged(app, m)) removed++; else changedSince.push(m.path); } catch { allOk = false; }
+      try { const r = await restoreIfUnchanged(app, m); if (r === 'restored') removed++; else if (r === 'changed') changedSince.push(m.path); } catch { allOk = false; }
     }
     for (const p of journal.created) {
       if (typeof p !== 'string' || !safeToDelete(p)) { allOk = false; continue; }
@@ -193,7 +197,11 @@ export function recoverPending(app: App): Promise<number> {
     }
     if (allOk) await app.vault.delete(j);
     else throw new Error('部分未完成的文件没能回滚,保存日志已保留。请检查周报/事件目录。');
-    if (changedSince.length > 0) throw new Error(`上次保存中断后,这些笔记又被改动过,没有自动还原:${changedSince.join('、')}。事件已回滚,请检查它们的阶段是否正确。`);
+    if (changedSince.length > 0) {
+      const msg = `上次保存中断后,这些笔记又被改动过,没有自动还原:${changedSince.join('、')}。事件已回滚,请检查它们的阶段是否正确。`;
+      if (!warn) throw new Error(msg);
+      warn(msg); // 日志已清,启动的其余步骤照常进行,只把话说清楚
+    }
     return removed;
   }).finally(() => { recoveringCount--; });
 }

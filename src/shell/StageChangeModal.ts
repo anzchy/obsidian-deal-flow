@@ -53,6 +53,7 @@ export class StageChangeModal extends Modal {
     const current = (): Engagement => targets.find(t => t.engagement.id === engSelect.value)!.engagement;
     /** 选项随所选跟进的当前阶段变化;原因框只在需要时显示(回退、结局),放弃的原因必填 */
     const refresh = (): void => {
+      reason.value = ''; // 换了跟进:上一条跟进的原因不能留下来
       choice.empty();
       choice.createEl('option', { text: '选择阶段变化…', value: '' });
       for (const o of stageOptions(current())) choice.createEl('option', { text: o.label, value: o.value });
@@ -61,6 +62,7 @@ export class StageChangeModal extends Modal {
     };
     const syncReason = (): void => {
       const o = stageOptions(current()).find(x => x.value === choice.value);
+      if (!o?.needsReason) reason.value = ''; // 原因框被藏起来时,里面看不见的旧文字也要清掉
       if (o?.needsReason) reasonField.parentElement!.removeClass('df-hidden'); else reasonField.parentElement!.addClass('df-hidden');
       reason.setAttribute('placeholder', o?.reasonRequired ? '必填:回退原因 / 放弃原因' : '选填');
     };
@@ -70,7 +72,8 @@ export class StageChangeModal extends Modal {
 
     const submit = async (): Promise<void> => {
       if (this.busy) return;
-      const input = parseStageChoice(choice.value, reason.value);
+      const opt = stageOptions(current()).find(x => x.value === choice.value);
+      const input = parseStageChoice(choice.value, opt?.needsReason ? reason.value : ''); // 只带界面上看得见的原因
       if (input === null) { error.setText('请选阶段变化'); return; }
       if (author.value.trim() === '') { error.setText('请填写作者'); return; }
       this.busy = true; setBusy(true); error.setText('');

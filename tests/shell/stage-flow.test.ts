@@ -152,6 +152,24 @@ describe('atomicity: a failure at any point leaves nothing half-done', () => {
   });
 });
 
+describe('rollback tells the user when a note cannot be restored', () => {
+  it('a note changed by someone else right before the rollback is left alone and named in the error', async () => {
+    const { fake, deal, eng } = await seed();
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => {
+      const r = await orig(f, fn);
+      // 跟进笔记已经改好之后、项目摘要写入之前:跟进笔记被别处又改了,随后项目摘要写入失败 → 回滚
+      if (f.path === eng.path) fake.store.set(f.path, fake.store.get(f.path)!.replace('stage: 初聊', 'stage: 立项'));
+      return r;
+    };
+    fake.failOn.process = p => (p === deal.path ? new Error('文件被锁') : undefined);
+    await expect(saveStageDecision(fake.app as never, { engagementId: eng.id, change: { toStage: '初聊' }, author: '作者甲', day: '2026-12-03' }, rng()))
+      .rejects.toThrow(/文件被锁.*跟进\/eng-11111111\.md.*没有自动还原/);
+    expect(fm(fake, eng.path).stage).toBe('立项');
+    expect(events(fake)).toEqual([]);
+  });
+});
+
 describe('recoverPending restores modified notes after a crash', () => {
   const crashed = async (committed = false) => {
     const { fake, deal, eng } = await seed();
@@ -193,6 +211,25 @@ describe('recoverPending restores modified notes after a crash', () => {
     await expect(recoverPending(fake.app as never)).rejects.toThrow(/没有自动还原.*跟进\/eng-11111111\.md/);
     expect(fake.store.get(eng.path)).toBe(edited);
     expect(fake.store.has('事件/ev-30000000.md')).toBe(false);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('with a warn callback the report is delivered without throwing (start-up carries on), and the journal is cleared', async () => {
+    const { fake, eng } = await crashed();
+    fake.store.set(eng.path, fake.store.get(eng.path)!.replace('stage: 初聊', 'stage: 深入'));
+    const warnings: string[] = [];
+    await expect(recoverPending(fake.app as never, m => warnings.push(m))).resolves.toBeTypeOf('number');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('跟进/eng-11111111.md');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('a note that was never touched (crash right after the journal was written) is not counted as rolled back', async () => {
+    const { fake, deal, eng } = await seed();
+    fake.store.set(JOURNAL_PATH, JSON.stringify({ created: [], modified: [
+      { path: eng.path, before: fake.store.get(eng.path)!, after: fake.store.get(eng.path)!.replace('stage: 线索', 'stage: 初聊') },
+      { path: deal.path, before: fake.store.get(deal.path)!, after: 'x' }] }));
+    expect(await recoverPending(fake.app as never)).toBe(0);
     expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
 
