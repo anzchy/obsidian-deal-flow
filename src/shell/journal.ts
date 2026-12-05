@@ -3,7 +3,7 @@ import { FOLDERS } from '../core/paths';
 import type { Write } from '../core/bases';
 import { applyNoteEdit, type NoteEdit } from '../core/stages';
 import { asFile, ensureFolder } from './vault-port';
-import { blockWrites, serialized, unblockWrites } from './lock';
+import { WritesPausedError, blockWrites, serialized, unblockWrites } from './lock';
 
 // 不用点号开头的文件名:Obsidian 的文件索引会忽略隐藏文件,恢复时可能读不到。
 export const JOURNAL_PATH = '设置/保存日志.json';
@@ -136,17 +136,21 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
   if (edits.some(e => !safeToModify(e.path)) || new Set(edits.map(e => e.path)).size !== edits.length) throw new Error('内部错误:要修改的笔记超出跟进/项目目录,或同一篇被修改了两次。');
   const clash = paths.find(p => occupied(app, p));
   if (clash) throw new Error(`「${clash}」已存在,为避免覆盖已取消保存。`);
-  const committedLeftover = await clearCommittedJournal(app);
+  // 遗留日志:只读一次、按这一次的结果分流。已提交 → 清掉继续(清不掉就报普通错误);未提交或读不懂 → 暂停所有写入,免得别的操作去改同一批笔记。
+  // 这些都发生在本次保存开始之前,所以用「写入已暂停」的错误,不是「结果待确认」。
   const leftover = findJournal(app);
   if (leftover) {
-    if (committedLeftover) throw new Error('上次保存已完成,但未能清理保存日志,请重启 Obsidian 后再保存。');
-    // 遗留的日志既不是已提交、也没被清掉:读不懂(损坏)或确实是上次没做完的。两种都要暂停所有写入,免得别的操作去改同一批笔记
-    let readable = false;
-    try { readable = parseJournalText(await app.vault.read(leftover)) !== null; } catch { /* 读不了 = 读不懂 */ }
-    blockWrites(readable ? PAUSE_REASON : RECOVERY_PAUSE);
-    throw new CommitPendingError(readable
-      ? '检测到上次保存未完成的记录,请重启 Obsidian 让插件先完成恢复。'
-      : '检测到保存日志,但无法读取它(可能已损坏)。为避免改动同一批笔记,所有写入已暂停。请检查「设置/保存日志.json」和相关笔记,处理好后重启 Obsidian。');
+    let parsed: ReturnType<typeof parseJournalText> = null;
+    try { parsed = parseJournalText(await app.vault.read(leftover)); } catch { /* 读不了 = 读不懂 */ }
+    if (parsed?.state === 'committed') {
+      try { await app.vault.delete(leftover); } catch { throw new Error('上次保存已完成,但未能清理保存日志,请重启 Obsidian 后再保存。'); }
+    } else {
+      const readable = parsed !== null;
+      blockWrites(readable ? PAUSE_REASON : RECOVERY_PAUSE);
+      throw new WritesPausedError(readable
+        ? '本次保存没有开始:检测到上次保存未完成的记录,请重启 Obsidian 让插件先完成恢复。'
+        : '本次保存没有开始:检测到保存日志,但无法读取它(可能已损坏)。为避免改动同一批笔记,所有写入已暂停。请检查「设置/保存日志.json」和相关笔记,处理好后重启 Obsidian。');
+    }
   }
   await revalidateAll(edits, 'before-write'); // 写任何东西之前:弹窗里看到的前提(含被吸收的事件集合)现在仍然成立
   // 先在内存里算好每篇被修改笔记的「改之前/改之后」:守卫(阶段仍是构建时看到的)不成立就在写任何东西之前失败。
@@ -235,20 +239,6 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
  */
 export function writeAtomically(app: App, writes: readonly Write[]): Promise<TFile[]> {
   return serialized(() => writeAtomicallyUnlocked(app, writes));
-}
-
-/** 若日志已标记为已提交(上次保存成功、只是没删掉日志),只清理日志,不删任何文件。返回该日志是否确实已提交。 */
-async function clearCommittedJournal(app: App): Promise<boolean> {
-  const j = findJournal(app);
-  if (!j) return false;
-  try {
-    const parsed = parseJournalText(await app.vault.read(j));
-    if (parsed?.state === 'committed') {
-      try { await app.vault.delete(j); } catch { /* 留给外层提示 */ }
-      return true;
-    }
-  } catch { /* 读不了就保持原样,由后面的检查报告 */ }
-  return false;
 }
 
 /**

@@ -669,6 +669,32 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     await expect(createDealAndOpen(bad.app as never, { name: '新项目' }, () => '12345678')).rejects.toBeInstanceOf(WritesPausedError);
   });
 
+  it('a readable but unfinished leftover journal also pauses every other write; a restart (recovery) lifts it (audit round 17)', async () => {
+    const two = twoNotes();
+    const bBefore = two.store.get('跟进/eng-b.md')!;
+    const bAfter = bBefore.replace('stage: 深入', 'stage: 立项');
+    two.store.set('跟进/eng-b.md', bAfter);
+    two.store.set(JOURNAL_PATH, JSON.stringify({ created: [], modified: [{ path: '跟进/eng-b.md', before: bBefore, after: bAfter }] })); // 上次没做完的、读得懂的日志
+    const port = { assertDirectory: () => undefined };
+    const err = await saveStageDecision(two.app as never, { engagementId: 'eng-a', change: { toStage: '投决' }, author: '作者甲', day: '2026-12-03' }, () => '1').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WritesPausedError);                                           // 本次保存没有开始:不是「结果待确认」
+    expect((err as Error).message).toContain('本次保存没有开始');
+    await expect(registerFolder(two.app as never, 'd-1', '/tmp/材料', port as never)).rejects.toBeInstanceOf(WritesPausedError);
+    await recoverPending(two.app as never, () => undefined);                                  // 「重启」:恢复收尾
+    expect(two.store.get('跟进/eng-b.md')).toBe(bBefore);
+    await expect(registerFolder(two.app as never, 'd-1', '/tmp/材料', port as never)).resolves.toBe('/tmp/材料');
+  });
+
+  it('the leftover journal is read only once and sorted by that one result: a committed one is cleared (never a pause)', async () => {
+    const two = twoNotes();
+    two.store.set(JOURNAL_PATH, JSON.stringify({ created: [], committed: true }));
+    const orig = two.app.vault.read;
+    let journalReads = 0;
+    two.app.vault.read = async f => { if (f.path === JOURNAL_PATH) journalReads++; return orig(f); };
+    await expect(saveStageDecision(two.app as never, { engagementId: 'eng-a', change: { toStage: '投决' }, author: '作者甲', day: '2026-12-03' }, () => '1')).resolves.toBeDefined();
+    expect(journalReads).toBe(1);
+  });
+
   it('recovery checks EVERY path in the journal before touching anything (audit round 15)', async () => {
     const two = twoNotes();
     const aText = two.store.get('跟进/eng-a.md')!;
