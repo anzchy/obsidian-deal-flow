@@ -141,6 +141,8 @@ export function serializeFrontmatter(data: Frontmatter): string {
  */
 export function setFrontmatterKey(content: string, key: string, value: Value): string {
   const crlf = content.includes('\r\n');
+  // 同一篇笔记里既有 CRLF 又有单独的 LF:统一换行再还原会把正文里原来的换行整篇改掉。宁可停下,也不改动正文。
+  if (crlf && /(^|[^\r])\n/.test(content)) throw new Error('这篇笔记里混用了两种换行符(Windows 与 Unix),为避免改动正文,已停止。请先统一换行再试。');
   const text = crlf ? content.replace(/\r\n/g, '\n') : content;
   const line = fmtLine(key, value);
   const f = locate(text);

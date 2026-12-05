@@ -40,6 +40,16 @@ async function removeIfExists(app: App, path: string): Promise<boolean> {
   return true;
 }
 
+/** `relatedExact` 里列出的笔记现在必须逐字节等于确认时看到的原文;缺失或不同都抛错(消息可直接给用户看)。 */
+async function assertRelatedUnchanged(app: App, edits: readonly NoteEdit[]): Promise<void> {
+  for (const ed of edits) {
+    for (const [path, text] of ed.relatedExact ?? []) {
+      const f = asFile(app, path);
+      if (!f || (await app.vault.read(f)) !== text) throw new Error(`「${path}」在你确认之后被改动过(或被移走),它记录的阶段变化可能已经不是你看到的那一条,为避免确认没看到的内容,已取消。请重新打开后再试。`);
+    }
+  }
+}
+
 /** 三态:当前仍等于「改之后」→ 还原成「改之前」('restored');本来就是「改之前」→ 'already-before';都不是说明之后又被改过 → 'changed',且不动它。 */
 type Restore = 'restored' | 'already-before' | 'changed';
 async function restoreIfUnchanged(app: App, m: Modified): Promise<Restore> {
@@ -102,6 +112,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     const before = await app.vault.read(f);
     modified.push({ path: ed.path, before, after: applyNoteEdit(before, ed) });
   }
+  await assertRelatedUnchanged(app, edits); // 写任何东西之前:这次修改所依据的其他笔记(被吸收的事件)仍是确认时看到的
   const done: string[] = [];
   const created: TFile[] = [];
   const applied: Modified[] = [];
@@ -122,6 +133,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       if (drifted) throw new Error(`「${m.path}」在保存过程中被改动过,为避免覆盖,已取消保存。`);
       applied.push(m);
     }
+    await assertRelatedUnchanged(app, edits); // 提交之前再核对一次:期间被同步改过就回滚,不留下「确认的是旧版本」的记录
     await app.vault.process(journal, () => meta(true));
   } catch (e) {
     let rolledBack = true;
