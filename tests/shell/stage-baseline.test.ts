@@ -16,12 +16,17 @@ const eng = (id: string, dealId: string, stage: string) =>
   [`跟进/${id}.md`, `---\nengagement_id: ${id}\ndeal_id: ${dealId}\nfund_id: 主基金\nstage: ${stage}\noutcome:\ndrop_reason:\nstarted: 2026-11-01\n---\n跟进\n`] as const;
 const legacy = () => Object.fromEntries([deal('d-1', '示例项目甲'), deal('d-2', '示例项目乙'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-2', '初聊')]);
 const snapshot = (f: ReturnType<typeof makeFakeApp>) => new Map(f.store);
+/** 与界面一样:弹窗里看到的候选(此刻的快照),再按 ID 取出用户选的 */
+const shown = (f: ReturnType<typeof makeFakeApp>, ...ids: string[]): BaselineCandidate[] => {
+  const all = baselineCandidates(new Map(f.store));
+  return ids.map(id => all.find(c => c.engagement.id === id) ?? ({ engagement: { id, dealId: 'd-?', fund: '', stage: null, outcome: null, started: '', path: `跟进/${id}.md` }, label: '', problem: '', absorbedEventIds: [] }));
+};
 
 describe('acceptStageBaseline', () => {
   it('records the current states as the starting points, writing nothing else, and the check goes quiet', async () => {
     const fake = makeFakeApp(legacy());
     const before = snapshot(fake);
-    expect(await acceptStageBaseline(fake.app as never, ['eng-a', 'eng-b'])).toBe(2);
+    expect(await acceptStageBaseline(fake.app as never, shown(fake, 'eng-a', 'eng-b'))).toBe(2);
     const changed = [...fake.store.keys()].filter(k => before.get(k) !== fake.store.get(k)).sort();
     expect(changed).toEqual(['跟进/eng-a.md', '跟进/eng-b.md']);
     expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data).toMatchObject({ stage: '尽调', stage_baseline: '尽调' });
@@ -32,7 +37,7 @@ describe('acceptStageBaseline', () => {
 
   it('after accepting, ordinary stage changes keep working and stay consistent', async () => {
     const fake = makeFakeApp(legacy());
-    await acceptStageBaseline(fake.app as never, ['eng-a']);
+    await acceptStageBaseline(fake.app as never, shown(fake, 'eng-a'));
     await saveStageDecision(fake.app as never, { engagementId: 'eng-a', change: { toStage: '投决' }, author: '作者甲', day: '2026-12-03' }, () => '60000000');
     expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data.stage).toBe('投决');
     expect(findStageViolations(new Map(fake.store)).map(v => v.engagementId)).toEqual(['eng-b']); // 只剩没确认的那条
@@ -41,21 +46,21 @@ describe('acceptStageBaseline', () => {
   it('refuses an engagement that is already consistent, and writes nothing', async () => {
     const fake = makeFakeApp({ ...legacy(), ...Object.fromEntries([eng('eng-c', 'd-1', '线索')]) });
     const before = snapshot(fake);
-    await expect(acceptStageBaseline(fake.app as never, ['eng-c'])).rejects.toThrow('不需要记作起点');
+    await expect(acceptStageBaseline(fake.app as never, shown(fake, 'eng-c'))).rejects.toThrow('不需要记作起点');
     expect(snapshot(fake)).toEqual(before);
   });
 
   it('refuses data that is itself invalid, so a baseline cannot hide it', async () => {
     const fake = makeFakeApp({ ...legacy(), ...Object.fromEntries([eng('eng-x', 'd-1', '终面')]) });
     const before = snapshot(fake);
-    await expect(acceptStageBaseline(fake.app as never, ['eng-x'])).rejects.toThrow('数据本身有问题');
+    await expect(acceptStageBaseline(fake.app as never, shown(fake, 'eng-x'))).rejects.toThrow('数据本身有问题');
     expect(snapshot(fake)).toEqual(before);
   });
 
   it('all or nothing: one bad id in the batch means no note is touched', async () => {
     const fake = makeFakeApp(legacy());
     const before = snapshot(fake);
-    await expect(acceptStageBaseline(fake.app as never, ['eng-a', 'eng-nope'])).rejects.toThrow();
+    await expect(acceptStageBaseline(fake.app as never, shown(fake, 'eng-a', 'eng-nope'))).rejects.toThrow();
     expect(snapshot(fake)).toEqual(before);
   });
 
@@ -68,7 +73,7 @@ describe('acceptStageBaseline', () => {
     const fake = makeFakeApp(legacy());
     const before = snapshot(fake);
     fake.failOn.process = p => (p === '跟进/eng-b.md' ? new Error('文件被锁') : undefined);
-    await expect(acceptStageBaseline(fake.app as never, ['eng-a', 'eng-b'])).rejects.toThrow('文件被锁');
+    await expect(acceptStageBaseline(fake.app as never, shown(fake, 'eng-a', 'eng-b'))).rejects.toThrow('文件被锁');
     expect(snapshot(fake)).toEqual(before);
   });
 
@@ -78,43 +83,120 @@ describe('acceptStageBaseline', () => {
     let n = 0;
     // 候选是第一次读出来的;写入前(第二次读到这篇)它已被改成了别的阶段
     fake.app.vault.read = async f => { const v = await orig(f); return f.path === '跟进/eng-a.md' && ++n === 2 ? v.replace('stage: 尽调', 'stage: 投决') : v; };
-    await expect(acceptStageBaseline(fake.app as never, ['eng-a'])).rejects.toThrow('被改动过');
+    await expect(acceptStageBaseline(fake.app as never, shown(fake, 'eng-a'))).rejects.toThrow('被改动过');
     expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data).not.toHaveProperty('stage_baseline');
+  });
+});
+
+describe('what was shown is what gets confirmed (audit high #1)', () => {
+  it('if the engagement changed after the dialog was opened, the whole batch is cancelled and nothing is written', async () => {
+    const fake = makeFakeApp(legacy());
+    const seen = shown(fake, 'eng-a', 'eng-b');                      // 弹窗里看到的:尽调 / 初聊
+    fake.store.set('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace('stage: 尽调', 'stage: 投决')); // 打开之后别处改了
+    const before = snapshot(fake);
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow(/打开弹窗之后变了.*投决.*尽调/);
+    expect(snapshot(fake)).toEqual(before);
+  });
+  it('a new decision event appearing after the dialog was opened also cancels it', async () => {
+    const fake = makeFakeApp({ ...legacy(), ...Object.fromEntries([['事件/ev-1.md', '---\nevent_id: ev-1\ndeal_id: d-1\nengagement_id: eng-a\ntype: 决策\nweek: 2026-11-30\nday: 2026-12-03\nauthor: 作者甲\nstage_from: 线索\nstage_to: 初聊\n---\n决策\n']]) });
+    const seen = shown(fake, 'eng-a');
+    fake.store.set('事件/ev-2.md', fake.store.get('事件/ev-1.md')!.replace('ev-1', 'ev-2'));
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('打开弹窗之后变了');
+  });
+});
+
+describe('duplicate engagement ids cannot lend their eligibility to another note (audit high #2)', () => {
+  it('both notes are reported as unacceptable, and nothing can be baselined', async () => {
+    const dup = Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), ['跟进/另一篇.md', eng('eng-a', 'd-1', '尽调')[1]]]);
+    const v = new Map(Object.entries(dup));
+    const r = findStageViolations(v);
+    expect(r).toHaveLength(2);
+    expect(r.every(x => !x.baselinable)).toBe(true);
+    expect(r[0]!.problems.join()).toContain('重复');
+    expect(baselineCandidates(v)).toEqual([]);
+  });
+  it('eligibility is bound to the note path: a clean note sharing an id with an acceptable one is not offered', () => {
+    const v = new Map(Object.entries(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调')])));
+    expect(baselineCandidates(v).map(c => c.engagement.path)).toEqual(['跟进/eng-a.md']);
+  });
+});
+
+describe('the baseline fields themselves are validated (audit medium #2, #3)', () => {
+  it('a boolean or list stage_baseline is invalid, not "absent" — it cannot be silently overwritten', () => {
+    for (const raw of ['true', '[初聊]']) {
+      const v = new Map(Object.entries(Object.fromEntries([deal('d-1', '示例项目甲'), ['跟进/eng-a.md', `---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 初聊\noutcome:\nstage_baseline: ${raw}\n---\n`]])));
+      const r = findStageViolations(v);
+      expect(r, raw).toHaveLength(1);
+      expect(r[0]!.baselinable, raw).toBe(false);
+      expect(baselineCandidates(v), raw).toEqual([]);
+    }
+  });
+  it('a missing deal_id is a non-acceptable problem', () => {
+    const v = new Map(Object.entries({ '跟进/eng-a.md': '---\nengagement_id: eng-a\nstage: 初聊\noutcome:\n---\n' }));
+    const r = findStageViolations(v);
+    expect(r[0]!.problems.join()).toContain('缺少项目 ID');
+    expect(r[0]!.baselinable).toBe(false);
+  });
+  it('a leftover absorbed-events list does not hide new events when there is no valid baseline', () => {
+    const base = '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 深入\noutcome:\nstage_baseline_events: [ev-9]\n---\n';
+    const v = new Map(Object.entries(Object.fromEntries([deal('d-1', '示例项目甲'), ['跟进/eng-a.md', base], ['事件/ev-9.md', '---\nevent_id: ev-9\ndeal_id: d-1\nengagement_id: eng-a\ntype: 决策\nday: 2026-12-03\nstage_from: 线索\nstage_to: 初聊\n---\n']])));
+    expect(findStageViolations(v)).toHaveLength(1); // 事件 ev-9 没被吸收(没有有效起点),所以仍参与核对:线索→初聊 走不到「深入」
+  });
+  it('every confirmation writes the complete absorbed list, including an empty one (stale entries cannot survive)', async () => {
+    const stale = '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 尽调\noutcome:\nstage_baseline: 初聊\nstage_baseline_events: [ev-old]\n---\n';
+    const fake = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), ['跟进/eng-a.md', stale]]));
+    await acceptStageBaseline(fake.app as never, shown(fake, 'eng-a'));
+    const d = parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data;
+    expect(d.stage_baseline).toBe('尽调');
+    expect(d.stage_baseline_events).toEqual([]);
   });
 });
 
 describe('BaselineModal', () => {
   const items = (): BaselineCandidate[] => baselineCandidates(new Map(Object.entries(legacy())));
-  const open = (list: BaselineCandidate[], submit: (ids: string[]) => Promise<void> = async () => {}) => {
+  const open = (list: BaselineCandidate[], submit: (s: BaselineCandidate[]) => Promise<void> = async () => {}) => {
     const m = new BaselineModal({} as never, list, submit);
     m.open();
     const el = (m as unknown as { contentEl: FakeEl }).contentEl;
     return { m, el, sel: el.find('select', 'baseline-choice')!, why: el.find('div', 'baseline-why')!, error: el.find('div', 'deal-flow-error')!, button: el.find('button', 'submit')! };
   };
 
-  it('offers 全部 N 条 first, then each candidate with its state', () => {
+  it('offers 请选择… first (nothing is chosen by default), then 全部 N 条, then each candidate with its state', () => {
     const { sel } = open(items());
     const t = texts(sel);
-    expect(t[0]).toBe('全部 2 条');
+    expect(sel.value).toBe('');
+    expect(t[0]).toBe('请选择…');
+    expect(t[1]).toBe('全部 2 条');
     expect(t.slice(1).join('|')).toContain('当前「尽调」');
     expect(t.slice(1).join('|')).toContain('当前「初聊」');
   });
 
   it('explains the reason for the chosen one, and states what the action does and does not do', () => {
     const { sel, why, el } = open(items());
-    expect(why.text).toContain('没有决策事件记录');
-    sel.value = 'eng-a'; sel.fire('change');
+    expect(why.text).toContain('选一条');
+    sel.value = '*'; sel.fire('change');
+    expect(why.text).toContain('将确认 2 条跟进');
+    sel.value = 'eng-a|跟进/eng-a.md'; sel.fire('change');
     expect(why.text).toContain('当前是「尽调」');
+    expect(why.text).toContain('已有的 0 条决策事件');
     expect(el.all().some(c => c.text.includes('不产生决策事件'))).toBe(true);
+  });
+
+  it('does nothing until something is chosen (no accidental batch confirmation)', async () => {
+    const calls: unknown[] = [];
+    const { button, error } = open(items(), async s => { calls.push(s); });
+    button.fire('click'); await tick();
+    expect(error.text).toContain('请先选');
+    expect(calls).toEqual([]);
   });
 
   it('submits every candidate for 全部, or just the chosen one', async () => {
     const calls: string[][] = [];
-    const a = open(items(), async ids => { calls.push(ids); });
-    a.button.fire('click'); await tick();
+    const a = open(items(), async s => { calls.push(s.map(x => x.engagement.id)); });
+    a.sel.value = '*'; a.sel.fire('change'); a.button.fire('click'); await tick();
     expect(calls[0]!.slice().sort()).toEqual(['eng-a', 'eng-b']);
-    const b = open(items(), async ids => { calls.push(ids); });
-    b.sel.value = 'eng-b'; b.sel.fire('change'); b.button.fire('click'); await tick();
+    const b = open(items(), async s => { calls.push(s.map(x => x.engagement.id)); });
+    b.sel.value = 'eng-b|跟进/eng-b.md'; b.sel.fire('change'); b.button.fire('click'); await tick();
     expect(calls[1]).toEqual(['eng-b']);
     expect((b.m as unknown as { opened: boolean }).opened).toBe(false);
   });
@@ -122,6 +204,7 @@ describe('BaselineModal', () => {
   it('keeps the dialog open and shows the reason when it fails; disables everything while working', async () => {
     let fail!: (e: Error) => void;
     const { m, sel, button, error, el } = open(items(), () => new Promise<void>((_r, rej) => { fail = rej; }));
+    sel.value = '*'; sel.fire('change');
     button.fire('click');
     expect([sel.disabled, button.disabled, el.find('button', 'cancel')!.disabled]).toEqual([true, true, true]);
     expect(button.text).toBe('保存中…');
@@ -133,7 +216,8 @@ describe('BaselineModal', () => {
 
   it('a failure after closing becomes a notice', async () => {
     let fail!: (e: Error) => void;
-    const { m, button } = open(items(), () => new Promise<void>((_r, rej) => { fail = rej; }));
+    const { m, button, sel } = open(items(), () => new Promise<void>((_r, rej) => { fail = rej; }));
+    sel.value = '*'; sel.fire('change');
     button.fire('click'); m.close(); fail(new Error('磁盘已满')); await tick();
     expect(Notice.messages).toEqual(['没有记作起点:磁盘已满']);
   });
@@ -141,7 +225,7 @@ describe('BaselineModal', () => {
   it('with nothing to accept it only offers to close and says why', () => {
     const { el } = open([]);
     expect(el.find('select')).toBeUndefined();
-    expect(el.all().some(c => c.text.includes('每条跟进的阶段都能由决策事件解释'))).toBe(true);
+    expect(el.all().some(c => c.text.includes('没有可以记作起点的跟进'))).toBe(true);
     expect(el.find('button', 'cancel')!.text).toBe('关闭');
   });
 });
@@ -175,7 +259,8 @@ describe('the command and the notices', () => {
     const { fake, cmd } = await boot(legacy());
     await cmd('accept-baseline').callback!();
     const root = (Modal.instances.at(-1) as unknown as { contentEl: FakeEl }).contentEl;
-    expect(texts(root.find('select', 'baseline-choice')!)[0]).toBe('全部 2 条');
+    expect(texts(root.find('select', 'baseline-choice')!).slice(0, 2)).toEqual(['请选择…', '全部 2 条']);
+    const pick = root.find('select', 'baseline-choice')!; pick.value = '*'; pick.fire('change');
     root.find('button', 'submit')!.fire('click'); await tick(); await tick();
     expect(Notice.messages.some(m => m.startsWith('已把 2 条跟进的当前状态记作起点'))).toBe(true);
     Notice.reset();

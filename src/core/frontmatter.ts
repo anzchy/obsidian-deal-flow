@@ -114,8 +114,8 @@ function needsQuote(s: string): boolean {
   if (RESERVED.has(s.toLowerCase())) return true;
   if (s !== s.trim()) return true;
   if (/^[-?:,[\]{}#&*!|>'"%@`]/.test(s)) return true;
-  if (/: |:$| #|[\n\r\t]/.test(s)) return true;
-  if (s.includes(',') || s.includes('[') || s.includes(']')) return true;
+  if (/: |:$|\s#|[\n\r\t]/.test(s)) return true; // `\s#` 含不换行空格等所有空白后跟 #
+  if (s.includes(',') || s.includes('[') || s.includes(']') || s.includes('{') || s.includes('}')) return true;
   return false;
 }
 

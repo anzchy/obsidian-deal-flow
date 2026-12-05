@@ -183,9 +183,9 @@ export default class DealFlowPlugin extends Plugin {
       name: '把跟进的当前状态记作起点',
       callback: () => reportErrors(async () => {
         const items = baselineCandidates(await readVaultFiles(this.app, true));
-        new BaselineModal(this.app, items, async ids => {
+        new BaselineModal(this.app, items, async shown => {
           // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开。
-          const n = await acceptStageBaseline(this.app, ids);
+          const n = await acceptStageBaseline(this.app, shown);
           new Notice(`已把 ${n} 条跟进的当前状态记作起点。`);
         }).open();
       }),
@@ -240,6 +240,6 @@ export default class DealFlowPlugin extends Plugin {
 function describeViolations(v: readonly StageViolation[], max: number): string {
   const lines = v.slice(0, max).map(x => `· ${x.path}:${x.problems.join(';')}`);
   const more = v.length > max ? [`……还有 ${v.length - max} 条`] : [];
-  const tail = v.some(x => x.baselinable) ? '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。这些状态如果本来就对(比如以前手工改过),用「把跟进的当前状态记作起点」确认。' : '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。';
+  const tail = v.some(x => x.baselinable) ? '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。其中事件历史解释不了现状的,如果现状本来就对(比如以前手工改过),可以用「把跟进的当前状态记作起点」确认;数据本身有问题的要先改正。' : '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。';
   return [`有 ${v.length} 条跟进的阶段与记录对不上(可能是在 Obsidian 里直接改了属性):`, ...lines, ...more, tail].join('\n');
 }
