@@ -127,7 +127,7 @@ export async function acceptStageBaseline(app: App, shown: readonly BaselineCand
   return runReportSave(async () => {
     if (shown.length === 0) throw new Error('没有选中任何跟进。');
     if (new Set(shown.map(s => s.engagement.path.toLowerCase())).size !== shown.length) throw new Error('选中的跟进里有重复,已取消。');
-    const watcher = new ChangeWatcher(app, isStagePath, new Set(shown.map(s => s.engagement.path)));
+    const watcher = new ChangeWatcher(app, isStagePath);
     try {
       watcher.start();
       const revalidate = async (phase: 'before-write' | 'before-commit'): Promise<void> => {
@@ -137,7 +137,11 @@ export async function acceptStageBaseline(app: App, shown: readonly BaselineCand
       };
       // 修改直接由弹窗里看到的快照生成;写前整体验证保证它与此刻的状态逐项相同(只扫描一遍,不再先验证一遍再验证一遍)
       const lastCheck = (): void => watcher.assertQuiet();
-      await writeAtomicallyUnlocked(app, [], shown.map(s => ({ ...baselineEdit(s), revalidate, lastCheck })));
+      const edits = shown.map(s => ({
+        ...baselineEdit(s), revalidate, lastCheck,
+        onWrite: (phase: 'start' | 'end') => (phase === 'start' ? watcher.beginOwnWrite(s.engagement.path) : watcher.endOwnWrite(s.engagement.path)),
+      }));
+      await writeAtomicallyUnlocked(app, [], edits);
       return shown.length;
     } finally {
       watcher.stop();
@@ -146,16 +150,15 @@ export async function acceptStageBaseline(app: App, shown: readonly BaselineCand
 }
 
 /** 写前:重新读 项目/跟进/事件,重新算候选,按 candidateKey 与弹窗快照逐项核对;返回此刻的候选。 */
-async function verifyShown(app: App, shown: readonly BaselineCandidate[]): Promise<BaselineCandidate[]> {
+async function verifyShown(app: App, shown: readonly BaselineCandidate[]): Promise<void> {
   const now = new Map(baselineCandidates(await readStageFiles(app)).map(c => [c.engagement.path, c]));
-  return shown.map(s => {
+  for (const s of shown) {
     const c = now.get(s.engagement.path);
     if (!c) throw new Error('有跟进现在不需要记作起点,或它的数据本身有问题(请先用「检查跟进数据」看原因),已取消。');
     if (candidateKey(c) !== candidateKey(s)) {
       throw new Error(`「${s.engagement.path}」在你打开弹窗之后变了(现在是「${c.engagement.outcome ?? c.engagement.stage}」,你看到的是「${s.engagement.outcome ?? s.engagement.stage}」),为避免确认你没看到的状态,已取消。请重新打开后再确认。`);
     }
-    return c;
-  });
+  }
 }
 
 /**

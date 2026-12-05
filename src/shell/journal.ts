@@ -123,16 +123,18 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       done.push(w.path);
       created.push(await app.vault.create(w.path, w.content));
     }
-    for (const m of modified) {
+    for (const [i, m] of modified.entries()) {
       const f = asFile(app, m.path);
       if (!f) throw new Error(`找不到要更新的笔记「${m.path}」,已取消保存。`);
       let drifted = false;
-      await app.vault.process(f, cur => { if (cur !== m.before) { drifted = true; return cur; } return m.after; });
+      edits[i]?.onWrite?.('start');
+      try { await app.vault.process(f, cur => { if (cur !== m.before) { drifted = true; return cur; } return m.after; }); }
+      finally { edits[i]?.onWrite?.('end'); }
       if (drifted) throw new Error(`「${m.path}」在保存过程中被改动过,为避免覆盖,已取消保存。`);
       applied.push(m);
     }
     await revalidateAll(edits, 'before-commit'); // 提交之前再整体验证一次:期间被同步改过(含新增的冲突副本)就回滚,不留下「确认的是旧版本」的记录
-    await app.vault.process(journal, () => { for (const ed of edits) ed.lastCheck?.(); return meta(true); }); // 写提交标记的这一刻再查一次
+    await app.vault.process(journal, () => { for (const fn of new Set(edits.map(e => e.lastCheck))) fn?.(); return meta(true); }); // 写提交标记的这一刻再查一次
   } catch (e) {
     let rolledBack = true;
     const notRestored: string[] = [];
@@ -142,8 +144,8 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     // 回滚前这些笔记又被别处改过,没有自动还原:不能只报原来的错,否则用户不知道它们的阶段可能已经变了
     const base = e instanceof Error ? e.message : String(e);
     const notes: string[] = [];
-    if (notRestored.length > 0) notes.push(`${notRestored.join('、')} 在回滚前又被改动过,没有自动还原,请检查它们的阶段与摘要是否正确`);
-    if (!rolledBack) notes.push('回滚时有文件没能还原,保存日志已保留,请重启 Obsidian 让插件完成恢复,并检查相关跟进的阶段与起点是否正确');
+    if (notRestored.length > 0) notes.push(`${notRestored.join('、')} 在回滚前又被改动过,没有自动还原,请检查它们的阶段、摘要与起点是否正确`);
+    if (!rolledBack) notes.push('回滚时有文件没能还原,保存日志已保留,请重启 Obsidian 让插件尝试恢复(笔记若又被改过,恢复会跳过它并提示),并检查相关跟进的阶段与起点是否正确');
     if (notes.length > 0) throw new Error(`${base}(另外:${notes.join(';')})`);
     throw e;
   }

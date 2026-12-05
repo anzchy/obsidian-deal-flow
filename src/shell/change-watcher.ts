@@ -4,21 +4,28 @@ import type { App, EventRef } from 'obsidian';
  * 在一次需要「确认的就是写进去的」的操作期间,盯着 vault 里相关路径的新增、修改、删除、移动。
  * 验证扫描是顺序读文件的:扫描过程中同步新增或改动的文件,扫描本身看不到;有了监听,一发现变化就取消。
  *
- * `own` 是操作自己要写的路径:它们的「修改」事件忽略(那是我们自己的写入;不依赖 Obsidian 一次写入发几个事件,真机未验证),
- * 它们的内容改由调用方在最后一步重新读取并逐字节比对;它们被新增、删除、移动则算外部变化。
+ * 我们自己的写入:写入器在调用 vault.process 前后通知 beginOwnWrite / endOwnWrite,**只在这一小段时间里**忽略该路径的「修改」事件
+ * (不依赖 Obsidian 一次写入发几个事件);括号之外——写入之前、写入之后——收到的任何修改都算外部变化,所以写完之后被同步覆写也能发现。
+ * 前提是 Obsidian 在 vault.process 返回之前就已经派发了自己的 modify 事件;这一点没有真机验证,若实际有延迟,
+ * 表现是确认被误取消(失败即关闭,不会写错),需要真机确认。
  * 不支持 vault 事件的环境(没有 on)下什么都不做,不影响其他校验。
  */
 export class ChangeWatcher {
   readonly changed = new Set<string>();
   private refs: EventRef[] = [];
 
-  constructor(private readonly app: App, private readonly watch: (path: string) => boolean, private readonly own: ReadonlySet<string>) {}
+  private readonly writing = new Set<string>();
+
+  constructor(private readonly app: App, private readonly watch: (path: string) => boolean) {}
+
+  beginOwnWrite(path: string): void { this.writing.add(path); }
+  endOwnWrite(path: string): void { this.writing.delete(path); }
 
   start(): void {
     const v = this.app.vault as unknown as { on?: (name: string, cb: (f: { path: string }, old?: string) => void) => EventRef };
     if (typeof v.on !== 'function') return;
     const flag = (p: string | undefined): void => { if (p !== undefined && this.watch(p)) this.changed.add(p); };
-    const modify = (p: string): void => { if (this.watch(p) && !this.own.has(p)) this.changed.add(p); };
+    const modify = (p: string): void => { if (this.watch(p) && !this.writing.has(p)) this.changed.add(p); };
     try {
       this.refs.push(v.on('create', f => flag(f.path)));
       this.refs.push(v.on('modify', f => modify(f.path)));

@@ -19,12 +19,12 @@ export async function readVaultFiles(app: App, withReports = false): Promise<Map
 
 const STAGE_ROOTS = [`${FOLDERS.deals}/`, `${FOLDERS.engagements}/`, `${FOLDERS.events}/`];
 
-/** 阶段检查关心的路径:项目、跟进、事件目录下的 md,以及这三个目录本身和它们下面的子文件夹(目录被移走或删除时子笔记不一定逐个有事件)。 */
+/**
+ * 阶段检查关心的路径:项目、跟进、事件这三个目录本身,以及它们下面的**一切**(笔记、子文件夹、附件)。
+ * 只从路径上分不清「带点号的文件夹」(如 `事件/批次.1`)和文件,所以不去猜:一律算,宁可多取消一次确认,也不让整批事件被移进来而漏掉。
+ */
 export function isStagePath(path: string): boolean {
-  if (STAGE_ROOTS.some(r => path === r.slice(0, -1))) return true;                       // 目录本身
-  if (!STAGE_ROOTS.some(r => path.startsWith(r))) return false;
-  const last = path.slice(path.lastIndexOf('/') + 1);
-  return path.endsWith('.md') || !last.includes('.');                                      // 笔记,或没有扩展名的子文件夹
+  return STAGE_ROOTS.some(r => path === r.slice(0, -1) || path.startsWith(r));
 }
 
 /**

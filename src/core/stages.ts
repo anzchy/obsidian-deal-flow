@@ -137,6 +137,8 @@ export interface NoteEdit {
   revalidate?: (phase: 'before-write' | 'before-commit') => Promise<void>;
   /** 在写入提交标记的那次写入里(同步、最后一刻)再检查一次;抛错就取消并回滚 */
   lastCheck?: () => void;
+  /** 写入器在调用 vault.process 写这篇笔记的前后各通知一次('start' / 'end'):监听器只在这一小段里把它的修改事件算作我们自己的 */
+  onWrite?: (phase: 'start' | 'end') => void;
 }
 
 const normValue = (v: unknown): unknown => (typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null)); // 空串、空白与 null 视为同一个「空」,与 listEngagements 一致

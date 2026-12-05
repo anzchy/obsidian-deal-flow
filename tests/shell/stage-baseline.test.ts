@@ -90,9 +90,9 @@ describe('acceptStageBaseline', () => {
 });
 
 describe('isStagePath (what the watcher and the scan care about)', () => {
-  it('covers notes, the three folders themselves and their sub-folders, and nothing else', () => {
-    for (const p of ['项目/甲.md', '跟进/eng-a.md', '事件/ev-1.md', '事件/子目录/ev-2.md', '项目', '跟进', '事件', '事件/旧批次', '跟进/某个子文件夹']) expect(isStagePath(p), p).toBe(true);
-    for (const p of ['周报/x.md', '设置/基金.md', '视图/项目.base', '事件/图片.png', '项目/附件.pdf', '周报', '跟进记录/x.md']) expect(isStagePath(p), p).toBe(false);
+  it('covers the three folders themselves and EVERYTHING under them (notes, sub-folders — also dotted ones — and attachments), and nothing else', () => {
+    for (const p of ['项目/甲.md', '跟进/eng-a.md', '事件/ev-1.md', '事件/子目录/ev-2.md', '项目', '跟进', '事件', '事件/旧批次', '跟进/某个子文件夹', '事件/批次.1', '事件/批次.2/ev.md', '事件/图片.png', '项目/附件.pdf']) expect(isStagePath(p), p).toBe(true);
+    for (const p of ['周报/x.md', '设置/基金.md', '视图/项目.base', '周报', '跟进记录/x.md', '事件记录/x.md']) expect(isStagePath(p), p).toBe(false);
   });
 });
 
@@ -437,6 +437,46 @@ describe('the confirmation watches the vault while it runs (audit round 6)', () 
     fake.failOn.process = p => (p === '跟进/eng-a.md' && ++calls === 2 ? new Error('磁盘错误') : undefined); // 第 1 次是写入,第 2 次是回滚
     await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow(/回滚时有文件没能还原.*保存日志已保留.*重启 Obsidian/);
     expect(fake.store.has(JOURNAL_PATH)).toBe(true);
+  });
+
+  it('a folder with a dot in its name moved into a watched folder (only the folder event arrives) is caught (audit round 8)', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    onRead(fake, 2, () => fake.emit('rename', '事件/批次.1', '周报/批次.1'));
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow('确认的过程中有笔记被改动');
+  });
+
+  it('an overwrite of the written note AFTER our own write finished is an outside change — single note, before the commit marker (audit round 8)', async () => {
+    const fake = setup();
+    const seen = shown(fake, 'eng-a');
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => {
+      if (f.path === JOURNAL_PATH) fake.externalWrite('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace(/stage_baseline.*\n/g, '')); // 提交标记之前:同步把它覆写成不带起点的旧版本
+      return orig(f, fn);
+    };
+    await expect(acceptStageBaseline(fake.app as never, seen)).rejects.toThrow();
+    expect(fake.store.get('跟进/eng-a.md')).not.toContain('stage_baseline');   // 外部的版本被保留,没有被「成功」覆盖
+  });
+
+  it('batch: note A is overwritten while note B is being written (A\'s own write is already over) → everything is cancelled', async () => {
+    const two = makeFakeApp(Object.fromEntries([deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', '尽调'), eng('eng-b', 'd-1', '深入')]));
+    const seen = shown(two, 'eng-a', 'eng-b');
+    const orig = two.app.vault.process;
+    two.app.vault.process = async (f, fn) => {
+      if (f.path === '跟进/eng-b.md') two.externalWrite('跟进/eng-a.md', '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 投决\noutcome:\nstarted: 2026-11-01\n---\n外部覆写\n');
+      return orig(f, fn);
+    };
+    const r = acceptStageBaseline(two.app as never, seen);
+    await expect(r).rejects.toThrow();
+    expect(two.store.get('跟进/eng-a.md')).toContain('外部覆写');               // 外部的覆写被保留
+    expect(parseFrontmatter(two.store.get('跟进/eng-b.md')!).data).not.toHaveProperty('stage_baseline'); // B 被还原
+  });
+
+  it('our own writes are recognised only while they happen: any number of modify events inside the write is fine', async () => {
+    const fake = setup();
+    const orig = fake.app.vault.process;
+    fake.app.vault.process = async (f, fn) => { const r = await orig(f, fn); if (f.path === '跟进/eng-a.md') { fake.emit('modify', f.path); fake.emit('modify', f.path); } return r; }; // 事件在 process 返回之前多发几次
+    await expect(acceptStageBaseline(fake.app as never, shown(fake, 'eng-a'))).resolves.toBe(1);
   });
 
   it('changes outside the watched folders (a weekly report, settings) do not matter', async () => {
