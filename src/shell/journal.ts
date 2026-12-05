@@ -134,7 +134,9 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       applied.push(m);
     }
     await revalidateAll(edits, 'before-commit'); // 提交之前再整体验证一次:期间被同步改过(含新增的冲突副本)就回滚,不留下「确认的是旧版本」的记录
-    await app.vault.process(journal, () => { for (const fn of new Set(edits.map(e => e.lastCheck))) fn?.(); return meta(true); }); // 写提交标记的这一刻再查一次
+    const lastChecks = [...new Set(edits.map(e => e.lastCheck))];
+    await app.vault.process(journal, () => { for (const fn of lastChecks) fn?.(); return meta(true); }); // 写提交标记的这一刻再查一次
+    for (const fn of lastChecks) fn?.(); // 标记写完返回之后、清理日志并报告成功之前,这一小段里到达的变化也要消费:有就走回滚
   } catch (e) {
     let rolledBack = true;
     const notRestored: string[] = [];

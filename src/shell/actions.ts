@@ -120,7 +120,7 @@ export async function saveStageDecision(app: App, input: StageDecisionInput, ran
  * - `shown` 是弹窗里看到的候选快照(含整篇原文与关联事件原文);
  * - 写任何东西之前,整体重新验证一次(与快照逐项相同);标记提交之前再整体验证一次(笔记就是写出来的样子、事件集合没变、没有新问题);
  * - 从监听开始到提交,盯着项目/跟进/事件目录的新增、修改、删除、移动——验证扫描是顺序读的,扫描期间同步改动的文件它自己看不到;
- *   我们自己要写的笔记的修改事件忽略,它们的内容在提交前验证的**最后一步**才重新读取并逐字节比对;写提交标记的那一刻还会再查一次;
+ *   我们自己写这几篇笔记的那一小段(process 的前后)里,它们的修改事件算自己的,其余时间收到的都算外部变化;内容在提交前验证的**最后一步**才重新读取并逐字节比对;写提交标记的那一刻、以及标记写完之后各再查一次;
  * - 任何一步不成立就取消,已写入的还原。
  */
 export async function acceptStageBaseline(app: App, shown: readonly BaselineCandidate[]): Promise<number> {
@@ -149,8 +149,8 @@ export async function acceptStageBaseline(app: App, shown: readonly BaselineCand
   });
 }
 
-/** 写前:重新读 项目/跟进/事件,重新算候选,按 candidateKey 与弹窗快照逐项核对;返回此刻的候选。 */
-async function verifyShown(app: App, shown: readonly BaselineCandidate[]): Promise<void> {
+/** 写前:重新读 项目/跟进/事件,重新算候选,按 candidateKey 与弹窗快照逐项核对;不一致就抛错。 */
+async function verifyShown(app: App, shown: readonly BaselineCandidate[]): Promise<void> { // 与快照有任何不同就抛错
   const now = new Map(baselineCandidates(await readStageFiles(app)).map(c => [c.engagement.path, c]));
   for (const s of shown) {
     const c = now.get(s.engagement.path);
@@ -165,7 +165,7 @@ async function verifyShown(app: App, shown: readonly BaselineCandidate[]): Promi
  * 提交前:笔记已经写成新样子(此时它不再是候选,不能再按候选核对),所以核对:每条跟进没有新问题(ID 仍唯一、项目仍存在、数据合法)、
  * 关联事件的 [路径, 原文] 与快照相同且没有重复的事件 ID。
  * **我们自己写的那几篇放在最后一步才重新读取**并逐字节比对「快照原文 + 我们的修改」:这样它们被读到之后、到提交之间只剩很短的一段,
- * 顺序扫描前面那么长的时间里发生的外部改动不会躲过去(监听器忽略这几篇的修改事件,所以不能只靠监听)。
+ * 顺序扫描前面那么长的时间里发生的外部改动不会躲过去(监听器只在我们自己写入的那一小段里忽略这几篇的修改事件,括号内的外部写入要靠这一步和写入器的比较发现)。
  */
 async function verifyWritten(app: App, shown: readonly BaselineCandidate[]): Promise<void> {
   const files = await readStageFiles(app);

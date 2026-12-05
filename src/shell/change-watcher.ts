@@ -48,6 +48,6 @@ export class ChangeWatcher {
   assertQuiet(): void {
     if (this.changed.size === 0) return;
     const list = [...this.changed].slice(0, 3).join('、') + (this.changed.size > 3 ? ` 等 ${this.changed.size} 篇` : '');
-    throw new Error(`确认的过程中有笔记被改动、新增或移走了(${list}),为避免确认你没看到的状态,已取消。请重新打开后再确认。`);
+    throw new Error(`确认的过程中相关目录里有内容被改动、新增或移走了(${list}),为避免确认你没看到的状态,已取消。请重新打开后再确认。`);
   }
 }
