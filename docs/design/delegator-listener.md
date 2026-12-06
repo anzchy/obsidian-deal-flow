@@ -9,7 +9,7 @@ T09 真机验收:Codex 窗格已出 `ALL PASS`,但「等结果」的 device-test
 ## 验证范围(如实)
 | 组合 | 状态 |
 |---|---|
-| `exit-notify` + `codex-rollout` | 真机跑过两次(t09-diag-d1、t09-e1),是**第 1 轮审计修复之前**的版本;修复后的版本**还没有真机复验**(调度者在审计通过后安排) |
+| `exit-notify` + `codex-rollout` | 真机跑过两次(t09-diag-d1、t09-e1),是**第 1 轮审计修复之前**的版本;第 2 轮修复后的版本(1603da9)于 2026-12-06 真机跑通一次短任务(lsn-probe-1,调度者执行);长报告真机复验没做成;第 3 轮改动没有真机复验 |
 | `none`/`exit-notify` + `report` | 只有离线测试(纯文件);**从未在真实的实施或审计里用过** |
 | `orca-terminal` 路线 | **实验性**,真机未验证,默认拒绝,需 `--experimental` |
 | `orca-idle` 轮询 | **实验性**,辅助信号,默认拒绝,需 `--experimental` |
@@ -41,7 +41,7 @@ T09 真机验收:Codex 窗格已出 `ALL PASS`,但「等结果」的 device-test
 
 ## 完成信号(`--poll`)
 都只读,都要求**新鲜**:
-- `codex-rollout --run-id <ID>`:跟踪 `~/.codex/sessions/**/*.jsonl` 里登记后改过的文件,**按偏移量增量读**(不限于文件头)。只认用户消息里完整的 `Run ID: <ID>` 字段(前面是开头或空白;后面是空白、`|`、行尾,或「`.` 再接空白/行尾」——兼容旧提示词 `Run ID: acc-x. Read …`,`acc-1..z`、`acc-1.z` 不算 `acc-1`),且该消息的 `timestamp` 不早于登记(没有 timestamp 的不算);同一 ID 重发以最后一轮为准;**结论归属**:只认 `turn_id` 与那条用户消息所在回合相同的 `task_complete`/`turn_aborted`(字段按本机真实会话文件核对:`event_msg/task_started{turn_id}`、用户消息的 `internal_chat_message_metadata_passthrough.turn_id`、`event_msg/task_complete{turn_id}`;旧格式没有 `turn_id` 时退回「提示词之后的下一个结束事件」);多个候选取那条用户消息最新的(不看文件 mtime),选择写进 status 的 `source`/`candidates`;选中的文件消失或出现更新的候选时重新定位。`parseRollout`/`verdictOf` 从 `run-acceptance.mjs` 搬来,在完整报告上算 verdict。
+- `codex-rollout --run-id <ID>`:跟踪 `~/.codex/sessions/**/*.jsonl` 里登记后改过的文件,**按偏移量增量读**(不限于文件头)。只认用户消息里完整的 `Run ID: <ID>` 字段(前面是开头或空白;后面是空白、`|`、行尾,或「`.` 再接空白/行尾」——兼容旧提示词 `Run ID: acc-x. Read …`,`acc-1..z`、`acc-1.z` 不算 `acc-1`),且该消息的 `timestamp` 不早于登记(没有 timestamp 的不算);同一 ID 重发以最后一轮为准;**结论归属**:只认 `turn_id` 与那条用户消息所在回合相同的 `task_complete`/`turn_aborted`(字段按本机真实会话文件核对,交互式 Codex 窗格的会话文件也已在真机上核对:`event_msg/task_started{turn_id}`、用户消息的 `internal_chat_message_metadata_passthrough.turn_id`、`event_msg/task_complete{turn_id}`);**归属无法确认**——结束事件缺 `turn_id`,或本回合 ID 无从得知——时不给结论:`outcome: unattributed`,verdict 为空,报告原样带上,status 报 attention `turn-unattributed`;多个候选取那条用户消息最新的(不看文件 mtime),选择写进 status 的 `source`/`candidates`;选中的文件消失或出现更新的候选时重新定位。`parseRollout`/`verdictOf` 从 `run-acceptance.mjs` 搬来,在完整报告上算 verdict。
 - `report --report <绝对路径>`:登记时记下报告内容的 sha256(或「不存在」);之后内容必须不同(`touch` 不算新),mtime 不早于登记所在的那一秒(兼容 1 秒精度的文件系统),整份报告**恰有一行** `Report-Task:` 且 ID 整行等于 task,内容连续两次读到不变。报告应由对方原子发布(写临时文件再 `mv`)。
 - `orca-idle`(实验性):必须有 marker 和登记时的有效游标;marker 作为独立一行出现在登记之后的新输出里,`⎿`/`>` 开头的回显不算;之后连续两次 `tui-idle` 且期间无新输出;游标倒退(终端重启)时作废并报 interim;游标必须是非负整数(空白、负数、小数在登记时拒绝,轮询中报 `cursor-invalid`);输出被截断(`truncated`)时空闲重新计数并报 `output-truncated`。结果标 `auxiliary`,通知写「需要检查」。
 
@@ -75,7 +75,7 @@ worker 启动失败 → launch-failed;worker 内部异常 → worker-error
 
 ## 与 `run-acceptance.mjs` 的关系
 - 顺序:校验监听参数(纯函数)→ 检查窗格 → **登记事件**(ID = Run ID;登记不了就什么也不发,连 `/clear` 也不发)→ `/clear`(失败则取消事件、退出 6,任务还没发)→ 拉起 worker → 发任务 → 用共用的 `awaitEvent` 等结果。
-- 发任务失败分两种:orca **明确拒绝**(退出码非 0 且输出是 `{ok:false}` 的 JSON,或 orca 起不来)→ 肯定没发,取消事件、退出 6;**不知道发没发**(`--wait-submit` 超时、被信号杀掉、输出读不懂)→ 不取消,worker 继续等,退出 6 并打印「事件 <ID> 仍在等待,取回命令:…」。这曾经真实发生过:发送超时,但 Codex 已经收到了提示词。
+- 发任务失败分两种(`orca.mjs` 的 `sendFailure`/`sendOutcome`):**能证明没送达**——退出码非 0、输出 `{ok:false}`,且错误码是 `terminal_handle_stale`/`terminal_not_found`/`runtime_source_unverifiable`/`runtime_source_mismatch`,或错误数据里 `requestSent:false`/`effectsApplied:false`(依据本机 orca CLI 的帮助与源码;调度者实测失效句柄返回退出 1 + `terminal_handle_stale`),或 orca 起不来 → 取消事件、退出 6;**其余一切**(退出码 0 的 `ok:false`、`runtime_timeout`/`runtime_unavailable`/`operation_unknown` 这类 orca 自己说「可能已被接受」的、`terminal_gone`、未知错误码、超时、信号、读不懂)→ 不取消,worker 继续等,退出 6 并打印「事件 <ID> 仍在等待,取回命令:…」(shell 引用过);orca 给的 `--retry-request` ID 记进事件目录 `task-send.json` 并出现在提示里。曾经真实发生过:发送超时,但 Codex 已经收到了提示词。
 - 输出顺序:完整报告先写 `<spec>.result.md`(事件目录里 worker 已写 `poll-result.json`)→ 写 stdout 并等它写完 → 才写送达回执。stdout 被提前关掉时不写回执、退出 6,报告仍在两个文件里,`wait` 能取回。
 - 新参数:`--run-id`、`--notify-route/--notify-terminal/--notify-cwd/--notify-experimental`(默认 `exit-notify`:脚本自己就是等待者)、`--state-root`、`--locate-s`、`--poll-s`、`--listen-max-min`、`--send-timeout-s`。任务提示改为 `Run ID: <ID> | Read the file …`;旧格式 `Run ID: <ID>. Read …` 仍然认得。
 - 退出码语义不变:0 ALL PASS、1 HAS FAILURES、2 超时、3 无 verdict、4 停滞、5 中断、6 配置错。超时与停滞同时到期时超时优先(2);到超时还没找到会话算 6(与原版一致);监听器总时限先到、一直没找到会话也算 6。2 和 4 时脚本退出,**worker 继续等**,结果之后仍会写入。

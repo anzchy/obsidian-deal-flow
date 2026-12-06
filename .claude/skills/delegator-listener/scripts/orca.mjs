@@ -6,11 +6,48 @@ export const ORCA_CALL_TIMEOUT_MS = 30000;
 export const IDLE_WAIT_MS = 3000;
 export const orcaBin = () => process.env.ORCA_CLI_COMMAND || 'orca';
 
+// orca --json 的输出只在这里解析(监听器与验收脚本共用)。返回 { ok:true, result } | { ok:false, error } | null(读不懂)
+export function parseOrcaOutput(stdout) {
+  let o; try { o = JSON.parse(String(stdout ?? '').trim()); } catch { return null; }
+  if (!o || typeof o !== 'object' || typeof o.ok !== 'boolean') return null;
+  if (o.ok) return o.result && typeof o.result === 'object' ? { ok: true, result: o.result } : null;
+  return { ok: false, error: o.error && typeof o.error === 'object' ? o.error : {} };
+}
+
 export function orcaJson(args, timeoutMs = ORCA_CALL_TIMEOUT_MS) {
   const out = execFileSync(orcaBin(), [...args, '--json'], { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] });
-  const o = JSON.parse(out);
-  if (!o || typeof o !== 'object' || !o.result) throw new Error(`unexpected orca output: ${out.slice(0, 200)}`);
+  const o = parseOrcaOutput(out);
+  if (!o?.ok) throw new Error(`unexpected orca output: ${out.slice(0, 200)}`);
   return o.result;
+}
+
+// ---- 发送结果的分类(验收脚本发任务时用)----
+// 只有**能证明没送达**的才是 'rejected':进程正常退出、退出码非 0、输出是 { ok:false },并且
+//   - 错误码在 NOT_SENT_CODES 里(终端句柄失效/不存在;Orca 的 runtime 身份核对失败,消息里写明 Nothing was sent),或
+//   - error.data 明说 requestSent === false 或 effectsApplied === false(Orca 源码里「请求没发出/没有生效」的标记)。
+// 其余一切(退出码 0 的 ok:false、超时、信号、读不懂、未知错误码、runtime_timeout 之类「可能已被接受」的)都是 'unknown'。
+// terminal_gone 不算:终端可能是在收到提示词之后才退出的。
+// 依据:本机 /Applications/Orca.app 的 orca CLI(terminal send --help 与 out/cli/index.js),2026-12-06 读取。
+export const NOT_SENT_CODES = new Set(['terminal_handle_stale', 'terminal_not_found', 'runtime_source_unverifiable', 'runtime_source_mismatch']);
+const retryIdOf = (err) => (typeof err?.data?.orchestrationRequestId === 'string' ? err.data.orchestrationRequestId : null);
+function classifyError(err) {
+  const d = err?.data && typeof err.data === 'object' ? err.data : {};
+  const provenNotSent = NOT_SENT_CODES.has(err?.code) || d.requestSent === false || d.effectsApplied === false;
+  return { kind: provenNotSent ? 'rejected' : 'unknown', code: err?.code ?? null, retryRequest: retryIdOf(err) };
+}
+// execFileSync 抛出的错误 → { kind:'rejected'|'unknown', code, retryRequest, why }
+export function sendFailure(e) {
+  if (e?.code === 'ENOENT' || e?.code === 'EACCES') return { kind: 'rejected', code: e.code, retryRequest: null, why: 'orca could not start' };
+  if (e?.signal || e?.code === 'ETIMEDOUT') return { kind: 'unknown', code: e.code ?? e.signal, retryRequest: null, why: 'timed out or killed' };
+  const o = parseOrcaOutput(e?.stdout);
+  if (!Number.isInteger(e?.status) || e.status === 0 || !o || o.ok) return { kind: 'unknown', code: null, retryRequest: null, why: 'unreadable failure' };
+  return { ...classifyError(o.error), why: o.error?.message ?? '' };
+}
+// 退出码 0 时的输出 → null(发出去了)或 { kind:'unknown', … }(ok:false 或读不懂;退出码 0 从不算「确定没发」)
+export function sendOutcome(stdout) {
+  const o = parseOrcaOutput(stdout);
+  if (o?.ok) return null;
+  return { kind: 'unknown', code: o?.error?.code ?? null, retryRequest: o ? retryIdOf(o.error) : null, why: o ? 'ok:false with exit code 0' : 'unreadable output' };
 }
 
 export const listTerminals = () => {
@@ -83,15 +120,23 @@ export const MAX_FOOTER_LINES = 6;
 const RULE = /^─{20,}(?: .* ─)?$/;
 const DIALOG_FOOTER = /^Enter to (?:select|confirm) · (?:.* · )?Esc to cancel$/;
 const DIALOG_CURSOR = /^\s*❯\s+\S/;
-// 状态行的已知形状(取自本机 Claude Code 窗格):模型/目录行、上下文用量条、模式行、快捷键提示
+// 状态行的已知形状——**只收本机实际见过的字样**(2026-12 取样),缩进恰好两格:
+//   [Opus 5.5] │ listener git:(feat/delegator-listener)      [Opus] │ demo-wt
+//   Context █░░░░░░░░░ 7%                                   (10 格进度条)
+//   ⏵⏵ auto mode on · 1 shell · esc to interrupt · ← 11 agents · ↓ to manage
+//   ⏵⏵ auto mode on (shift+tab to cycle) · ← 11 agents · PR #2
+//   ? for shortcuts
+// 代价:Claude Code 改了状态行字样,或用户自定义了状态行,就永远是 'unknown'(保持不发,10 分钟后 attention,
+// 最终放弃并保留通知)——宁可不发,不误发。见 SKILL.md「输入框白名单」。
+const STATUS_ITEM = /^(?:\d{1,3} shells?|esc to interrupt|← \d{1,3} agents?|↓ to manage|PR #\d{1,6})$/;
 export const STATUS_LINES = [
-  /^ {1,4}\[[^\]\n]{1,40}\] │ \S.*$/,              //   [Opus 5.5] │ listener git:(feat/x)
-  /^ {1,4}Context [█░▓▒ ]{1,40} \d{1,3}%$/,          //   Context █░░░░░░░░░ 7%
-  /^ {1,4}⏵⏵ [a-z][^\n]*$/,                          //   ⏵⏵ auto mode on · 1 shell · esc to interrupt
-  /^ {1,4}\? for shortcuts$/,                        //   ? for shortcuts
+  /^ {2}\[(?:Opus|Sonnet|Haiku|Fable)(?: \d{1,2}(?:\.\d{1,2})?)?\] │ [\w.-]{1,60}(?: git:\([\w./-]{1,100}\))?$/,
+  /^ {2}Context [█░]{10} \d{1,3}%$/,
+  (l) => { const m = l.match(/^ {2}⏵⏵ auto mode on(?: \(shift\+tab to cycle\))?((?: · [^·]+)*)$/); return !!m && m[1].split(' · ').slice(1).every((x) => STATUS_ITEM.test(x.trim())); },
+  /^ {2}\? for shortcuts$/,
 ];
 const blank = (s) => !String(s).replace(/[\s ]/g, '');
-const isStatusLine = (l) => STATUS_LINES.some((re) => re.test(l));
+const isStatusLine = (l) => STATUS_LINES.some((re) => (typeof re === 'function' ? re(l) : re.test(l)));
 
 // 'empty' | 'typing' | 'dialog' | 'unknown'
 export function classifyInput(rawLines, draft = '') {

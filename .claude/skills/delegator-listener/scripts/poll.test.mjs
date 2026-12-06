@@ -42,11 +42,11 @@ test('结论归属:只认我们那条用户消息所在回合(turn_id)的 task_c
   const done = [...ours, other, J(taskComplete('本回合\nHAS FAILURES', { turn: 'turn-ours' }))];
   assert.equal(parseRollout(done.join('\n'), 'acc-1').message, '本回合\nHAS FAILURES');
   // 用户消息没带 turn_id:取它之前开始的回合
-  const noMeta = [J(taskStarted('t1')), J(userPrompt('Run ID: acc-1 | go')), J(taskComplete('别的\nALL PASS', { turn: 't9' }))];
+  const noMeta = [J(taskStarted('t1')), J(userPrompt('Run ID: acc-1 | go', { turn: null })), J(taskComplete('别的\nALL PASS', { turn: 't9' }))];
   assert.equal(parseRollout(noMeta.join('\n'), 'acc-1').state, 'running');
   assert.equal(parseRollout([...noMeta, J(taskComplete('t1 的\nALL PASS', { turn: 't1' }))].join('\n'), 'acc-1').message, 't1 的\nALL PASS');
   // 之前的回合已结束、提示词之后才开始新回合:认那个新回合
-  const later = [J(taskStarted('t0')), J(taskComplete('t0\nALL PASS', { turn: 't0' })), J(userPrompt('Run ID: acc-1 | go')), J(taskStarted('t2')),
+  const later = [J(taskStarted('t0')), J(taskComplete('t0\nALL PASS', { turn: 't0' })), J(userPrompt('Run ID: acc-1 | go', { turn: null })), J(taskStarted('t2')),
     J(taskComplete('t7\nALL PASS', { turn: 't7' }))];
   assert.equal(parseRollout(later.join('\n'), 'acc-1').state, 'running');
   assert.equal(parseRollout([...later, J(taskComplete('t2 的\nHAS FAILURES', { turn: 't2' }))].join('\n'), 'acc-1').message, 't2 的\nHAS FAILURES');
@@ -66,6 +66,36 @@ test('同一个 Run ID 重发:以最后一轮为准', () => {
   assert.equal(parseRollout(again.join('\n'), 'acc-1').state, 'running');
   const done = [...again, J(taskComplete('新一轮\nALL PASS'))];
   assert.equal(parseRollout(done.join('\n'), 'acc-1').message, '新一轮\nALL PASS');
+});
+
+test('回合归属无法确认时不给结论:完成事件不带 turn_id,或本回合 ID 无从得知 → unattributed(报告原样带上)', () => {
+  // 已知本回合,但完成事件不带 turn_id
+  const a = [J(taskStarted('t1')), J(userPrompt('Run ID: acc-1 | go', { turn: 't1' })), J(taskComplete('不知道是谁的\nALL PASS', { turn: null }))];
+  assert.deepEqual(parseRollout(a.join('\n'), 'acc-1'), { state: 'unattributed', message: '不知道是谁的\nALL PASS', ended: 'task_complete', tools: 0 });
+  // 本回合 ID 无从得知(提示词没带、之前之后都没有 task_started),完成事件带着某个 turn_id
+  const b = [J(userPrompt('Run ID: acc-1 | go', { turn: null })), J(taskComplete('别的回合?\nALL PASS', { turn: 't9' }))];
+  assert.equal(parseRollout(b.join('\n'), 'acc-1').state, 'unattributed');
+  // 完全没有 turn_id 的旧格式
+  const c = [J(userPrompt('Run ID: acc-1 | go', { turn: null })), J(taskComplete('旧格式\nALL PASS', { turn: null }))];
+  assert.equal(parseRollout(c.join('\n'), 'acc-1').state, 'unattributed');
+  // 中断事件同理
+  const d = [J(taskStarted('t1')), J(userPrompt('Run ID: acc-1 | go', { turn: 't1' })), J({ type: 'event_msg', payload: { type: 'turn_aborted' } })];
+  assert.equal(parseRollout(d.join('\n'), 'acc-1').state, 'unattributed');
+  // 只读模式(不给 Run ID)照旧取第一个结束事件
+  assert.equal(parseRollout(J(taskComplete('只读\nALL PASS', { turn: null })), null).state, 'complete');
+});
+
+test('rollout 轮询器:回合归属无法确认 → outcome unattributed,verdict 为空,自称的结论另记', (t) => {
+  const h = makeEnv(t);
+  const since = Date.now() - 1000;
+  h.writeRollout('ua', [taskStarted('t1'), userPrompt('Run ID: acc-ua | go', { turn: 't1' }), taskComplete('报告\nALL PASS', { turn: null })]);
+  const p = makePoller({ kind: 'codex-rollout', run_id: 'acc-ua', sessions_dir: h.sessions, since_ms: since, locate_seconds: 60, stall_seconds: 60 }, { createdMs: since });
+  const r = p.step();
+  assert.equal(r.done, true);
+  assert.equal(r.result.outcome, 'unattributed');
+  assert.equal(r.result.verdict, null);
+  assert.equal(r.result.claimed_verdict, 'ALL PASS');
+  assert.equal(r.result.message, '报告\nALL PASS');
 });
 
 test('增量解析:任意切开喂入,结果与整段解析相同', () => {
@@ -160,6 +190,13 @@ test('输入框白名单:下边框之后只允许认得的 Claude 状态行;旧�
     ['  [Opus] │ demo', '  Approve this action', '  Deny'],
     ['  ⏵⏵ auto mode on', '  Waiting for approval'],
     ['  Context █░░░ 7%', '  Context window almost full: compact now'],
+    // 捏造的、借用状态行外形的授权页脚(第 3 轮复核)
+    ['  [Allow once] │ Deny'],
+    ['  [Opus] │ Permission required: allow?'],
+    ['  ⏵⏵ allow this command?'],
+    ['  ⏵⏵ auto mode on · Approve?'],
+    ['    ⏵⏵ auto mode on'],
+    ['  Context ███ 30%'],
   ]) assert.equal(classifyInput(box(footer)), 'unknown', footer.join(' / '));
   for (const footer of [
     [],
@@ -298,12 +335,15 @@ test('orca-idle:游标倒退(终端重启)报 interim,之前的标记作废', ()
 });
 
 test('orca-idle:游标空白/负数/非整数报 cursor-invalid 且不完成;输出被截断(truncated)报 output-truncated 并重新计空闲', () => {
-  for (const raw of ['', '  ', '-1', '3.5', 'abc']) {
+  for (const raw of ['', '  ', '-1', '3.5', 'abc', null]) {
     const f = fakeIdle([{ lines: [M], idle: true, raw }, { lines: [], idle: true, raw }]);
     const p = idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: f.deps });
-    assert.equal(p.step().interim, 'cursor-invalid', JSON.stringify(raw));
+    assert.equal(p.step().interim, raw === null ? 'cursor-missing' : 'cursor-invalid', JSON.stringify(raw));
     assert.equal(runSteps(p, 6).r.done, false, JSON.stringify(raw));
   }
+  // 没有游标那次读到的标记不算(不消费),之后游标恢复、标记不再出现 → 不完成
+  const m = fakeIdle([{ lines: [M], idle: true, raw: null }, { lines: [], idle: true }, { lines: [], idle: true }, { lines: [], idle: true }]);
+  assert.equal(runSteps(idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: m.deps }), 6).r.done, false, '缺游标时读到的行不消费');
   const g = fakeIdle([{ lines: [M], idle: true }, { lines: [], idle: true }, { lines: [], idle: true, truncated: true }, { lines: [], idle: true }, { lines: [], idle: true }]);
   const q = idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: g.deps });
   assert.equal(q.step().done, false);

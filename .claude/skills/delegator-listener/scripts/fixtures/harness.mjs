@@ -107,9 +107,11 @@ export function makeEnv(t) {
 
 // 形状照本机真实的 Codex 会话文件(字段名核对过):每行有 timestamp;用户消息带 internal_chat_message_metadata_passthrough.turn_id;
 // 回合开始 event_msg/task_started{turn_id},结束 event_msg/task_complete{turn_id,last_agent_message}。
-export const userPrompt = (text, { at = Date.now(), turn } = {}) => ({ timestamp: new Date(at).toISOString(), type: 'response_item',
+// 默认都在同一个回合 turn-demo 里(真实文件总带 turn_id);turn: null 表示不带
+export const userPrompt = (text, { at = Date.now(), turn = 'turn-demo' } = {}) => ({ timestamp: new Date(at).toISOString(), type: 'response_item',
   payload: { type: 'message', role: 'user', content: text, ...(turn ? { internal_chat_message_metadata_passthrough: { turn_id: turn } } : {}) } });
 export const taskStarted = (turn) => ({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'task_started', turn_id: turn } });
-export const taskComplete = (message, { turn } = {}) => ({ timestamp: new Date().toISOString(), type: 'event_msg',
+export const taskAborted = (turn = 'turn-demo') => ({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'turn_aborted', ...(turn ? { turn_id: turn } : {}) } });
+export const taskComplete = (message, { turn = 'turn-demo' } = {}) => ({ timestamp: new Date().toISOString(), type: 'event_msg',
   payload: { type: 'task_complete', last_agent_message: message, ...(turn ? { turn_id: turn } : {}) } });
 export const toolCall = () => ({ type: 'response_item', payload: { type: 'function_call' } });

@@ -64,15 +64,27 @@ export function removeDeadTemps(dir) {
 }
 
 // 收紧已存在的目录与文件(早先的版本或别的 umask 可能留下更宽的权限):目录 0700、文件 0600
-export function tighten(dir, { recurse = true } = {}) {
-  try { chmodSync(dir, 0o700); } catch {}
-  if (!recurse) return;
-  let ents = []; try { ents = readdirSync(dir, { withFileTypes: true }); } catch {}
+// 返回收紧失败的清单([{ path, error }]);调用方用 secure() 把失败记进 attention.log,不静默吞掉
+export function tighten(dir, { recurse = true } = {}, failures = []) {
+  const ch = (p, mode) => { try { chmodSync(p, mode); } catch (e) { failures.push({ path: p, error: e.code || e.message }); } };
+  ch(dir, 0o700);
+  if (!recurse) return failures;
+  let ents = []; try { ents = readdirSync(dir, { withFileTypes: true }); } catch (e) { failures.push({ path: dir, error: e.code || e.message }); }
   for (const e of ents) {
     const p = join(dir, e.name);
-    if (e.isDirectory()) tighten(p); else if (e.isFile()) { try { chmodSync(p, 0o600); } catch {} }
+    if (e.isDirectory()) tighten(p, {}, failures); else if (e.isFile()) ch(p, 0o600);
   }
+  return failures;
 }
+// 收紧并报告:失败写一行 attention.log(事件目录内的失败写进该事件)
+function secure(dir, opts, eventDir = dir) {
+  const failed = tighten(dir, opts);
+  if (failed.length) attention(eventDir, `tighten-failed ${failed.map((f) => `${f.path}:${f.error}`).join(' ')}`);
+  return failed;
+}
+
+// 给人复制的命令里的参数:只含安全字符就原样,否则用单引号括起来
+export const shellQuote = (s) => (/^[\w@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, `'\\''`)}'`);
 function appendAtomic(path, line) {
   let cur = ''; try { cur = readFileSync(path, 'utf8'); } catch {}
   atomicWrite(path, cur + line);
@@ -90,8 +102,16 @@ export function readStatus(dir) {
 }
 
 // 「可能已发送」是单向的:send-attempt.json 在发送前独占创建;有它而没有合法回执,事件永远是 delivery-uncertain。
+// 合法回执:结构完整,且路线与事件登记的路线一致(exit-notify:waiter_pid + delivered_at;
+// orca-terminal:终端、令牌与登记的目的地一致 + sent_at)。任何别的东西都不算。
 export function validReceipt(dir) {
-  try { const r = readJson(F(dir, 'receipt.json')); return !!(r && typeof r === 'object' && r.route); } catch { return false; }
+  let r, c;
+  try { r = readJson(F(dir, 'receipt.json')); c = readJson(F(dir, 'config.json')); } catch { return false; }
+  if (!r || typeof r !== 'object' || Array.isArray(r) || !c || r.route !== c.route) return false;
+  const date = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
+  if (r.route === 'exit-notify') return Number.isInteger(r.waiter_pid) && r.waiter_pid > 0 && date(r.delivered_at);
+  if (r.route === 'orca-terminal') return r.terminal === c.destination?.terminal && r.token === `${TOKEN_PREFIX}${c.event}` && date(r.sent_at);
+  return false;
 }
 export const sendAttempted = (dir) => existsSync(F(dir, 'send-attempt.json'));
 export const isUncertain = (dir) => sendAttempted(dir) && !validReceipt(dir);
@@ -192,9 +212,9 @@ export function buildConfig(o) {
 export function registerEvent(opts, stateRoot = defaultStateRoot(), prebuilt = null) {
   const config = prebuilt ?? buildConfig(opts);
   mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
-  tighten(stateRoot, { recurse: false });
+  secure(stateRoot, { recurse: false }, stateRoot);
   const dir = join(stateRoot, config.event);
-  if (existsSync(dir)) { const have = reuse(dir, config); tighten(dir); return { dir, config: have, created: false }; }
+  if (existsSync(dir)) { const have = reuse(dir, config); secure(dir); return { dir, config: have, created: false }; }
 
   if (config.route === 'orca-terminal') {
     let terminals;
@@ -240,7 +260,7 @@ export function workerOwner(dir) { return readOwner(F(dir, 'worker.lock')); }
 export function workerState(dir) {
   const owner = workerOwner(dir);
   const os = owner ? ownerStatus(owner) : 'dead';
-  if (os !== 'dead') return os; // 'alive' | 'foreign'
+  if (os !== 'dead') return os; // 'alive' | 'foreign' | 'unknown'
   try {
     const sp = readJson(F(dir, 'spawned.json'));
     if (Date.now() - Date.parse(sp.at) < WORKER_START_GRACE_MS && pidAlive(sp.pid)) return 'starting';
@@ -252,13 +272,13 @@ export function workerState(dir) {
 // 拿不到 spawn.lock 说明别人正在拉起,当作已在运行。
 export function ensureWorker(dir) {
   const ws0 = workerState(dir);
-  if (ws0 === 'alive' || ws0 === 'starting' || ws0 === 'foreign') return 'already-running';
+  if (ws0 !== 'dead') return 'already-running';
   const lockPath = F(dir, 'spawn.lock');
   const me = selfOwner('spawner');
   if (tryLock(lockPath, me) !== 'acquired') return 'already-running';
   try {
     const ws = workerState(dir);
-    if (ws === 'alive' || ws === 'starting' || ws === 'foreign') return 'already-running';
+    if (ws !== 'dead') return 'already-running';
     const fd = openSync(F(dir, 'listener.log'), 'a', 0o600);
     const child = spawn(process.execPath, [LISTEN_SCRIPT, 'run', '--event-dir', dir], { detached: true, stdio: ['ignore', fd, fd], env: process.env });
     closeSync(fd);
@@ -279,7 +299,7 @@ export async function runWorker(dir) {
   const owner = selfOwner('worker');
   if (tryLock(F(dir, 'worker.lock'), owner) !== 'acquired') { log('another worker holds the lock; exiting without side effects'); return 0; }
   log(`worker acquired pid=${process.pid}`);
-  tighten(dir);
+  secure(dir);
   removeDeadTemps(dir);
   try {
     const config = readJson(F(dir, 'config.json'));
@@ -343,7 +363,9 @@ async function pollLoop(dir, config) {
 
 export function renderNotification(dir, config, result) {
   const ok = result.outcome === 'complete' && !result.auxiliary;
-  const label = ok ? (result.verdict ? `已完成,报告自称 ${result.verdict}(仍需独立核对)` : '已完成(仍需独立核对)')
+  if (result.outcome === 'unattributed') result = { ...result, verdict: null };
+  const label = result.outcome === 'unattributed' ? '需要检查:回合归属无法确认(完成事件缺 turn_id,或本回合 ID 未知),不给结论,请对照来源核对'
+    : ok ? (result.verdict ? `已完成,报告自称 ${result.verdict}(仍需独立核对)` : '已完成(仍需独立核对)')
     : result.auxiliary ? '需要检查(orca-idle 只是辅助信号:看到了完成标记且窗格空闲,不保证是最终回报)' : '需要检查';
   const dest = config.route === 'orca-terminal' ? ` ${config.destination.terminal} ${config.destination.cwd}` : '';
   const msg = result.message || '(无)';
@@ -496,7 +518,11 @@ export function liveWaiters(dir) {
 
 const uncertainMessage = (dir) => `事件 ${basename(dir)} 处于 delivery-uncertain:令牌与 Enter 可能已经发出,不会重放,也不再打印为成功。人工核对目的地窗格后,用新的事件 ID。目录:${dir}`;
 
-export async function runWaiter(dir, { print = (t) => process.stdout.write(t) } = {}) {
+// stdout 写完(回调)才算打印成功;stdout 已关(EPIPE 等)时 reject
+const printStdout = (t) => new Promise((res, rej) => { process.stdout.on('error', () => {}); process.stdout.write(t, (e) => (e ? rej(e) : res())); });
+
+// 顺序:通知已在事件目录里(持久化)→ 写 stdout 并等它写完 → 才写回执。stdout 失败:不写回执,退出 5,事件保持未送达。
+export async function runWaiter(dir, { print = printStdout } = {}) {
   const config = readJson(F(dir, 'config.json'));
   const release = registerWaiter(dir);
   try {
@@ -504,7 +530,8 @@ export async function runWaiter(dir, { print = (t) => process.stdout.write(t) } 
     if (r.uncertain) { console.error(`refused: ${uncertainMessage(dir)}`); return 4; }
     if (r.cancelled) { console.error(`event ${config.event} was cancelled`); return 5; }
     if (r.gaveUp) { console.error(`worker for ${config.event} keeps dying; see ${F(dir, 'listener.log')}`); return 5; }
-    print(readFileSync(F(dir, 'notification.txt'), 'utf8'));
+    try { await print(readFileSync(F(dir, 'notification.txt'), 'utf8')); }
+    catch (e) { console.error(`stdout failed (${e.code || e.message}); not marked delivered; the notification is in ${F(dir, 'notification.txt')}`); return 5; }
     if (config.route === 'exit-notify') markExitDelivered(dir);
     return 0;
   } finally { release(); }
@@ -540,11 +567,12 @@ export function eventLines(stateRoot, { all = false } = {}) {
     const reasons = [];
     const state = isUncertain(dir) ? 'delivery-uncertain' : st.state;
     if (ATTENTION_STATES.has(state)) reasons.push(state === 'deferred-user-typing' && st.retrying ? 'deferred' : state);
+    if (st.outcome === 'unattributed') reasons.push('turn-unattributed');
     if (st.attention === true && !reasons.length) reasons.push(st.interim ? `interim-${st.interim}` : `held-${st.input ?? 'unknown'}`);
     const ws = workerState(dir);
     const workerNeeded = ACTIVE_STATES.has(state) && !(state === 'notification-ready' && config.route === 'exit-notify')
       && !(state === 'deferred-user-typing' && st.retrying === false);
-    if (workerNeeded && ws !== 'alive' && ws !== 'starting') reasons.push(ws === 'foreign' ? 'worker-foreign' : 'worker-stopped');
+    if (workerNeeded && ws !== 'alive' && ws !== 'starting') reasons.push(ws === 'foreign' || ws === 'unknown' ? `worker-${ws}` : 'worker-stopped');
     if (config.route === 'exit-notify' && state !== 'delivered' && state !== 'cancelled' && liveWaiters(dir) === 0) reasons.push('no-waiter');
     const level = reasons.length ? 'attention' : (state === 'delivered' || state === 'ready' || state === 'cancelled') ? 'unacked' : 'pending';
     out.push({ level, state, event: name, task: config.task, route: config.route, outcome: st.outcome, input: st.input, dir, reasons });

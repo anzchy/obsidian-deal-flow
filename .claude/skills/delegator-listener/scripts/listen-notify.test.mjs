@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, utimesSync, existsSync, readFileSync, mkdirSync, statSync, readdirSync, chmodSync, rmSync } from 'node:fs';
-import { tryLock, procInfo, ownerStatus, selfOwner, BREAKER_STALE_MS } from './proc.mjs';
-import { workerState, atomicWrite, registerEvent, ensureWorker } from './listen-notify.mjs';
+import { tryLock, procInfo, ownerStatus, selfOwner, removeIfToken, BREAKER_STALE_MS } from './proc.mjs';
+import { workerState, atomicWrite, registerEvent, ensureWorker, tighten } from './listen-notify.mjs';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
@@ -116,6 +116,42 @@ test('锁:持有者是别的用户的进程(EPERM)不算陈旧,不接管;workerS
   assert.equal(workerState(dir2), 'dead');
 });
 
+test('锁:ps 失败(进程在,但读不到启动时间)算 unknown,不接管;进程确实不在(ESRCH)才接管', T, (t) => {
+  const h = makeEnv(t);
+  const dir = join(h.dir, 'lockdir');
+  mkdirSync(dir);
+  const bin = join(h.dir, 'badbin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\necho "ps: broken (fake)" >&2\nexit 2\n', { mode: 0o755 });
+  const lock = join(dir, 'worker.lock');
+  const live = selfOwner('worker'); // 真实的启动时间(在换掉 ps 之前取)
+  writeFileSync(lock, JSON.stringify(live));
+  const path0 = process.env.PATH;
+  process.env.PATH = `${bin}:${path0}`;
+  try {
+    assert.equal(procInfo(process.pid).error !== undefined, true);
+    assert.equal(ownerStatus(live), 'unknown');
+    assert.equal(tryLock(lock, selfOwner('worker')), 'held');
+    assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, live.token, '没有被接管');
+    assert.equal(workerState(dir), 'unknown');
+    writeFileSync(lock, JSON.stringify({ pid: 999999, start: 'x', token: 'gone' }));
+    const me = selfOwner('worker');
+    assert.equal(tryLock(lock, me), 'acquired', 'ESRCH 不需要 ps');
+  } finally { process.env.PATH = path0; }
+});
+
+test('removeIfToken:先挪走再核对令牌;令牌不对原样放回;原处已有新锁时不覆盖', (t) => {
+  const h = makeEnv(t);
+  const p = join(h.dir, 'x.lock');
+  writeFileSync(p, JSON.stringify({ token: 'A' }));
+  assert.equal(removeIfToken(p, 'B', 'me'), 'mismatch');
+  assert.equal(JSON.parse(readFileSync(p, 'utf8')).token, 'A', '放回原处');
+  assert.equal(removeIfToken(p, 'A', 'me'), 'removed');
+  assert.equal(existsSync(p), false);
+  assert.equal(removeIfToken(p, 'A', 'me'), 'gone');
+  assert.deepEqual(readdirSync(h.dir).filter((n) => n.startsWith('x.lock')), [], '不留中间文件');
+});
+
 test('拉起 worker 在 spawn.lock 里:别人持有 spawn.lock 时不 spawn;放开后才拉起', T, async (t) => {
   const h = makeEnv(t);
   const { dir } = registerEvent({ event: 'ev-spawnlock', task: 'ev-spawnlock', route: 'none', poll: 'report', report: join(h.dir, 'r.md'), max_minutes: '1' }, h.root);
@@ -184,6 +220,19 @@ test('pid 被复用:锁里的 pid 还活着但启动时间对不上,当作陈旧
   await until(() => h.has('ev-reuse', 'notification.txt'), 8000, 'notification');
 });
 
+test('收紧权限失败不静默:记进 attention.log;tighten 返回失败清单', T, (t) => {
+  const h = makeEnv(t);
+  const { dir } = registerEvent({ event: 'ev-chmodfail', task: 'ev-chmodfail', route: 'none', poll: 'report', report: join(h.dir, 'r.md'), max_minutes: '1' }, h.root);
+  const real = fs.chmodSync;
+  fs.chmodSync = (p, ...rest) => { if (String(p).endsWith('config.json')) { const e = new Error('EPERM (injected)'); e.code = 'EPERM'; throw e; } return real(p, ...rest); };
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(tighten(dir).map((f) => f.error), ['EPERM']);
+    registerEvent({ event: 'ev-chmodfail', task: 'ev-chmodfail', route: 'none', poll: 'report', report: join(h.dir, 'r.md'), max_minutes: '1' }, h.root);
+  } finally { fs.chmodSync = real; syncBuiltinESMExports(); }
+  assert.match(readFileSync(join(h.root, 'attention.log'), 'utf8'), /ev-chmodfail tighten-failed .*config\.json:EPERM/);
+});
+
 test('原子写:写到一半崩溃(注入:写出一半后抛错),目标文件仍是旧的完整内容,不会是半截', (t) => {
   const h = makeEnv(t);
   const target = join(h.dir, 'status.json');
@@ -216,7 +265,7 @@ test('worker 在写文件途中被杀(SIGKILL,文件一出现就杀,多轮):事�
       if (n === 'notification.txt') assert.match(text, /----- 报告 -----/);
     }
   };
-  let killed = 0;
+  let killed = 0, leftTemps = 0;
   const watched = ['poll-result.json', 'notification.txt'];
   for (let round = 0; round < 6 && !h.has(ev, 'notification.txt'); round++) {
     const worker = h.spawnNode(LISTEN, ['run', '--event-dir', dir]);
@@ -228,8 +277,10 @@ test('worker 在写文件途中被杀(SIGKILL,文件一出现就杀,多轮):事�
     try { process.kill(worker.pid, 'SIGKILL'); killed++; } catch {}
     await worker.done;
     intact();
+    if (readdirSync(dir).some((n) => n.includes('.tmp-'))) leftTemps++;
   }
   assert.ok(killed >= 1);
+  assert.ok(leftTemps >= 1, '被杀的 worker 真的留下了临时文件(否则下面「已清掉」的断言没有意义)');
   const last = h.spawnNode(LISTEN, ['run', '--event-dir', dir]);
   await last.done;
   intact();
@@ -283,6 +334,25 @@ test('exit-notify 等待者活着时:打印通知并以 0 退出;两个等待者
   assert.match(waiter.outText, /HAS FAILURES/);
   assert.equal(h.status(ev).state, 'delivered');
   assert.equal(h.waiterFiles(ev), 0, '等待者退出时删掉自己的文件');
+});
+
+test('等待者的 stdout 被提前关掉:不写回执、不标已送达、退出 5;通知仍在事件目录,再 wait 能取回', T, async (t) => {
+  const h = makeEnv(t);
+  const ev = 'ev-closedout';
+  const rep = join(h.dir, 'r.md');
+  const waiter = h.spawnCli(reportArgs(h, ev, rep, ['--route', 'exit-notify', '--max-minutes', '1']));
+  waiter.stdout.destroy();
+  await until(() => h.has(ev, 'config.json') && h.waiterFiles(ev) === 1, 8000, 'waiter registered');
+  writeFileSync(rep, '结论(虚构)\nReport-Task: ev-closedout\n');
+  const { code } = await waiter.done;
+  assert.equal(code, 5, waiter.errText);
+  assert.match(waiter.errText, /not marked delivered/);
+  assert.equal(h.has(ev, 'receipt.json'), false);
+  assert.notEqual(h.status(ev).state, 'delivered');
+  const w = h.cli(['wait', '--event', ev]);
+  assert.equal(w.code, 0, w.err);
+  assert.match(w.out, /Report-Task: ev-closedout/);
+  assert.equal(h.status(ev).state, 'delivered');
 });
 
 test('wait --appear-seconds:事件登记之前就能挂上,登记并完成后打印', T, async (t) => {
@@ -358,18 +428,27 @@ test('cancel:取消后 worker 停下;status 列为 unacked(不是警报)直到 a
   assert.doesNotMatch(h.cli(['status']).out, /ev-cancel/);
 });
 
-test('prune:只删超期的「已 ack」与「已送达」;取消但没 ack 的、不确定送达的、未 ack 的就绪事件、刚 ack 的都保留', T, async (t) => {
+test('prune:只删超期的「已 ack」与「已送达(回执结构完整且路线一致)」;取消未 ack、不确定送达、回执不合法、未 ack 就绪、刚 ack 的都保留', T, async (t) => {
   const h = makeEnv(t);
-  const evs = ['ev-acked', 'ev-recent', 'ev-ready', 'ev-delivered', 'ev-cancelled', 'ev-uncertain'];
-  for (const ev of evs) assert.equal(h.cli(reportArgs(h, ev, join(h.dir, `${ev}.md`), ['--route', 'none', '--max-minutes', '0.005'])).code, 0);
+  const none = ['ev-acked', 'ev-recent', 'ev-ready', 'ev-cancelled', 'ev-uncertain', 'ev-wrongroute'];
+  for (const ev of none) assert.equal(h.cli(reportArgs(h, ev, join(h.dir, `${ev}.md`), ['--route', 'none', '--max-minutes', '0.005'])).code, 0);
+  // exit-notify:start 自己当等待者,到时限后打印通知并写真实回执
+  for (const ev of ['ev-delivered', 'ev-badreceipt']) {
+    const r = h.cli(reportArgs(h, ev, join(h.dir, `${ev}.md`), ['--route', 'exit-notify', '--max-minutes', '0.005']));
+    assert.equal(r.code, 0, r.err);
+    assert.equal(h.status(ev).state, 'delivered');
+  }
+  const evs = [...none, 'ev-delivered', 'ev-badreceipt'];
   await until(() => evs.every((e) => h.has(e, 'notification.txt')), 8000, 'all timed out');
   const old = new Date(Date.now() - 40 * 86400000).toISOString();
-  for (const ev of evs) utimesSync(h.eventDir(ev), new Date(old), new Date(old));
   assert.equal(h.cli(['ack', '--event', 'ev-acked']).code, 0);
   assert.equal(h.cli(['ack', '--event', 'ev-recent']).code, 0);
   writeFileSync(h.file('ev-acked', 'ack.json'), JSON.stringify({ acked_at: old }));
-  writeFileSync(h.file('ev-delivered', 'receipt.json'), JSON.stringify({ route: 'exit-notify', delivered_at: old }));
-  writeFileSync(h.file('ev-delivered', 'status.json'), JSON.stringify({ event: 'ev-delivered', state: 'delivered', updated_at: old }));
+  const real = h.json('ev-delivered', 'receipt.json');
+  writeFileSync(h.file('ev-delivered', 'receipt.json'), JSON.stringify({ ...real, delivered_at: old }));
+  writeFileSync(h.file('ev-badreceipt', 'receipt.json'), JSON.stringify({ route: 'exit-notify', delivered_at: old })); // 缺 waiter_pid
+  writeFileSync(h.file('ev-wrongroute', 'receipt.json'), JSON.stringify({ route: 'orca-terminal', delivered_at: old, waiter_pid: 1 })); // 路线对不上
+  writeFileSync(h.file('ev-wrongroute', 'status.json'), JSON.stringify({ event: 'ev-wrongroute', state: 'delivered', updated_at: old }));
   writeFileSync(h.file('ev-cancelled', 'cancel.json'), JSON.stringify({ at: old, reason: '虚构' }));
   writeFileSync(h.file('ev-uncertain', 'send-attempt.json'), JSON.stringify({ at: old }));
   writeFileSync(h.file('ev-uncertain', 'receipt.json'), JSON.stringify({ delivered_at: old })); // 不合法的回执(没有 route)
@@ -381,7 +460,7 @@ test('prune:只删超期的「已 ack」与「已送达」;取消但没 ack 的�
   const r = h.cli(['prune', '--older-than', '30']);
   assert.equal(r.code, 0, r.err);
   const left = evs.filter((e) => existsSync(h.eventDir(e)));
-  assert.deepEqual(left, ['ev-recent', 'ev-ready', 'ev-cancelled', 'ev-uncertain']);
+  assert.deepEqual(left, ['ev-recent', 'ev-ready', 'ev-cancelled', 'ev-uncertain', 'ev-wrongroute', 'ev-badreceipt']);
   const log = readFileSync(join(h.root, 'attention.log'), 'utf8');
   assert.doesNotMatch(log, /旧的/);
   assert.match(log, /新的/);

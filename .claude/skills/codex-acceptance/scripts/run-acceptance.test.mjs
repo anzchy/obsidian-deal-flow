@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 process.env.ACCEPTANCE_TEST_IMPORT = "1";
-const { parseRollout, verdictOf, tickDecision, sendFailureKind, sendOutputProblem } = await import("./run-acceptance.mjs");
+const { parseRollout, verdictOf, tickDecision, sendFailure, sendOutcome } = await import("./run-acceptance.mjs");
 const L = (o) => JSON.stringify(o);
-const user = (t) => L({ timestamp: new Date().toISOString(), type: "response_item", payload: { type: "message", role: "user", content: t } });
-const done = (m) => L({ type: "event_msg", payload: { type: "task_complete", last_agent_message: m } });
+const user = (t) => L({ timestamp: new Date().toISOString(), type: "response_item", payload: { type: "message", role: "user", content: t, internal_chat_message_metadata_passthrough: { turn_id: "t1" } } });
+const done = (m) => L({ type: "event_msg", payload: { type: "task_complete", last_agent_message: m, turn_id: "t1" } });
 test("ignores a task_complete from before our prompt", () => {
   const t = [user("old"), done("OLD"), user("Run ID: acc-1"), L({ type: "response_item", payload: { type: "function_call" } })].join("\n");
   assert.deepEqual(parseRollout(t, "acc-1"), { state: "running", message: "", tools: 1 });
@@ -14,7 +14,7 @@ test("returns the report after our prompt", () => {
   assert.equal(parseRollout(t, "acc-1").message, "R\nALL PASS");
 });
 test("reports abort and waiting states", () => {
-  assert.equal(parseRollout([user("Run ID: acc-1"), L({ type: "event_msg", payload: { type: "turn_aborted" } })].join("\n"), "acc-1").state, "aborted");
+  assert.equal(parseRollout([user("Run ID: acc-1"), L({ type: "event_msg", payload: { type: "turn_aborted", turn_id: "t1" } })].join("\n"), "acc-1").state, "aborted");
   assert.equal(parseRollout(user("other"), "acc-1").state, "waiting-prompt");
 });
 test("verdict only counts as the last line", () => {
@@ -27,20 +27,21 @@ test("verdict only counts as the last line", () => {
 import { writeFileSync as wf, readFileSync as rf, existsSync as ex, appendFileSync as af, utimesSync as ut } from "node:fs";
 import { join as pj, dirname as dn } from "node:path";
 import { fileURLToPath as f2p } from "node:url";
-import { makeEnv, killGroup, until, userPrompt, taskComplete, toolCall } from "../../delegator-listener/scripts/fixtures/harness.mjs";
+import { makeEnv, killGroup, until, userPrompt, taskComplete, taskAborted, taskStarted, toolCall } from "../../delegator-listener/scripts/fixtures/harness.mjs";
+import { spawnSync } from "node:child_process";
 const RUN = pj(dn(f2p(import.meta.url)), "run-acceptance.mjs");
 const PANE = "term_codex-demo";
 const T = { timeout: 30000 };
 const prompt = (id) => `Run ID: ${id} | Read the file`;
 
-function acceptance(t, runId, extra = [], orcaPatch = {}, before = null) {
+function acceptance(t, runId, extra = [], orcaPatch = {}, before = null, root = null) {
   const h = makeEnv(t);
   const pane = { handle: PANE, tabId: "tab-c", leafId: "leaf-c", incarnationId: "inc-c", worktreePath: h.dir, connected: true, writable: true, title: "Codex 电脑使用测试(虚构)" };
   h.setOrca({ terminals: [h.terminal, pane], screens: {}, idle: { [PANE]: true }, ...orcaPatch });
   const spec = pj(h.dir, "t97-spec.md");
   wf(spec, "# 虚构的验收清单\n最后一行写 ALL PASS 或 HAS FAILURES\n");
   if (before) before(h);
-  const args = ["--spec", spec, "--pane", PANE, "--run-id", runId, "--sessions-dir", h.sessions, "--state-root", h.root, "--poll-s", "0.05", ...extra];
+  const args = ["--spec", spec, "--pane", PANE, "--run-id", runId, "--sessions-dir", h.sessions, "--state-root", (typeof root === "function" ? root(h) : root) ?? h.root, "--poll-s", "0.05", ...extra];
   if (!extra.includes("--with-clear")) args.splice(4, 0, "--no-clear"); else args.splice(args.indexOf("--with-clear"), 1);
   const child = h.spawnNode(RUN, args, { ACCEPTANCE_TEST_IMPORT: "" });
   const promptSent = () => until(() => h.sends().some((a) => a.join(" ").includes(`Run ID: ${runId} |`)), 8000, "prompt sent");
@@ -79,7 +80,7 @@ test("退出码语义不变:HAS FAILURES → 1,无 verdict → 3,中断 → 5", 
   for (const [id, lines, want] of [
     ["acc-t97f", [taskComplete("S1 FAIL\nHAS FAILURES")], 1],
     ["acc-t97n", [taskComplete("说完了但没有结论")], 3],
-    ["acc-t97x", [{ type: "event_msg", payload: { type: "turn_aborted" } }], 5],
+    ["acc-t97x", [taskAborted()], 5],
   ]) {
     const { h, child, promptSent } = acceptance(t, id);
     await promptSent();
@@ -185,20 +186,31 @@ test("/clear 被明确拒绝:登记之后才发 /clear;失败则取消事件、�
   assert.equal(h.sends().some((a) => a.join(" ").includes("Run ID:")), false);
 });
 
-test("发送失败分类:明确拒绝才算没发;超时、信号、读不懂的输出都算不知道", () => {
-  assert.equal(sendFailureKind({ status: 1, stdout: JSON.stringify({ ok: false, error: { code: "x" } }) }), "rejected");
-  assert.equal(sendFailureKind({ code: "ENOENT" }), "rejected");
-  assert.equal(sendFailureKind({ code: "ETIMEDOUT", signal: "SIGTERM", status: null, stdout: "" }), "unknown");
-  assert.equal(sendFailureKind({ signal: "SIGKILL", status: null }), "unknown");
-  assert.equal(sendFailureKind({ status: 1, stdout: "garbage", stderr: "send failed" }), "unknown");
-  assert.equal(sendFailureKind({ status: 1, stdout: JSON.stringify({ ok: true }) }), "unknown");
-  assert.equal(sendOutputProblem(JSON.stringify({ ok: true, result: {} })), null);
-  assert.equal(sendOutputProblem(JSON.stringify({ ok: false })), "rejected");
-  assert.equal(sendOutputProblem("not json"), "unknown");
+test("发送失败分类:只有能证明没送达的 orca 错误才算没发;其余一切都是不知道", () => {
+  const err = (status, error, extra = {}) => ({ status, stdout: JSON.stringify({ ok: false, error }), ...extra });
+  // 能证明没送达:真实 orca 对失效句柄的回应(调度者实测:退出 1 + terminal_handle_stale)
+  assert.equal(sendFailure(err(1, { code: "terminal_handle_stale", data: { orchestrationRequestId: "req-1" } })).kind, "rejected");
+  assert.equal(sendFailure(err(1, { code: "terminal_not_found" })).kind, "rejected");
+  assert.equal(sendFailure(err(1, { code: "some_new_code", data: { requestSent: false } })).kind, "rejected");
+  assert.equal(sendFailure(err(1, { code: "some_new_code", data: { effectsApplied: false } })).kind, "rejected");
+  assert.equal(sendFailure({ code: "ENOENT" }).kind, "rejected");
+  // 不知道:Orca 说「可能已被接受」的、未知错误码、terminal_gone、没有错误码、超时、信号、读不懂
+  for (const code of ["runtime_timeout", "runtime_unavailable", "operation_unknown", "terminal_gone", "brand_new_code", undefined]) {
+    assert.equal(sendFailure(err(1, { code, data: { orchestrationRequestId: "req-9" } })).kind, "unknown", String(code));
+  }
+  assert.equal(sendFailure(err(1, { code: "runtime_timeout", data: { orchestrationRequestId: "req-9" } })).retryRequest, "req-9");
+  assert.equal(sendFailure({ code: "ETIMEDOUT", signal: "SIGTERM", status: null, stdout: "" }).kind, "unknown");
+  assert.equal(sendFailure({ signal: "SIGKILL", status: null }).kind, "unknown");
+  assert.equal(sendFailure({ status: 1, stdout: "garbage", stderr: "send failed" }).kind, "unknown");
+  assert.equal(sendFailure({ status: 1, stdout: JSON.stringify({ ok: true, result: {} }) }).kind, "unknown");
+  // 退出码 0:正常 → null;ok:false(哪怕是 terminal_handle_stale)或读不懂 → 不知道
+  assert.equal(sendOutcome(JSON.stringify({ ok: true, result: { status: "accepted" } })), null);
+  assert.equal(sendOutcome(JSON.stringify({ ok: false, error: { code: "terminal_handle_stale" } })).kind, "unknown");
+  assert.equal(sendOutcome("not json").kind, "unknown");
 });
 
-test("任务被 orca 明确拒绝:退出 6,监听事件被取消,worker 停下", T, async (t) => {
-  const { h, child } = acceptance(t, "acc-t97e", [], { rejectSendIf: "Run ID:" });
+test("任务被 orca 明确拒绝(退出 1 + terminal_handle_stale):退出 6,监听事件被取消,worker 停下", T, async (t) => {
+  const { h, child } = acceptance(t, "acc-t97e", [], { rejectSendIf: "Run ID:", rejectCode: "terminal_handle_stale" });
   const { code } = await child.done;
   assert.equal(code, 6, child.errText);
   assert.equal(h.has("acc-t97e", "cancel.json"), true);
@@ -245,4 +257,72 @@ test("stdout 被提前关掉:不以 0 退出,不写送达回执;完整报告在 
   const w = h.cli(["wait", "--event", "acc-t97p2"]);
   assert.equal(w.code, 0, w.err);
   assert.match(w.out, /ALL PASS/);
+});
+
+for (const [name, patch] of [
+  ["退出码 0 + ok:false", { rejectExit: 0, rejectCode: "terminal_handle_stale" }],
+  ["未知错误码", { rejectCode: "brand_new_code" }],
+  ["不确定的传输错误(runtime_timeout,带 retry-request ID)", { rejectCode: "runtime_timeout", rejectData: { orchestrationRequestId: "req-demo-7" } }],
+]) {
+  test(`任务发送出错但不能证明没送达(${name}):不取消、worker 继续等、退出 6 并给取回命令;记下 orca 的回应;结果之后照样能取回`, T, async (t) => {
+    const id = `acc-u${Math.random().toString(36).slice(2, 7)}`;
+    const { h, child } = acceptance(t, id, [], { rejectSendIf: "Run ID:", ...patch });
+    const { code } = await child.done;
+    assert.equal(code, 6, child.errText);
+    assert.match(child.errText, new RegExp(`事件 ${id} 仍在等待,取回命令:node .*listen-notify\\.mjs wait --event ${id}`));
+    assert.equal(h.has(id, "cancel.json"), false, "没有取消");
+    const rec = h.json(id, "task-send.json");
+    assert.equal(rec.sent, false);
+    assert.equal(rec.kind, "unknown");
+    if (patch.rejectData) { assert.equal(rec.retryRequest, "req-demo-7"); assert.match(child.errText, /req-demo-7/); }
+    h.writeRollout(id, [userPrompt(prompt(id)), taskComplete("其实送到了(虚构)\nALL PASS")]);
+    await until(() => h.has(id, "notification.txt"), 10000, "notification");
+    const w = h.cli(["wait", "--event", id]);
+    assert.equal(w.code, 0, w.err);
+    assert.match(w.out, /ALL PASS/);
+  });
+}
+
+test("取回命令里的路径带空格时有 shell 引用:原样复制到 sh 里能跑", T, async (t) => {
+  const spOf = (h) => pj(h.dir, "state root 有空格");
+  const { h, child } = acceptance(t, "acc-t97sr", ["--send-timeout-s", "1"], { hangSendIf: "Run ID:", hangMs: 3000 }, null, spOf);
+  t.after(() => { for (const f of ["worker.lock", "spawned.json"]) { try { process.kill(JSON.parse(rf(pj(spOf(h), "acc-t97sr", f), "utf8")).pid, "SIGKILL"); } catch {} } });
+  const r = await child.done;
+  assert.equal(r.code, 6, child.errText);
+  const cmd = child.errText.match(/取回命令:(.*)$/m)[1];
+  assert.match(cmd, /--state-root '[^']*state root 有空格'/);
+  h.writeRollout("t97sr", [userPrompt(prompt("acc-t97sr")), taskComplete("空格路径(虚构)\nALL PASS")]);
+  await until(() => ex(pj(spOf(h), "acc-t97sr", "notification.txt")), 10000, "notification");
+  const run = spawnSync("sh", ["-c", cmd], { env: h.env, encoding: "utf8", timeout: 20000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /ALL PASS/);
+});
+
+test("候选会话的时间下限是真正登记的时刻(不是检查窗格之前)", T, async (t) => {
+  const started = Date.now();
+  const { h, child, promptSent } = acceptance(t, "acc-t97w", [], { waitDelayMs: 1500 });
+  await promptSent();
+  const since = h.json("acc-t97w", "config.json").poll.since_ms;
+  assert.ok(since >= started + 1400, `since_ms ${since - started}ms after start`);
+  // 等窗格空闲那段时间里(登记之前)的同 ID 提示词不算;登记之后的才算
+  h.writeRollout("t97w-early", [userPrompt(prompt("acc-t97w"), { at: since - 500 }), taskComplete("登记前的(虚构)\nHAS FAILURES")]);
+  h.writeRollout("t97w", [userPrompt(prompt("acc-t97w"), { at: since + 10 }), taskComplete("登记后的(虚构)\nALL PASS")]);
+  const { code } = await child.done;
+  assert.equal(code, 0, child.errText);
+  assert.match(child.outText, /登记后的/);
+});
+
+test("回合归属无法确认(完成事件不带 turn_id):不给结论,退出 3;报告照样输出;status 列为 attention", T, async (t) => {
+  const { h, child, promptSent } = acceptance(t, "acc-t97u");
+  await promptSent();
+  h.writeRollout("t97u", [taskStarted("turn-demo"), userPrompt(prompt("acc-t97u")), taskComplete("自称通过(虚构)\nALL PASS", { turn: null })]);
+  const { code } = await child.done;
+  assert.equal(code, 3, child.errText);
+  assert.match(child.outText, /^UNATTRIBUTED: 回合归属无法确认/);
+  assert.match(child.outText, /自称通过/);
+  assert.equal(h.json("acc-t97u", "poll-result.json").verdict, null);
+  assert.match(h.text("acc-t97u", "notification.txt"), /回合归属无法确认/);
+  const s = h.cli(["status"]);
+  assert.equal(s.code, 3);
+  assert.match(s.out, /^attention .*acc-t97u.*turn-unattributed/m);
 });

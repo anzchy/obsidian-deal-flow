@@ -7,8 +7,10 @@
 // 同一个 ID 在同一文件里出现多次,以最后一次为准(重发后取新一轮的结论)。
 // 结论归属(按本机真实会话文件确认过的字段):回合开始是 event_msg/task_started{turn_id};
 // 用户消息带 internal_chat_message_metadata_passthrough.turn_id;结束是 event_msg/task_complete{turn_id}
-// (或 turn_aborted/task_aborted)。只认 turn_id 与我们那条用户消息所在回合相同的结束事件;
-// 旧格式没有 turn_id 时退回「提示词之后的下一个结束事件」。
+// (或 turn_aborted/task_aborted)。只认 turn_id 与我们那条用户消息所在回合相同的结束事件。
+// 归属无法确认——完成事件不带 turn_id,或我们这一回合的 ID 无从得知——时**不给结论**:state 'unattributed'
+// (报告原样带上,由调度者核对),不再像旧版那样把「下一个结束事件」当成本次结论。
+// 只读模式(runId 为空,如 --session)不做归属,取第一个结束事件。
 import { readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -73,12 +75,17 @@ export class RolloutTracker {
     }
     const ended = ev === 'task_complete' || ev === 'turn_aborted' || ev === 'task_aborted';
     const tid = ended ? (p.turn_id ?? null) : turnOfItem(p);
-    const mine = !this.ourTurn || !tid || tid === this.ourTurn;
     if (ended && (!tid || tid === this.currentTurn)) this.currentTurn = null;
-    if (!this.promptSeen || this.result || !mine) return;
-    if (p.type === 'function_call' || p.type === 'custom_tool_call') this.tools++;
-    if (ev === 'task_complete') this.result = { state: 'complete', message: p.last_agent_message || '' };
-    if (ev === 'turn_aborted' || ev === 'task_aborted') this.result = { state: 'aborted', message: '' };
+    if (!this.promptSeen || this.result) return;
+    if (!ended) {
+      if ((p.type === 'function_call' || p.type === 'custom_tool_call') && (!this.ourTurn || !tid || tid === this.ourTurn)) this.tools++;
+      return;
+    }
+    const message = ev === 'task_complete' ? p.last_agent_message || '' : '';
+    if (!this.field) { this.result = { state: ev === 'task_complete' ? 'complete' : 'aborted', message }; return; }
+    if (this.ourTurn && tid && tid !== this.ourTurn) return; // 别的回合
+    if (!this.ourTurn || !tid) { this.result = { state: 'unattributed', message, ended: ev }; return; }
+    this.result = { state: ev === 'task_complete' ? 'complete' : 'aborted', message };
   }
   state() {
     if (this.result) return { ...this.result, tools: this.tools };

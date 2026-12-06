@@ -11,7 +11,7 @@ description: Before launching an implementor, auditor or real-device acceptance 
 ## 哪些验证过、哪些没有
 | 组合 | 状态 |
 |---|---|
-| `--route exit-notify` + `--poll codex-rollout`(验收脚本自动登记) | 真机跑过两次(t09-diag-d1、t09-e1),但那是**第 1 轮审计修复之前**的版本;修复后的版本(含本轮)**还没有在真机上复验**,由调度者在审计通过后安排 |
+| `--route exit-notify` + `--poll codex-rollout`(验收脚本自动登记) | 真机跑过两次(t09-diag-d1、t09-e1),是**第 1 轮修复之前**的版本;第 2 轮修复后的版本(1603da9)于 2026-12-06 真机跑通一次短任务(lsn-probe-1);长报告真机复验没做成;**第 3 轮改动没有真机复验** |
 | `--route none` / `exit-notify` + `--poll report` | 只有离线测试;**还没在任何一次真实的实施或审计里用过**;纯文件,推荐用于实施与审计 |
 | `--route orca-terminal` | **实验性**,真机未验证:要显式加 `--experimental` |
 | `--poll orca-idle` | **实验性**,辅助信号:要显式加 `--experimental`;通知一律写「需要检查」;游标必须是非负整数,输出被截断时报 `interim-output-truncated` |
@@ -56,4 +56,8 @@ T09 真机验收:Codex 窗格已出 `ALL PASS`(Run `acc-mxbeyr7c-8mf7`),但「�
 - 「可能已发送」是单向的:发送前独占写 `send-attempt.json`,之后没有合法回执就永远是 `delivery-uncertain`,任何后续错误都改不回可发送状态。
 - orca-terminal 输入保持:只有**正向证据**(最后两条横线之间恰好一行空的 `❯`,下边框之后每一行都是**认得的** Claude 状态行——模型/目录行、`Context` 用量条、`⏵⏵` 模式行、`? for shortcuts`——白名单之外的任何一行都算 `unknown`,Orca 草稿为空)才发送,其余一律保持,不清空、不编辑。闸门读到发送之间仍有毫秒级竞态(Orca 没有条件发送)。
 - 只读完成信号、只写自己的事件目录、只往目的地发一行令牌;不替别人做决定,不启动实施或审计,不合并。
+- **输入框白名单的可用性代价**:白名单只收本机见过的 Claude Code 状态行字样(两格缩进;`[Opus|Sonnet|Haiku|Fable 版本] │ 目录 git:(分支)`、10 格的 `Context` 用量条、`⏵⏵ auto mode on …` 及其已知小项、`? for shortcuts`)。Claude Code 改了状态行字样、换了模式名(如 `accept edits`)、或用户自定义了状态行时,正常的空输入框也会一直判为 `unknown`:**永远不发送**,10 分钟后 `status` 报 attention(`held-unknown`),到放弃时限后保留通知、不发。这是有意的(宁可不发,不误发);orca-terminal 本来就是实验性的,看到 `held-unknown` 就用 `wait` 取回,并把新的状态行字样补进 `orca.mjs` 的 `STATUS_LINES`。
+- 回合归属:`codex-rollout` 的完成事件缺 `turn_id`、或本回合 ID 无从得知时,结果是 `outcome: unattributed`(不给 verdict,报告原样带上),`status` 报 attention `turn-unattributed`,由调度者对照会话文件核对。
+- 锁:`ps` 失败(进程在但读不到启动时间)算 `unknown`,与别的用户的进程(EPERM)一样不接管,`status` 报 `worker-unknown`/`worker-foreign`。删锁先 `rename` 到自己独有的名字再核对令牌,令牌不对就放回;放回时原处已有新锁(极少见的竞态)会留下 `*.stolen-*` 文件供人工查看。
+- 测试说明:EPERM 的用例用 pid 1(root 的进程)模拟别的用户的进程,以 root 身份跑测试时**跳过**。
 - 事件根目录默认 `~/.deal-flow/listeners/`,`--state-root` 覆盖。离线试跑:`npm run test:skills`。
