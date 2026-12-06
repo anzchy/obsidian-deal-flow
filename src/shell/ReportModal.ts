@@ -306,7 +306,7 @@ export class ReportModal extends Modal {
     foot.createEl('span', { cls: 'df-status df-hint', text: '保存前先预览:不点保存不会写任何文件' });
     const prev = this.track(foot.createEl('button', { text: '预览', cls: 'df-btn preview' }));
     prev.addEventListener('click', () => { void this.doPreview(); });
-    const save = this.track(foot.createEl('button', { text: '保存周报', cls: 'df-btn df-primary save' }));
+    const save = this.track(foot.createEl('button', { text: this.saveLabel(), cls: 'df-btn df-primary save' }));
     save.addEventListener('click', () => { void this.doSave(); });
     this.saveBtn = save;
     this.applyBusy();
@@ -383,11 +383,18 @@ export class ReportModal extends Modal {
     this.plan = null;
     this.planEl?.remove();
     this.planEl = null;
+    if (!this.busy) this.saveBtn?.setText(this.saveLabel());
   }
 
   private applyBusy(): void {
     for (const c of this.controls) c.disabled = this.busy || this.fixed.has(c);
-    this.saveBtn?.setText(this.busy && this.busyKind === 'save' ? '保存中…' : '保存周报');
+    this.saveBtn?.setText(this.busy && this.busyKind === 'save' ? '保存中…' : this.saveLabel());
+  }
+
+  /** 已看过当前预览、且有将移除的记录时,按钮本身写明这次会删除几条(不只靠上方的红字)。 */
+  private saveLabel(): string {
+    const n = this.removals().length;
+    return this.plan && n > 0 ? `确认并保存(将删除 ${n} 条)` : '保存周报';
   }
 
   private setBusy(b: boolean, kind: 'preview' | 'save' = 'save'): void { this.busy = b; this.busyKind = b ? kind : null; this.applyBusy(); }
@@ -415,7 +422,7 @@ export class ReportModal extends Modal {
   private async doSave(): Promise<void> {
     if (this.busy) return;
     // 有将移除的记录:必须先看过当前的预览(列出将移除哪些)再保存
-    if (this.removals().length > 0 && !this.plan) { await this.doPreview('下面列出了将移除的记录。确认无误后再点「保存周报」。'); return; }
+    if (this.removals().length > 0 && !this.plan) { await this.doPreview('下面列出了将移除的记录。确认无误后再点「确认并保存」。'); return; }
     this.setBusy(true, 'save');
     try {
       await this.onSave(this.rows.map(r => ({ ...r })), this.author, this.extra());
