@@ -7,11 +7,13 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
   /** 磁盘上有、但 Obsidian 不索引的文件(例如 `.DS_Store`):只在 adapter 层可见 */
   const hiddenFiles = new Set<string>();
   /**
-   * 模拟真机上「内存文件树滞后」:打开后,vault.delete(文件) 已从磁盘删掉,但父目录的 children 里仍留着它(ghosts),
+   * 「内存文件树滞后」开关(B3 时的假设,C 批诊断证明不是原因;保留它只为确认实现不依赖内存树):打开后,vault.delete(文件) 已从磁盘删掉,但父目录的 children 里仍留着它(ghosts),
    * 直到测试关掉开关。磁盘层(adapter)始终准确。
    */
   const lag = { tree: false };
   const ghosts = new Set<string>();
+  /** 与真机(Obsidian 1.15.1)一致:不递归删目录,哪怕是空的,也报 ERR_FS_EISDIR */
+  const eisdir = (p: string) => Object.assign(new Error(`ERR_FS_EISDIR Path is a directory: rm returned EISDIR (is a directory) ${p}`), { code: 'ERR_FS_EISDIR' });
   const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
   const directly = (dir: string, all: Iterable<string>) => [...all].filter(p => parentOf(p) === dir);
   const opened: string[] = [];
@@ -36,12 +38,13 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
         store.set(path, content); emit('create', path); return new TFile(path);
       },
       createFolder: async (path: string) => { folders.add(path); },
-      // 与 Obsidian 一致:删文件夹时不传 force,文件夹里还有东西就失败;传 force 才连里面一起删
+      // 与真机一致:删文件夹时不传 force 一律报 EISDIR(空的也一样);传 force 才连里面一起删
       delete: async (f: TFile, force?: boolean) => {
         const err = failOn.delete?.(f.path); if (err) throw err;
         if (!store.has(f.path) && folders.has(f.path)) {
           const inside = (p: string) => p.startsWith(`${f.path}/`);
-          if (!force && ([...folders].some(inside) || [...store.keys()].some(inside))) throw new Error('Folder is not empty.');
+          if (!force) throw eisdir(f.path);
+          for (const h of [...hiddenFiles]) if (inside(h)) hiddenFiles.delete(h);
           for (const d of [...folders]) if (inside(d)) folders.delete(d);
           for (const k of [...store.keys()]) if (inside(k)) store.delete(k);
           folders.delete(f.path); return;
@@ -57,7 +60,7 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
       process: async (f: TFile, fn: (c: string) => string) => { const perr = failOn.process?.(f.path); if (perr) throw perr; const next = fn(store.get(f.path) ?? ''); store.set(f.path, next); emit('modify', f.path); return next; },
       getAbstractFileByPath: (path: string) => (store.has(path) ? new TFile(path)
         : folders.has(path) ? { path, children: [...directly(path, store.keys()), ...directly(path, folders), ...(lag.tree ? directly(path, ghosts) : [])].map(p => ({ path: p })) } : null),
-      // 磁盘层:与 Obsidian 的 DataAdapter 一致;list 返回 vault 内的完整路径,rmdir 不递归时目录非空就失败
+      // 磁盘层:与 Obsidian 的 DataAdapter 一致;list 返回 vault 内的完整路径;rmdir 不递归时一律报 EISDIR(真机 1.15.1 实测,空目录也一样)
       adapter: {
         exists: async (p: string) => store.has(p) || folders.has(p) || hiddenFiles.has(p),
         list: async (d: string) => {
@@ -68,7 +71,7 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
           const err = failOn.rmdir?.(d); if (err) throw err;
           if (!folders.has(d)) throw new Error('ENOENT');
           const inside = (p: string) => p.startsWith(`${d}/`);
-          if (!recursive && ([...folders].some(inside) || [...store.keys()].some(inside) || [...hiddenFiles].some(inside))) throw new Error('ENOTEMPTY');
+          if (!recursive) throw eisdir(d);
           for (const x of [folders, hiddenFiles]) for (const p of [...x]) if (inside(p)) x.delete(p);
           for (const k of [...store.keys()]) if (inside(k)) store.delete(k);
           folders.delete(d);

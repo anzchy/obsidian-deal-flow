@@ -169,20 +169,42 @@ function isBatchDir(d: string): boolean {
   return name !== '' && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\\');
 }
 
+const warnCleanup = (path: string, error: unknown): void => { console.warn('[deal-flow] 清理暂存空目录失败', path, error); };
+
+/** 磁盘上这个目录里什么都没有(文件、子目录、Obsidian 不索引的隐藏文件都算「有」)。只信磁盘,不信内存文件树。 */
+async function emptyOnDisk(app: App, d: string): Promise<boolean> {
+  const inside = await app.vault.adapter.list(d);
+  return inside.files.length === 0 && inside.folders.length === 0;
+}
+
 /**
- * 批次目录在**磁盘上**已经空了才删,**不递归**。不看 Obsidian 的内存文件树:真机上 `vault.delete(文件)` 返回后,
- * 树里的父目录可能稍晚才去掉这个子项,按树判断会误以为「还有东西」而跳过(真机验收发现留下了空目录)。
- * 磁盘上还有任何东西(文件、子目录、Obsidian 不索引的隐藏文件)就不删;任何一步出错都留着空目录,不报错。
+ * 删掉一个已经空了的批次目录。
+ * - **为什么用递归删除**:Obsidian 1.15.1 里不递归删目录(`adapter.rmdir(p, false)`、`vault.delete(folder)`)哪怕目录是空的
+ *   也会报 `ERR_FS_EISDIR`(它底层是不带 recursive 的 `rm`;真机诊断 t09-diag-d1)。所以「空不空」由我们先在磁盘层判断,
+ *   确认空了才用 `rmdir(p, true)`。
+ * - 安全边界:只处理 `STAGE_ROOT/<批次>` 这一层(不碰根目录);删之前**紧挨着**再列一次,仍然空才删;
+ *   `noJournal` 时(清扫)每删一个目录前再确认一次没有保存日志。
+ * - 剩下的窗口:最后一次列出与删除之间有毫秒级的间隔,这期间写进来的文件会随目录一起被删。批次目录名带时间与随机数、只由本插件
+ *   在这次保存里建,别处不会主动往里写;能写进来的只有同步工具把这个目录先前的内容(暂存的事件笔记副本)又送回来。
+ *   这种副本要么属于已经提交的移除(用户确认过要删的那篇),要么属于已经移回原处的那篇(回滚时)——丢的是副本,不是唯一的一份。
+ *   这个论证依赖同步工具不会在别处凭空建同名批次目录;写进账簿 WEEK-11 的已知限制。
+ * - 失败不影响保存结果,但不再静默:写一条 console.warn,真机排查时能直接看到。
  */
-async function dropBatchDirIfEmpty(app: App, d: string): Promise<void> {
+async function dropBatchDirIfEmpty(app: App, d: string, opts: { noJournal?: boolean } = {}): Promise<void> {
   if (!isBatchDir(d)) return;
   try {
     const disk = app.vault.adapter;
     if (!(await disk.exists(d))) return;
-    const inside = await disk.list(d);
-    if (inside.files.length > 0 || inside.folders.length > 0) return;
-    await disk.rmdir(d, false);
-  } catch { /* 删不掉就留着空目录 */ }
+    if (!(await emptyOnDisk(app, d))) return;
+    if (opts.noJournal && (await journalPresent(app))) return;
+    if (!(await emptyOnDisk(app, d))) return; // 紧挨着删除再确认一次
+    await disk.rmdir(d, true);
+  } catch (e) { warnCleanup(d, e); }
+}
+
+/** 内存文件树或磁盘上有保存日志。 */
+async function journalPresent(app: App): Promise<boolean> {
+  return findJournal(app) !== null || (await app.vault.adapter.exists(JOURNAL_PATH));
 }
 
 /** 本批用过的批次目录:已经空了就删(见 dropBatchDirIfEmpty)。 */
@@ -192,16 +214,17 @@ async function dropEmptyBatchDirs(app: App, removed: readonly Removed[]): Promis
 }
 
 /**
- * 自愈:没有保存日志时,把暂存区下已经空了的批次目录清掉(早先版本、或真机上内存树滞后时留下的)。
- * 有日志(恢复还没做完)时完全不动暂存区。只看一层、只删空目录、不递归;出错就算了。
+ * 自愈:没有保存日志时,把暂存区下已经空了的批次目录清掉(早先的版本因真机上非递归删除必败而留下的)。
+ * 有日志(恢复还没做完)时完全不动暂存区,而且每删一个目录前都再确认一次没有日志。只看一层、只删磁盘上真空的目录;
+ * 失败只写 console.warn,不影响启动与保存。
  */
 async function sweepEmptyBatchDirs(app: App): Promise<void> {
   try {
-    if (findJournal(app) || (await app.vault.adapter.exists(JOURNAL_PATH))) return;
+    if (await journalPresent(app)) return;
     if (!(await app.vault.adapter.exists(STAGE_ROOT))) return;
     const { folders } = await app.vault.adapter.list(STAGE_ROOT);
-    for (const d of folders) await dropBatchDirIfEmpty(app, d);
-  } catch { /* 清扫是顺手的事,失败不影响启动与保存 */ }
+    for (const d of folders) await dropBatchDirIfEmpty(app, d, { noJournal: true });
+  } catch (e) { warnCleanup(STAGE_ROOT, e); }
 }
 
 /**
