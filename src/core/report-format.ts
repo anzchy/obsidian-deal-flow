@@ -4,7 +4,8 @@ import { isoWeekKey } from './weeks';
 /** 周报正文的格式:生成、解析、与「按事件重新生成的正文」比对。只处理正文(frontmatter 由调用方管)。 */
 
 export const AFFAIRS_HEADING = '## 公司事务';
-export const EV_MARK = /<!-- ev:(ev-[0-9A-Za-z]+) -->/;
+/** 记录标记只认行尾那一个(正文里即使出现像标记的文字也不会被当成 ID)。 */
+export const EV_MARK = /<!-- ev:(ev-[0-9A-Za-z]+) -->\s*$/;
 
 export const oneLine = (s: string): string => s.trim().replace(/\s*\n\s*/g, ' ');
 

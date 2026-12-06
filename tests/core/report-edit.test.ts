@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildSave, loadReport, ReportError, PROJECT_ONLY, type BuiltSave, type Row, type ReportInput } from '../../src/core/reports';
 import { parseFrontmatter, setFrontmatterKey, setNoteBody } from '../../src/core/frontmatter';
+import { parseReport } from '../../src/core/reports';
 import { stageEventFields } from '../../src/core/stages';
 
 // 全部为虚构数据。
@@ -243,7 +244,7 @@ describe('removing records (WEEK-10)', () => {
 describe('company affairs (WEEK-06)', () => {
   it('are saved in their own section and create no events', () => {
     const v = base();
-    const r = buildSave(v, { author: '作者甲', week: W, rows: [], affairs: ['- 行政:续签办公室租约', '', '  内控:季度审计  '] }, rng());
+    const r = buildSave(v, { author: '作者甲', week: W, rows: [], affairs: ['行政:续签办公室租约', '', '  内控:季度审计  '] }, rng());
     expect(r.writes.map(w => w.path)).toEqual([RP]);
     expect(r.plan.affairs).toBe(2);
     apply(v, r);
@@ -263,5 +264,72 @@ describe('company affairs (WEEK-06)', () => {
   });
   it('an empty report (no records, no affairs) is still refused', () => {
     expect(() => buildSave(base(), { author: '作者甲', week: W, rows: [], affairs: ['  '] }, rng())).toThrowError(ReportError);
+  });
+});
+
+describe('round 1 audit fixes (core)', () => {
+  it('a record whose text contains an HTML comment opener is refused, so no report that cannot be loaded back is ever written', () => {
+    expect(() => buildSave(base(), { author: '作者甲', week: W, rows: [row({ text: '见 <!-- ev:ev-00000002 --> 这条' })] }, rng())).toThrowError(/内容里不能有「<!--」/);
+    const v = saved();
+    const rows = load(v).rows;
+    rows[0] = { ...rows[0]!, text: '改成 <!-- ev:ev-00000002 -->' };
+    expect(() => edit(v, rows)).toThrowError(/内容里不能有「<!--」/);
+  });
+  it('only the marker at the end of a line counts: a legacy note whose text contains a marker-like string loads and re-saves unchanged', () => {
+    const v = saved();
+    const p = '事件/ev-00000001.md';
+    v.set(p, setNoteBody(v.get(p)!, '粘贴来的 <!-- ev:ev-00000002 --> 文字\n'));
+    v.set(RP, v.get(RP)!.replace('- 进展:第一条 <!-- ev:ev-00000001 -->', '- 进展:粘贴来的 <!-- ev:ev-00000002 --> 文字 <!-- ev:ev-00000001 -->'));
+    expect(parseReport(v.get(RP)!).map(x => x.id)).toEqual(['ev-00000001', 'ev-00000003', 'ev-00000002']);
+    const l = load(v);
+    expect(l.rows[0]).toMatchObject({ eventId: 'ev-00000001', text: '粘贴来的 <!-- ev:ev-00000002 --> 文字' });
+    expect(edit(v, l.rows).plan.noop).toBe(true);
+  });
+  it('company affairs starting with "- " survive save → load → save unchanged', () => {
+    const v = saved({}, [row()], ['- 行政:续签办公室租约', '- - 两层']);
+    const l = load(v);
+    expect(l.affairs).toEqual(['- 行政:续签办公室租约', '- - 两层']);
+    const r = buildSave(v, { author: '作者甲', week: W, rows: l.rows, affairs: l.affairs, base: l.snapshot }, rng());
+    expect(r.plan.noop).toBe(true);
+  });
+  it('extra blank lines or a renamed heading link alone do not make an unchanged save rewrite the report', () => {
+    const v = saved();
+    v.set(RP, v.get(RP)!.replace('## [[项目/示例项目甲|示例项目甲]]', '## [[示例项目甲]]') + '\n\n\n');
+    const r = edit(v, load(v).rows);
+    expect(r.replaces).toEqual([]);
+    expect(r.plan.noop).toBe(true);
+  });
+  it('an event dated outside this week is refused on load', () => {
+    const v = saved();
+    v.set('事件/ev-00000002.md', setFrontmatterKey(v.get('事件/ev-00000002.md')!, 'day', '2026-12-20'));
+    expect(() => load(v)).toThrowError(/2026-12-20 不在这一周/);
+  });
+  it('a decision event left with only stage_from or reason (damaged) is still protected from removal and edits', () => {
+    for (const [k, val] of [['stage_from', '线索'], ['reason', '估值过高']] as const) {
+      const v = saved();
+      v.set('事件/ev-00000003.md', setFrontmatterKey(v.get('事件/ev-00000003.md')!, k, val));
+      const l = load(v);
+      expect(l.rows.find(r => r.eventId === 'ev-00000003')!.locked).toBe('阶段变化(记录不完整)');
+      const [a, , b] = l.rows;
+      expect(() => edit(v, [a!, b!], { confirmedRemovals: ['ev-00000003'] })).toThrowError(/不可删除/);
+    }
+  });
+});
+
+describe('setNoteBody', () => {
+  it('replaces only the body, keeping frontmatter bytes, comments and BOM', () => {
+    const c = '\uFEFF---\nkey: v # 注释\nother: [a, b]\n---\nold body\nline 2\n';
+    expect(setNoteBody(c, 'new\n')).toBe('\uFEFF---\nkey: v # 注释\nother: [a, b]\n---\nnew\n');
+  });
+  it('keeps CRLF notes CRLF and refuses mixed line endings', () => {
+    expect(setNoteBody('---\r\na: 1\r\n---\r\nold\r\n', 'x\ny\n')).toBe('---\r\na: 1\r\n---\r\nx\r\ny\r\n');
+    expect(() => setNoteBody('---\r\na: 1\n---\nold\n', 'x\n')).toThrowError(/混用/);
+  });
+  it('handles a note without frontmatter and refuses an unclosed one', () => {
+    expect(setNoteBody('just text\n', 'new\n')).toBe('new\n');
+    expect(() => setNoteBody('---\na: 1\nno close\n', 'x')).toThrowError(/没有闭合/);
+  });
+  it('handles a closing fence with no newline after it', () => {
+    expect(setNoteBody('---\na: 1\n---', 'b\n')).toBe('---\na: 1\n---\nb\n');
   });
 });

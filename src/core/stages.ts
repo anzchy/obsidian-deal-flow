@@ -98,7 +98,16 @@ export function describeStageChange(c: StageChange): string {
   return `结局:${c.outcome}${why}`;
 }
 
-/** 已记录阶段变化或结局的事件:不可被删除,只能用新事件更正。 */
+/**
+ * 编辑周报时受保护的事件:带 stage_from、stage_to、outcome、reason 任何一个非空值的(阶段变化决策写入时会带这四个键)。
+ * 比 isLockedEvent 宽:属性被手工改坏、只剩其中一两个的,也可能原本记录过阶段变化,宁可锁住,不在周报编辑里删除或改写它。
+ */
+export function isProtectedEvent(data: Frontmatter): boolean {
+  const has = (v: unknown): boolean => typeof v === 'string' && v.trim() !== '';
+  return has(data.stage_from) || has(data.stage_to) || has(data.outcome) || has(data.reason);
+}
+
+/** 已记录阶段变化或结局的事件(有 stage_to 或 outcome):是阶段历史上的一条边;不可被删除,只能用新事件更正。 */
 export function isLockedEvent(data: Frontmatter): boolean {
   const has = (v: unknown): boolean => typeof v === 'string' && v.trim() !== '';
   return has(data.stage_to) || has(data.outcome);

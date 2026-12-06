@@ -1,7 +1,7 @@
 import { parseFrontmatter, serializeFrontmatter, setFrontmatterKey, setNoteBody } from './frontmatter';
 import { listDeals, type Deal } from './deals';
 import { attributableEngagements, listEngagements, type Engagement } from './engagements';
-import { describeStageChange, isLockedEvent, resolveStageChange, stageChangeEdits, stageEventFields, type NoteEdit, type StageChange, type StageChangeInput } from './stages';
+import { describeStageChange, isProtectedEvent, resolveStageChange, stageChangeEdits, stageEventFields, type NoteEdit, type StageChange, type StageChangeInput } from './stages';
 import { EV_MARK, firstDifference, groupByDeal, oneLine, parseBody, renderBody, sourcePointsTo } from './report-format';
 import { FOLDERS } from './paths';
 import { addDays, authorKey, isValidDate, mondayOf, reportPath } from './weeks';
@@ -111,6 +111,7 @@ export function validateRows(vault: VaultFiles, rows: readonly Row[], week: stri
       else if (hasStageChange(r)) p.push(...stageProblems(r, a.id, engagements, changed));
     }
     if (r.text.trim() === '') p.push('请写内容');
+    else if (r.text.includes('<!--') && !(orig && orig.text === r.text.trim())) p.push('内容里不能有「<!--」');
     if (!isValidDate(r.day)) p.push('日期无效');
     else if (!days.has(r.day)) p.push('日期不在这一周');
     return p;
@@ -155,11 +156,11 @@ export function parseReport(content: string): Array<{ id: string; type: string; 
   return out;
 }
 
-/** 公司事务:一行一条;去掉空行与开头一个可选的 `- `;不允许 `<!--`(免得被当成记录标记)。 */
+/** 公司事务:一行一条;去掉空行与首尾空白,其余原样(开头的 `- ` 也保留,这样存进去、读回来、再保存不会变);不允许 `<!--`(免得被当成记录标记)。 */
 export function normalizeAffairs(lines: readonly string[]): string[] {
   const out: string[] = [];
   for (const [i, raw] of lines.entries()) {
-    const t = oneLine(raw.replace(/^\s*-\s+/, ''));
+    const t = oneLine(raw);
     if (t === '') continue;
     if (t.includes('<!--')) throw new ReportError('rows-invalid', `公司事务第 ${i + 1} 条含有「<!--」,请去掉它。`);
     out.push(t);
@@ -173,7 +174,8 @@ const strOf = (v: unknown): string | null => (typeof v === 'string' && v.trim() 
 function lockLabel(data: Record<string, unknown>): string {
   const outcome = strOf(data.outcome);
   if (outcome !== null) return `结局:${outcome}`;
-  return `阶段:${strOf(data.stage_from) ?? '?'} → ${strOf(data.stage_to) ?? '?'}`;
+  if (strOf(data.stage_to) === null) return '阶段变化(记录不完整)';
+  return `阶段:${strOf(data.stage_from) ?? '?'} → ${strOf(data.stage_to)}`;
 }
 
 /** 大小写不敏感地找到这位作者这一周的周报在磁盘上的实际路径。 */
@@ -229,9 +231,10 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
     if (!EVENT_TYPES.includes(type)) throw bad(`里的事件「${ev.path}」类型无效。`);
     const day = strOf(ev.data.day) ?? '';
     if (!isValidDate(day)) throw bad(`里的事件「${ev.path}」日期无效。`);
+    if (mondayOf(day) !== week) throw bad(`里的事件「${ev.path}」的日期 ${day} 不在这一周。`);
     const eng = strOf(ev.data.engagement_id);
     const row: Row = { dealId, type, text: oneLine(ev.body), day, engagementId: eng ?? PROJECT_ONLY, eventId: id };
-    if (isLockedEvent(ev.data as never)) row.locked = lockLabel(ev.data);
+    if (isProtectedEvent(ev.data as never)) row.locked = lockLabel(ev.data);
     rows.push(row);
     events.push({ id, path: ev.path, text: ev.text });
   }
@@ -364,7 +367,9 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
   const files: string[] = [];
   if (input.base) {
     const after = setNoteBody(input.base.text, body);
-    if (after !== input.base.text) { replaces.push({ path: input.base.path, before: input.base.text, after }); files.push(input.base.path); }
+    // 只差空行或标题链接写法(项目改名后)时视为没变:不重写周报
+    const same = firstDifference(parseFrontmatter(input.base.text).body, body, deals) === null;
+    if (!same && after !== input.base.text) { replaces.push({ path: input.base.path, before: input.base.text, after }); files.push(input.base.path); }
   } else {
     writes.push({ path: rpath, content: serializeFrontmatter({ week, author, type: 'weekly' }) + body });
     files.push(rpath);

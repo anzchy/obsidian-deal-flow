@@ -91,7 +91,8 @@ export function registerFolder(app: App, dealId: string, rawPath: string, port: 
  * 编辑已存周报时(input.base),改动的事件笔记与周报整篇替换,移除的事件先移到暂存区,全部与新建一起全有或全无;
  * 提交之前再读一遍盘,确认这份周报载入出来正好是写进去的样子(没有同步冲突出的副本、没有别处插进来的改动)。
  */
-export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string }> {
+export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
+  const warnings: string[] = [];
   const { plan, path } = await runReportSave(async () => {
     const files = await readVaultFiles(app, true);
     const { writes, plan, edits, replaces, removes } = buildSave(files, input, random);
@@ -107,12 +108,12 @@ export async function saveReport(app: App, input: ReportInput, random: () => str
       const want = [...plan.keep, ...plan.add].map(i => i.id).sort().join(',');
       if (again === null || got !== want) throw new Error('保存过程中这份周报的事件被别处改动过,已取消保存。');
     };
-    await writeAtomicallyUnlocked(app, writes, edits, { replaces, removes, revalidate }); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
+    await writeAtomicallyUnlocked(app, writes, edits, { replaces, removes, revalidate, warn: m => warnings.push(m) }); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
     return { plan, path };
   });
   const note = asFile(app, path);
   if (note && !plan.noop) { try { await app.workspace.getLeaf(false).openFile(note); } catch { /* 已保存;打开失败不算保存失败 */ } }
-  return { plan, path };
+  return { plan, path, warnings };
 }
 
 /** 读出这位作者这一周已存的周报(没有返回 null;数据对不上抛出 ReportError,消息可直接给用户看)。只读。 */
