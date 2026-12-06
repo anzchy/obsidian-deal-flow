@@ -183,7 +183,8 @@ export function setFrontmatterKey(content: string, key: string, value: Value): s
  * 只替换正文:frontmatter(含 BOM、围栏、注释、用户加的属性)逐字节保留。原文用 CRLF 时新正文也写成 CRLF;混用两种换行时停下。
  * 没有 frontmatter 时整篇换成新正文(保留 BOM)。
  */
-export function setNoteBody(content: string, body: string): string {
+export function setNoteBody(content: string, rawBody: string): string {
+  const body = rawBody.replace(/\r\n/g, '\n'); // 先统一成 LF,下面按原文的风格再转一次,不会出现 \r\r\n
   const crlf = content.includes('\r\n');
   if (crlf && /(^|[^\r])\n/.test(content)) throw new Error('这篇笔记里混用了两种换行符(Windows 与 Unix),为避免改动正文,已停止。请先统一换行再试。');
   const text = crlf ? content.replace(/\r\n/g, '\n') : content;

@@ -51,7 +51,8 @@ export function normLines(text: string): string[] {
   return lines;
 }
 
-const HEADING_LINK = /^## \[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/;
+/** 标题里的链接:目标(笔记路径不含 `]` 与 `|`)之后的显示文字可以含任何字符,包括 `]`。 */
+const HEADING_LINK = /^## \[\[([^\]|]+)(?:\|.*)?\]\]$/;
 
 /** 小节标题里的链接指向哪个项目:按项目笔记路径(带不带 .md)或文件名;找不到返回 null。 */
 export function headingDeal(line: string, deals: readonly Deal[]): string | null {

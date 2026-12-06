@@ -110,7 +110,11 @@ function findJournal(app: App): TFile | null {
 
 /**
  * 回滚本批新建的文件:不在了 → 'gone';内容不是本批写进去的(例如同步在我们检查之后放了一篇同名笔记、create 因此失败)→ 'changed',不删;
- * 否则删掉 → 'removed'。text 未知(旧日志)时按路径删,与以前相同。
+ * 否则删掉 → 'removed'。
+ * text 未知 = 这次升级之前的旧日志(只有首次保存会写):仍按路径删,与已真机验证的旧行为一致(WEEK-11)。为什么可以接受:
+ * 写日志之前已确认每个路径都不存在,所以日志里的路径上出现的文件,要么是那一批自己写的,要么是别的写入者恰好在崩溃前后那一小段里
+ * 用了同一个名字——事件文件名带随机 ID,撞名几乎不可能;周报路径是「周-作者」,只有同一个人在另一台设备上同一周同时首次保存才会撞上。
+ * 这个残余风险写进账簿 WEEK-11 的已知限制;新日志一律带 createdText。
  */
 async function removeCreated(app: App, path: string, text: string | undefined): Promise<'removed' | 'gone' | 'changed'> {
   const f = asFile(app, path);
@@ -158,12 +162,17 @@ async function unstage(app: App, r: Removed): Promise<Unstage> {
   return 'conflict';
 }
 
-/** 暂存子目录:只认暂存区下一层的批次目录,而且只在它已经空了时删(不递归删任何还有文件的目录)。 */
+/**
+ * 暂存子目录:只认暂存区下一层的批次目录,而且只在它已经空了时删;**不递归**(不传 force),目录里还有任何东西(包括子目录、
+ * 隐藏文件)时删除会失败,失败就保留这个空目录,不报错。
+ */
 async function dropEmptyBatchDirs(app: App, removed: readonly Removed[]): Promise<void> {
   const dirs = new Set(removed.filter(r => safeStaged(r.staged)).map(r => r.staged.replace(/\/[^/]*$/, '')).filter(d => d.startsWith(`${STAGE_ROOT}/`) && !d.slice(STAGE_ROOT.length + 1).includes('/')));
   for (const d of dirs) {
-    const folder = app.vault.getAbstractFileByPath(d);
-    if (folder && !(folder instanceof TFile) && !app.vault.getFiles().some(f => f.path.startsWith(`${d}/`))) await app.vault.delete(folder as never, true);
+    const folder = app.vault.getAbstractFileByPath(d) as { children?: unknown[] } | null;
+    if (!folder || folder instanceof TFile) continue;
+    if ((folder.children?.length ?? 0) > 0 || app.vault.getFiles().some(f => f.path.startsWith(`${d}/`))) continue;
+    try { await app.vault.delete(folder as never); } catch { /* 删不掉就留着空目录 */ }
   }
 }
 
@@ -183,7 +192,14 @@ async function settleCommitted(app: App, j: Journal): Promise<string[]> {
   await dropEmptyBatchDirs(app, j.removed ?? []);
   return kept;
 }
-const keptMessage = (kept: readonly string[]): string => `暂存区里这些被移除的事件笔记在移除之后又被改动过,插件没有删除它们:${kept.join('、')}。请看一下内容,把要留的移回「事件」目录(或删掉),然后重启 Obsidian。`;
+/**
+ * 提交之后发现暂存的那份又被改过时给用户的话。周报已经保存、这些记录已从周报里移除,所以**不能**让用户把文件移回「事件」目录:
+ * 那样它就成了指向这份周报却不在列表里的事件,这份周报在插件里再也载入不了。能走通的做法:先把要留的内容复制到别处,
+ * 删掉暂存文件,重启(恢复会收尾、解除暂停),再用「写周报」把内容作为新记录加回去。
+ */
+const keptMessage = (kept: readonly string[]): string => `周报已经保存,被移除的记录已从周报里去掉;但暂存区里移除的那份在移除之后又被改动过,插件没有删除它:${kept.join('、')}。保存日志已保留,在你处理之前所有写入暂停。如果这些改动要留下:先把需要的内容复制到别处(例如一篇普通笔记),再删除上面这些暂存文件(或移到 vault 以外),然后重启 Obsidian;重启后再用「写周报」把它作为新记录加回去。请不要把文件移回「事件」目录:它已不在周报的记录列表里,移回后这份周报在插件里将无法再载入。`;
+/** 启动恢复时,被移除的事件原处又出现同名笔记、移除的那份还在暂存区:两份都留着,等用户选。 */
+const bothMessage = (both: readonly Removed[]): string => `上次保存中断后,这些被移除的事件原处又出现了同名笔记,而移除的那份还在暂存区:${both.map(r => `${r.path}(移除的那份在 ${r.staged})`).join('、')}。两份都没有动。请比较两者,保留要的那一份(删掉另一份,或移到 vault 以外),然后重启 Obsidian。保存日志已保留,在你处理之前所有写入暂停。`;
 
 async function removeJournal(app: App): Promise<boolean> {
   const j = findJournal(app);
@@ -327,17 +343,18 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     }
   } catch (e) {
     if (unknownCommit) {
-      blockWrites(PAUSE_REASON);
+      blockWrites(`${PAUSE_REASON}(这一批涉及:${[...paths, ...modified.map(m => m.path), ...removed.map(r => r.path)].join('、')})`);
       throw new CommitPendingError(`${e instanceof Error ? e.message : String(e)}(提交状态无法确认:已写入的笔记和保存日志都已保留,没有回滚。请重启 Obsidian,恢复会按日志的实际状态收尾;之后请检查相关笔记是否符合预期)`);
     }
     let rolledBack = true;
     const notRestored: string[] = [];
+    const putBackChanged: string[] = []; // 移回了,但移回的是在保存过程中被改过的那份
     // 倒序回滚:移回 → 还原修改 → 删除新建
     for (const r of [...moved].reverse()) {
       try {
         const u = await unstage(app, r);
         if (u === 'conflict') { notRestored.push(asFile(app, r.staged) ? `${r.path}(移除的那份留在 ${r.staged})` : r.path); rolledBack = false; }
-        else if (u === 'restored-changed') notRestored.push(`${r.path}(已放回原处,但它在保存过程中被改过,放回的是改过的内容)`);
+        else if (u === 'restored-changed') putBackChanged.push(r.path);
       } catch { rolledBack = false; }
     }
     try { await dropEmptyBatchDirs(app, moved); } catch { /* 空目录留着无害 */ }
@@ -347,9 +364,10 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     // 回滚前这些笔记又被别处改过,没有自动还原:不能只报原来的错,否则用户不知道它们的阶段可能已经变了
     const base = e instanceof Error ? e.message : String(e);
     const notes: string[] = [];
+    if (putBackChanged.length > 0) notes.push(`${putBackChanged.join('、')} 已放回原处,但它在保存过程中被别处改过,放回的是改过的内容`);
     if (notRestored.length > 0) notes.push(`${notRestored.join('、')} 在回滚前又被改动过(或原处与暂存区都有/都没有),没有自动还原,请检查它们是否符合预期`);
     if (!rolledBack) notes.push(`回滚时有文件没能还原,保存日志已保留,请重启 Obsidian 让插件尝试恢复(笔记若又被改过,恢复会跳过它并提示),并检查相关笔记是否符合预期`);
-    if (!rolledBack) blockWrites(PAUSE_REASON); // 日志保留、等重启恢复:此时其他写入不能再动同一批笔记
+    if (!rolledBack) blockWrites(`${PAUSE_REASON}(${notes.join(';')})`); // 日志保留、等重启恢复:此时其他写入不能再动同一批笔记;原因带具体路径,之后每次被拒都能再看到
     if (!rolledBack) throw new CommitPendingError(`${base}(另外:${notes.join(';')})`);
     if (notes.length > 0) throw new Error(`${base}(另外:${notes.join(';')})`);
     throw e;
@@ -358,7 +376,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
   let settled = false;
   try {
     const kept = await settleCommitted(app, { batch, created: paths, modified, removed });
-    if (kept.length > 0) extra.warn?.(keptMessage(kept)); else settled = true;
+    if (kept.length > 0) { blockWrites(keptMessage(kept)); extra.warn?.(keptMessage(kept)); } else settled = true; // 在锁里暂停:已经排队的写入轮到时也会被拒
   } catch { extra.warn?.(`周报已保存,但暂存区(${STAGE_ROOT})没能清理干净,保存日志已保留;下次保存或重启 Obsidian 时会再清理。`); }
   if (settled) { try { await removeJournal(app); } catch { /* 留给下次启动或下次保存清理 */ } }
   return created;
@@ -386,7 +404,8 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
   recoveringCount++;
   return serialized(async () => {
     // 没处理完就保持(建立)写入暂停,直到日志被处理好:启动恢复失败时,其他入口不能去改同一批笔记
-    const unresolved = (msg: string): Error => { blockWrites(RECOVERY_PAUSE); return new Error(msg); };
+    // 暂停的原因带上具体说明(路径),提示消失之后,之后每一次被拒的写入都会再显示一遍
+    const unresolved = (msg: string): Error => { blockWrites(`${msg} ${RECOVERY_PAUSE}`); return new Error(msg); };
     const j = findJournal(app);
     if (!j) { unblockWrites(); return 0; }
     let parsed: ReturnType<typeof parseJournalText> = null;
@@ -397,7 +416,7 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
       if (!journalPathsSafe(journal)) throw unresolved('保存日志里列出了不允许处理的路径,为安全起见没有做任何删除,保存日志已保留。请检查周报/事件目录。');
       let kept: string[];
       try { kept = await settleCommitted(app, journal); } catch { throw unresolved(`上次保存已完成,但暂存区(${STAGE_ROOT})里移除的事件没能清理,保存日志已保留。请重启 Obsidian 再试。`); }
-      if (kept.length > 0) throw unresolved(`${keptMessage(kept)}保存日志已保留。`);
+      if (kept.length > 0) throw unresolved(keptMessage(kept));
       try { await app.vault.delete(j); } catch { throw unresolved(`保存日志「${j.path}」已标记为已提交,但没能删除。请手动删除它后重启 Obsidian。`); }
       unblockWrites();
       return 0;
@@ -410,8 +429,15 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
     let allOk = true;
     // 倒序:先把移到暂存区的事件移回,再还原被改过的笔记,最后删本次新建的文件;内容在中断之后又被改过的笔记不动,单独报告
     const changedSince: string[] = [];
+    const putBackChanged: string[] = [];
+    const both: Removed[] = []; // 原处与暂存区都有:不能删日志,否则暂存的那份从此没有记录
     for (const r of journal.removed ?? []) {
-      try { const u = await unstage(app, r); if (u === 'restored') removed++; else if (u === 'restored-changed') { removed++; changedSince.push(`${r.path}(已放回原处,但它在中断前后被改过,放回的是改过的内容)`); } else if (u === 'conflict') changedSince.push(asFile(app, r.staged) ? `${r.path}(被移除的那份留在 ${r.staged}:原处又有了同名笔记)` : `${r.path}(原处和暂存区都找不到)`); } catch { allOk = false; }
+      try {
+        const u = await unstage(app, r);
+        if (u === 'restored') removed++;
+        else if (u === 'restored-changed') { removed++; putBackChanged.push(r.path); }
+        else if (u === 'conflict') { if (asFile(app, r.staged)) both.push(r); else changedSince.push(`${r.path}(原处和暂存区都找不到)`); }
+      } catch { allOk = false; }
     }
     try { await dropEmptyBatchDirs(app, journal.removed ?? []); } catch { /* 空目录留着无害 */ }
     for (const m of journal.modified ?? []) {
@@ -421,10 +447,14 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
       try { const r = await removeCreated(app, p, journal.createdText?.[i]); if (r === 'removed') removed++; else if (r === 'changed') changedSince.push(`${p}(不是那次保存写的,没有删除)`); } catch { allOk = false; }
     }
     if (!allOk) throw unresolved('部分未完成的文件没能回滚,保存日志已保留。请检查周报/事件目录。');
+    if (both.length > 0) throw unresolved(bothMessage(both)); // 与保存时的回滚一致:这种冲突都保留日志、暂停写入
     try { await app.vault.delete(j); } catch { throw unresolved(`未完成的文件已回滚,但保存日志「${j.path}」没能删除。请手动删除它后重启 Obsidian。`); }
     unblockWrites(); // 日志已经按实际状态处理完:可以继续写入了(先于下面的提示,免得提示抛错时留下暂停)
-    if (changedSince.length > 0) {
-      const msg = `上次保存中断后,这些笔记又被改动过,没有自动还原:${changedSince.join('、')}。事件已回滚,请检查它们是否符合预期。`;
+    if (changedSince.length > 0 || putBackChanged.length > 0) {
+      const parts: string[] = [];
+      if (changedSince.length > 0) parts.push(`这些笔记又被改动过,没有自动还原:${changedSince.join('、')}`);
+      if (putBackChanged.length > 0) parts.push(`这些被移除的事件已放回原处,但它们在中断前后被别处改过,放回的是改过的内容:${putBackChanged.join('、')}`);
+      const msg = `上次保存中断后,${parts.join(';')}。其余已回滚,请检查它们是否符合预期。`;
       if (!warn) throw new Error(msg);
       warn(msg); // 日志已清,启动的其余步骤照常进行,只把话说清楚
     }

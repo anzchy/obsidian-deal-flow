@@ -149,14 +149,20 @@ describe('startup recovery with replaced and removed notes', () => {
     expect(fake.store.get(RP)).toContain('改过');
     expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
-  it('a new note at the original path is not overwritten; the staged copy is kept and reported', async () => {
-    const { fake, staged } = await crashed();
+  it('a new note at the original path is not overwritten; both copies, the journal and a specific pause stay until the user picks one (round 2, item 3)', async () => {
+    const { fake, report, staged } = await crashed();
     fake.store.set('事件/ev-10000001.md', '别处新建的同名笔记');
-    const warnings: string[] = [];
-    await recoverPending(fake.app as never, m => warnings.push(m));
+    await expect(recoverPending(fake.app as never, () => undefined)).rejects.toThrow(staged);
     expect(fake.store.get('事件/ev-10000001.md')).toBe('别处新建的同名笔记');
     expect(fake.store.has(staged)).toBe(true);
-    expect(warnings.join('')).toContain(staged);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(true);
+    expect(fake.store.get(RP)).toBe(report); // 其余照常还原
+    // 提示消失之后,每次被拒的写入都会再说一遍具体路径
+    await expect(createDealAndOpen(fake.app as never, { name: '示例项目丙' }, () => 'c1c2c3c4')).rejects.toThrow(staged);
+    fake.store.delete(staged); // 用户保留了原处那份
+    await recoverPending(fake.app as never);
+    expect(fake.store.get('事件/ev-10000001.md')).toBe('别处新建的同名笔记');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
   it('a journal whose removal points outside the event folder touches nothing', async () => {
     const { fake, report, staged } = await crashed();
@@ -326,7 +332,7 @@ describe('round 1 audit: commit marker states and interrupted recovery with repl
     expect(vaultSnapshot(fake.store)).toEqual(before);
     expect(stagedFiles(fake)).toEqual([]);
   });
-  it('marker state unknown → nothing rolled back, journal kept, queued writes refused; restart recovery restores', async () => {
+  it('marker state unknown → nothing rolled back, journal kept, later writes refused (the truly queued case is in round 2); restart recovery restores', async () => {
     const { fake, deal } = await seed();
     const input = await editInput(fake, deal.id);
     const before = vaultSnapshot(fake.store);
@@ -398,5 +404,129 @@ describe('round 1 audit: follow-ups found by mutation testing', () => {
     fake.store.set('事件/ev-88888888.md', '中断后同步覆盖成别人的内容');
     await recoverPending(fake.app as never, () => undefined);
     expect(fake.store.get('事件/ev-88888888.md')).toBe('中断后同步覆盖成别人的内容');
+  });
+});
+
+describe('round 2 audit', () => {
+  /** 在写提交标记时(锁里)让暂存的那份被同步改掉:提交后收尾会保留它。 */
+  const editStagedAtMarker = (fake: ReturnType<typeof makeFakeApp>) => {
+    const v = vaultOf(fake);
+    const real = v.process.bind(v);
+    v.process = async (f, fn) => { const out = await real(f, fn); if (f.path === JOURNAL_PATH) { const p = stagedFiles(fake)[0]; if (p) fake.store.set(p, fake.store.get(p)! + '提交后同步进来的\n'); } return out; };
+    return () => { v.process = real; };
+  };
+
+  it('a write queued behind a save whose staged note is kept is refused when its turn comes, with the staged path in the reason (item 4)', async () => {
+    const { fake, deal } = await seed();
+    const input = await editInput(fake, deal.id);
+    const restore = editStagedAtMarker(fake);
+    const saving = saveReport(fake.app as never, input, rng(20000000)); // 不 await:下面这次写入真正排在它后面
+    const queued = createDealAndOpen(fake.app as never, { name: '示例项目丙' }, () => 'c1c2c3c4');
+    const done = await saving;
+    restore();
+    const err = await queued.then(() => new Error("没有被拒"), (e: Error) => e);
+    expect(err).toBeInstanceOf(WritesPausedError);
+    const staged = stagedFiles(fake)[0]!;
+    expect(err.message).toContain(staged);
+    expect(err.message).toContain('保存日志已保留');
+    expect(done.warnings.join('')).toContain(staged);
+    expect([...fake.store.keys()].some(k => k.includes('示例项目丙'))).toBe(false);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(true);
+  });
+
+  it('a write queued behind a save whose commit state is unknown is refused, and the reason names the notes involved (item 4)', async () => {
+    const { fake, deal } = await seed();
+    const input = await editInput(fake, deal.id);
+    const v = vaultOf(fake);
+    const realRead = v.read.bind(v);
+    fake.failOn.process = p => (p === JOURNAL_PATH ? new Error('标记不明') : undefined);
+    v.read = async f => { if (f.path === JOURNAL_PATH) throw new Error('读不到'); return realRead(f); };
+    const saving = saveReport(fake.app as never, input, rng(20000000));
+    const queued = createDealAndOpen(fake.app as never, { name: '示例项目丙' }, () => 'c1c2c3c4');
+    await expect(saving).rejects.toBeInstanceOf(CommitPendingError);
+    v.read = realRead; fake.failOn.process = undefined;
+    const err = await queued.then(() => new Error("没有被拒"), (e: Error) => e);
+    expect(err).toBeInstanceOf(WritesPausedError);
+    expect(err.message).toContain('事件/ev-10000001.md');
+    expect(err.message).toContain(RP);
+    expect([...fake.store.keys()].some(k => k.includes('示例项目丙'))).toBe(false);
+  });
+
+  it('the kept-note message gives a way out that works: copy the content elsewhere, do not move it back to 事件 (item 2)', async () => {
+    const { fake } = await seed();
+    const restore = editStagedAtMarker(fake);
+    const warnings: string[] = [];
+    await writeAtomicallyUnlocked(fake.app as never, [], [], { removes: [removeOne(fake)], warn: m => warnings.push(m) });
+    restore();
+    const msg = warnings.join('');
+    expect(msg).toContain('复制到别处');
+    expect(msg).toContain('请不要把文件移回「事件」目录');
+    expect(msg).toContain('无法再载入');
+    expect(msg).toContain('保存日志已保留');
+  });
+
+  it('a removed note put back with changes is reported as put back, never as "not restored" (item 2)', async () => {
+    const { fake } = await seed();
+    const rm = removeOne(fake);
+    const revalidate = async (phase: string) => { if (phase === 'before-commit') { const p = stagedFiles(fake)[0]!; fake.store.set(p, fake.store.get(p)! + '改\n'); } };
+    const err = await writeAtomicallyUnlocked(fake.app as never, [], [], { removes: [rm], revalidate }).then(() => new Error("没有报错"), (e: Error) => e);
+    expect(fake.store.get(rm.path)).toContain('改\n');
+    expect(err.message).toContain(`${rm.path} 已放回原处`);
+    expect(err.message).not.toContain('没有自动还原');
+  });
+
+  it('startup recovery: a note put back with changes is reported as put back, not as "not restored" (item 2)', async () => {
+    const { fake } = await seed();
+    const ev = fake.store.get('事件/ev-10000001.md')!;
+    const staged = `${STAGE_ROOT}/b1/0-ev-10000001.md`;
+    fake.store.delete('事件/ev-10000001.md'); fake.store.set(staged, ev + '中断后改的\n');
+    fake.store.set(JOURNAL_PATH, JSON.stringify({ batch: 'b1', created: [], removed: [{ path: '事件/ev-10000001.md', staged, before: ev }] }));
+    const warnings: string[] = [];
+    await recoverPending(fake.app as never, m => warnings.push(m));
+    expect(fake.store.get('事件/ev-10000001.md')).toBe(ev + '中断后改的\n');
+    expect(warnings.join('')).toContain('已放回原处');
+    expect(warnings.join('')).not.toContain('没有自动还原');
+  });
+
+  it('the commit check compares the removed list too: same batch with a different removal is not taken as committed (item 5)', async () => {
+    const { fake } = await seed();
+    const rm = removeOne(fake);
+    const v = vaultOf(fake);
+    const real = v.process.bind(v);
+    v.process = async (f, fn) => {
+      const out = await real(f, fn);
+      if (f.path === JOURNAL_PATH) {
+        const j = JSON.parse(fake.store.get(JOURNAL_PATH)!) as { removed: Array<{ staged: string }> };
+        j.removed[0]!.staged = `${STAGE_ROOT}/别的批次/0-ev-10000001.md`;
+        fake.store.set(JOURNAL_PATH, JSON.stringify({ ...j, committed: true }));
+        throw new Error('写标记后报错');
+      }
+      return out;
+    };
+    await expect(writeAtomicallyUnlocked(fake.app as never, [], [], { removes: [rm] })).rejects.toBeInstanceOf(CommitPendingError);
+    v.process = real;
+    expect(stagedFiles(fake)).toHaveLength(1); // 没有当成已提交去删暂存的那份
+  });
+
+  it('a legacy journal without createdText still rolls back its created files by path (item 8)', async () => {
+    const { fake } = await seed();
+    fake.store.set('事件/ev-77777777.md', '旧版本插件写的');
+    fake.store.set(JOURNAL_PATH, JSON.stringify({ batch: 'b2', created: ['事件/ev-77777777.md'] }));
+    await recoverPending(fake.app as never);
+    expect(fake.store.has('事件/ev-77777777.md')).toBe(false);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('an emptied batch folder is removed without force; one that still holds anything (even an empty sub-folder) is kept (item 7)', async () => {
+    const { fake } = await seed();
+    const staged = `${STAGE_ROOT}/b9/0-ev-10000001.md`;
+    fake.store.set(staged, 'x');
+    fake.folders.add(STAGE_ROOT); fake.folders.add(`${STAGE_ROOT}/b9`); fake.folders.add(`${STAGE_ROOT}/b9/别人放的`);
+    fake.store.set(JOURNAL_PATH, JSON.stringify({ batch: 'b9', created: [], removed: [{ path: '事件/ev-10000001.md', staged, before: 'x' }], committed: true }));
+    await recoverPending(fake.app as never);
+    expect(fake.store.has(staged)).toBe(false);
+    expect(fake.folders.has(`${STAGE_ROOT}/b9`)).toBe(true);
+    expect(fake.folders.has(`${STAGE_ROOT}/b9/别人放的`)).toBe(true);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
 });
