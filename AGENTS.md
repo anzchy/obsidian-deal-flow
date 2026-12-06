@@ -35,7 +35,7 @@ Obsidian 插件:把投资例会/周报与项目台账连成一条时间线(Base 
 
 ### 真机下拉框(cua-obsidian)
 
-Computer Use(Sky)点不动 Obsidian 的原生下拉框时,由调度者或 `device-tester` 用 `.claude/skills/cua-obsidian/`(Cua Driver CLI,读回为准,只允许临时 vault `vault`)完成这一步;Codex 不用它,不给 Codex 配 Cua MCP。见该技能的 `SKILL.md`。
+Computer Use(Sky)点不动 Obsidian 的原生下拉框时,由调度者或 `device-tester` 用 `.claude/skills/cua-obsidian/`(Cua Driver CLI,读回为准,只允许临时 vault `vault` 且按注册表路径绑定)完成这一步;Codex 不用它,不给 Codex 配 Cua MCP。见该技能的 `SKILL.md`。
 
 ### Issue tracker
 

@@ -1,0 +1,8 @@
+{
+  "vaults": {
+    "0000000000000001": { "path": "/fake/vaults/vault", "ts": 1, "open": true },
+    "0000000000000002": { "path": "/fake/vaults/Obsidian_2026", "ts": 2 },
+    "0000000000000003": { "path": "/fake/vaults/obsidian-vault/", "ts": 3 },
+    "0000000000000004": { "path": "/fake/vaults/demo", "ts": 4 }
+  }
+}

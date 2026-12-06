@@ -1,0 +1,27 @@
+{
+  "_source": "构造的「写周报」对话框子树,接在 note-window.real.json 的真实元素之后使用(见 cua-obsidian.test.mjs 的 dialogElements())。形态按 spike 的 Markdown 片段(`AXPopUpButton = \"进展\" (类型)`)推断:括号里的字段名放在 description 与 label;「跟进」故意只给 label 不给 description,「主基金」是无标签下拉框(真机上 label 会退回到值)。真实对话框里的字段形态尚未录到。",
+  "beforeDialog": [
+    {"element_index": 216, "role": "AXPopUpButton", "description": "公司", "label": "公司", "value": "菜单里的公司", "parent_index": 212, "depth": 4, "enabled": true, "actions": ["AXPress"]}
+  ],
+  "dialog": [
+    {"element_index": 200, "role": "AXGroup", "description": "写周报", "label": "写周报", "parent_index": 1, "depth": 3, "enabled": true, "actions": []},
+    {"element_index": 201, "role": "AXPopUpButton", "description": "公司", "label": "公司", "value": "示例科技", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 202, "role": "AXPopUpButton", "description": "类型", "label": "类型", "value": "进展", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"], "options": ["进展", "决策", "投后"]},
+    {"element_index": 203, "role": "AXMenuItem", "title": "进展", "label": "进展", "parent_index": 202, "depth": 5, "enabled": true, "actions": ["AXPress", "AXCancel"]},
+    {"element_index": 204, "role": "AXTextField", "description": "内容", "label": "内容", "value": "未一:初次接触", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 205, "role": "AXPopUpButton", "description": "日期", "label": "日期", "value": "2026-12-06", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 206, "role": "AXPopUpButton", "description": "公司", "label": "公司", "value": "样例生物", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 207, "role": "AXPopUpButton", "label": "跟进", "value": "自动归到:主基金 · 初聊", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 208, "role": "AXButton", "title": "预览", "label": "预览", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 209, "role": "AXButton", "title": "保存周报", "label": "保存周报", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 210, "role": "AXPopUpButton", "label": "主基金", "value": "主基金", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 211, "role": "AXButton", "title": "已禁用", "label": "已禁用", "parent_index": 200, "depth": 4, "enabled": false, "actions": ["AXPress"]},
+    {"element_index": 214, "role": "AXButton", "description": " ", "label": " ", "parent_index": 200, "depth": 4, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 217, "role": "AXButton", "subrole": "AXCloseButton", "description": "关闭", "label": "关闭", "parent_index": 0, "depth": 1, "enabled": true, "actions": ["AXPress"]},
+    {"element_index": 212, "role": "AXMenu", "parent_index": 1, "depth": 3, "enabled": true, "actions": ["AXCancel"]},
+    {"element_index": 213, "role": "AXButton", "title": "菜单里的按钮", "label": "菜单里的按钮", "parent_index": 212, "depth": 4, "enabled": true, "actions": ["AXPress"]}
+  ],
+  "afterMenuBar": [
+    {"element_index": 215, "role": "AXButton", "title": "保存周报", "label": "保存周报", "parent_index": 84, "depth": 2, "enabled": true, "actions": ["AXPress"]}
+  ]
+}

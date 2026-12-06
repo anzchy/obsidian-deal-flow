@@ -1,0 +1,1922 @@
+{
+ "app_name": "Obsidian",
+ "element_count": 94,
+ "elements": [
+  {
+   "actions": [
+    "AXRaise"
+   ],
+   "depth": 0,
+   "element_index": 0,
+   "element_token": "s0000000d:0",
+   "enabled": true,
+   "frame": {
+    "h": 949.0,
+    "w": 1261.0,
+    "x": 68.0,
+    "y": 33.0
+   },
+   "label": "2026-W49-测试员未 - vault - Obsidian 1.15.1",
+   "role": "AXWindow",
+   "subrole": "AXStandardWindow",
+   "title": "2026-W49-测试员未 - vault - Obsidian 1.15.1"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 2,
+   "element_index": 1,
+   "element_token": "s0000000d:1",
+   "enabled": true,
+   "frame": {
+    "h": 949.0,
+    "w": 1261.0,
+    "x": 68.0,
+    "y": 33.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员未 - vault - Obsidian 1.15.1",
+   "parent_index": 0,
+   "role": "AXWebArea",
+   "selected": false,
+   "title": "2026-W49-测试员未 - vault - Obsidian 1.15.1"
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "打开快速切换",
+   "element_index": 2,
+   "element_token": "s0000000d:2",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 76.0,
+    "y": 81.0
+   },
+   "in_web_content": true,
+   "label": "打开快速切换",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 3,
+   "element_token": "s0000000d:3",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 82.0,
+    "y": 85.0
+   },
+   "in_web_content": true,
+   "parent_index": 2,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "查看关系图谱",
+   "element_index": 4,
+   "element_token": "s0000000d:4",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 76.0,
+    "y": 111.0
+   },
+   "in_web_content": true,
+   "label": "查看关系图谱",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 5,
+   "element_token": "s0000000d:5",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 82.0,
+    "y": 115.0
+   },
+   "in_web_content": true,
+   "parent_index": 4,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "新建白板",
+   "element_index": 6,
+   "element_token": "s0000000d:6",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 76.0,
+    "y": 141.0
+   },
+   "in_web_content": true,
+   "label": "新建白板",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 7,
+   "element_token": "s0000000d:7",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 82.0,
+    "y": 145.0
+   },
+   "in_web_content": true,
+   "parent_index": 6,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "打开/创建今天的日记",
+   "element_index": 8,
+   "element_token": "s0000000d:8",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 76.0,
+    "y": 171.0
+   },
+   "in_web_content": true,
+   "label": "打开/创建今天的日记",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 9,
+   "element_token": "s0000000d:9",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 82.0,
+    "y": 175.0
+   },
+   "in_web_content": true,
+   "parent_index": 8,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "插入模板",
+   "element_index": 10,
+   "element_token": "s0000000d:10",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 76.0,
+    "y": 201.0
+   },
+   "in_web_content": true,
+   "label": "插入模板",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 11,
+   "element_token": "s0000000d:11",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 82.0,
+    "y": 205.0
+   },
+   "in_web_content": true,
+   "parent_index": 10,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "打开命令面板",
+   "element_index": 12,
+   "element_token": "s0000000d:12",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 76.0,
+    "y": 231.0
+   },
+   "in_web_content": true,
+   "label": "打开命令面板",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 13,
+   "element_token": "s0000000d:13",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 82.0,
+    "y": 235.0
+   },
+   "in_web_content": true,
+   "parent_index": 12,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "新建数据库",
+   "element_index": 14,
+   "element_token": "s0000000d:14",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 76.0,
+    "y": 261.0
+   },
+   "in_web_content": true,
+   "label": "新建数据库",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 15,
+   "element_token": "s0000000d:15",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 82.0,
+    "y": 265.0
+   },
+   "in_web_content": true,
+   "parent_index": 14,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 16,
+   "element_token": "s0000000d:16",
+   "enabled": true,
+   "frame": {
+    "h": 949.0,
+    "w": 3.0,
+    "x": 409.0,
+    "y": 33.0
+   },
+   "in_web_content": true,
+   "parent_index": 1,
+   "role": "AXSplitter",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 17,
+   "element_token": "s0000000d:17",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 128.0,
+    "y": 954.0
+   },
+   "in_web_content": true,
+   "parent_index": 1,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 18,
+   "element_token": "s0000000d:18",
+   "enabled": true,
+   "frame": {
+    "h": 15.0,
+    "w": 31.0,
+    "x": 152.0,
+    "y": 954.0
+   },
+   "in_web_content": true,
+   "label": "vault",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "vault"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 19,
+   "element_token": "s0000000d:19",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 354.0,
+    "y": 954.0
+   },
+   "in_web_content": true,
+   "parent_index": 1,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 20,
+   "element_token": "s0000000d:20",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 382.0,
+    "y": 954.0
+   },
+   "in_web_content": true,
+   "parent_index": 1,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "文件列表",
+   "element_index": 21,
+   "element_token": "s0000000d:21",
+   "enabled": true,
+   "frame": {
+    "h": 25.0,
+    "w": 28.0,
+    "x": 156.0,
+    "y": 40.0
+   },
+   "in_web_content": true,
+   "label": "文件列表",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false,
+   "subrole": "AXApplicationGroup"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 22,
+   "element_token": "s0000000d:22",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 162.0,
+    "y": 45.0
+   },
+   "in_web_content": true,
+   "parent_index": 21,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "搜索",
+   "element_index": 23,
+   "element_token": "s0000000d:23",
+   "enabled": true,
+   "frame": {
+    "h": 25.0,
+    "w": 28.0,
+    "x": 187.0,
+    "y": 40.0
+   },
+   "in_web_content": true,
+   "label": "搜索",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false,
+   "subrole": "AXApplicationGroup"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 24,
+   "element_token": "s0000000d:24",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 193.0,
+    "y": 45.0
+   },
+   "in_web_content": true,
+   "parent_index": 23,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "书签",
+   "element_index": 25,
+   "element_token": "s0000000d:25",
+   "enabled": true,
+   "frame": {
+    "h": 25.0,
+    "w": 28.0,
+    "x": 218.0,
+    "y": 40.0
+   },
+   "in_web_content": true,
+   "label": "书签",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false,
+   "subrole": "AXApplicationGroup"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 26,
+   "element_token": "s0000000d:26",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 224.0,
+    "y": 45.0
+   },
+   "in_web_content": true,
+   "parent_index": 25,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 27,
+   "element_token": "s0000000d:27",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 382.0,
+    "y": 45.0
+   },
+   "in_web_content": true,
+   "parent_index": 1,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "新建笔记",
+   "element_index": 28,
+   "element_token": "s0000000d:28",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 188.0,
+    "y": 81.0
+   },
+   "in_web_content": true,
+   "label": "新建笔记",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 29,
+   "element_token": "s0000000d:29",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 194.0,
+    "y": 85.0
+   },
+   "in_web_content": true,
+   "parent_index": 28,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "新建文件夹",
+   "element_index": 30,
+   "element_token": "s0000000d:30",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 218.0,
+    "y": 81.0
+   },
+   "in_web_content": true,
+   "label": "新建文件夹",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 31,
+   "element_token": "s0000000d:31",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 224.0,
+    "y": 85.0
+   },
+   "in_web_content": true,
+   "parent_index": 30,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "排序",
+   "element_index": 32,
+   "element_token": "s0000000d:32",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 248.0,
+    "y": 81.0
+   },
+   "in_web_content": true,
+   "label": "排序",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 33,
+   "element_token": "s0000000d:33",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 254.0,
+    "y": 85.0
+   },
+   "in_web_content": true,
+   "parent_index": 32,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "自动显示当前文件",
+   "element_index": 34,
+   "element_token": "s0000000d:34",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 278.0,
+    "y": 81.0
+   },
+   "in_web_content": true,
+   "label": "自动显示当前文件",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 35,
+   "element_token": "s0000000d:35",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 284.0,
+    "y": 85.0
+   },
+   "in_web_content": true,
+   "parent_index": 34,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "description": "全部折叠",
+   "element_index": 36,
+   "element_token": "s0000000d:36",
+   "enabled": true,
+   "frame": {
+    "h": 24.0,
+    "w": 28.0,
+    "x": 308.0,
+    "y": 81.0
+   },
+   "in_web_content": true,
+   "label": "全部折叠",
+   "parent_index": 1,
+   "role": "AXGroup",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 4,
+   "element_index": 37,
+   "element_token": "s0000000d:37",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 314.0,
+    "y": 85.0
+   },
+   "in_web_content": true,
+   "parent_index": 36,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 38,
+   "element_token": "s0000000d:38",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 39,
+   "element_token": "s0000000d:39",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 40,
+   "element_token": "s0000000d:40",
+   "enabled": true,
+   "frame": {
+    "h": 10.0,
+    "w": 10.0,
+    "x": 131.0,
+    "y": 125.0
+   },
+   "in_web_content": true,
+   "parent_index": 1,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 41,
+   "element_token": "s0000000d:41",
+   "enabled": true,
+   "frame": {
+    "h": 15.0,
+    "w": 36.0,
+    "x": 148.0,
+    "y": 122.0
+   },
+   "in_web_content": true,
+   "label": "Users",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "Users"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 42,
+   "element_token": "s0000000d:42",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 43,
+   "element_token": "s0000000d:43",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 44,
+   "element_token": "s0000000d:44",
+   "enabled": true,
+   "frame": {
+    "h": 11.0,
+    "w": 10.0,
+    "x": 131.0,
+    "y": 151.0
+   },
+   "in_web_content": true,
+   "parent_index": 1,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 45,
+   "element_token": "s0000000d:45",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 26.0,
+    "x": 148.0,
+    "y": 148.0
+   },
+   "in_web_content": true,
+   "label": "事件",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "事件"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 46,
+   "element_token": "s0000000d:46",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 47,
+   "element_token": "s0000000d:47",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 48,
+   "element_token": "s0000000d:48",
+   "enabled": true,
+   "frame": {
+    "h": 11.0,
+    "w": 10.0,
+    "x": 131.0,
+    "y": 178.0
+   },
+   "in_web_content": true,
+   "parent_index": 1,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 49,
+   "element_token": "s0000000d:49",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 26.0,
+    "x": 148.0,
+    "y": 175.0
+   },
+   "in_web_content": true,
+   "label": "周报",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "周报"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 50,
+   "element_token": "s0000000d:50",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 51,
+   "element_token": "s0000000d:51",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 111.0,
+    "x": 165.0,
+    "y": 202.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-作者甲",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-作者甲"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 52,
+   "element_token": "s0000000d:52",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 53,
+   "element_token": "s0000000d:53",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 229.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员丁",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员丁"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 54,
+   "element_token": "s0000000d:54",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 55,
+   "element_token": "s0000000d:55",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 256.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员丑",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员丑"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 56,
+   "element_token": "s0000000d:56",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 57,
+   "element_token": "s0000000d:57",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 283.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员丙",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员丙"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 58,
+   "element_token": "s0000000d:58",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 59,
+   "element_token": "s0000000d:59",
+   "enabled": true,
+   "frame": {
+    "h": 15.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 310.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员乙",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员乙"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 60,
+   "element_token": "s0000000d:60",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 61,
+   "element_token": "s0000000d:61",
+   "enabled": true,
+   "frame": {
+    "h": 15.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 337.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员卯",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员卯"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 62,
+   "element_token": "s0000000d:62",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 63,
+   "element_token": "s0000000d:63",
+   "enabled": true,
+   "frame": {
+    "h": 15.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 364.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员壬",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员壬"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 64,
+   "element_token": "s0000000d:64",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 65,
+   "element_token": "s0000000d:65",
+   "enabled": true,
+   "frame": {
+    "h": 15.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 391.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员子",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员子"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 66,
+   "element_token": "s0000000d:66",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 67,
+   "element_token": "s0000000d:67",
+   "enabled": true,
+   "frame": {
+    "h": 15.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 418.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员巳",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员巳"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 68,
+   "element_token": "s0000000d:68",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 69,
+   "element_token": "s0000000d:69",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 444.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员未",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员未"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 70,
+   "element_token": "s0000000d:70",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 71,
+   "element_token": "s0000000d:71",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 471.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员甲",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员甲"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 72,
+   "element_token": "s0000000d:72",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 73,
+   "element_token": "s0000000d:73",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 498.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员癸",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员癸"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 74,
+   "element_token": "s0000000d:74",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 75,
+   "element_token": "s0000000d:75",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 124.0,
+    "x": 165.0,
+    "y": 525.0
+   },
+   "in_web_content": true,
+   "label": "2026-W49-测试员辰",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "2026-W49-测试员辰"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 76,
+   "element_token": "s0000000d:76",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 77,
+   "element_token": "s0000000d:77",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 78,
+   "element_token": "s0000000d:78",
+   "enabled": true,
+   "frame": {
+    "h": 11.0,
+    "w": 10.0,
+    "x": 131.0,
+    "y": 555.0
+   },
+   "in_web_content": true,
+   "parent_index": 1,
+   "role": "AXImage",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 79,
+   "element_token": "s0000000d:79",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 26.0,
+    "x": 148.0,
+    "y": 552.0
+   },
+   "in_web_content": true,
+   "label": "视图",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "视图"
+  },
+  {
+   "actions": [
+    "AXShowMenu",
+    "AXScrollToVisible"
+   ],
+   "depth": 3,
+   "element_index": 80,
+   "element_token": "s0000000d:80",
+   "enabled": true,
+   "in_web_content": true,
+   "label": "​",
+   "parent_index": 1,
+   "role": "AXStaticText",
+   "selected": false,
+   "value": "​"
+  },
+  {
+   "actions": [
+    "AXPress"
+   ],
+   "depth": 1,
+   "element_index": 81,
+   "element_token": "s0000000d:81",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 81.0,
+    "y": 44.0
+   },
+   "parent_index": 0,
+   "role": "AXButton",
+   "subrole": "AXCloseButton"
+  },
+  {
+   "actions": [
+    "AXPress",
+    "AXZoomWindow",
+    "AXShowMenu"
+   ],
+   "depth": 1,
+   "element_index": 82,
+   "element_token": "s0000000d:82",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 127.0,
+    "y": 44.0
+   },
+   "parent_index": 0,
+   "role": "AXButton",
+   "subrole": "AXFullScreenButton"
+  },
+  {
+   "actions": [
+    "AXPress"
+   ],
+   "depth": 1,
+   "element_index": 83,
+   "element_token": "s0000000d:83",
+   "enabled": true,
+   "frame": {
+    "h": 16.0,
+    "w": 16.0,
+    "x": 104.0,
+    "y": 44.0
+   },
+   "parent_index": 0,
+   "role": "AXButton",
+   "subrole": "AXMinimizeButton"
+  },
+  {
+   "actions": [
+    "AXCancel"
+   ],
+   "depth": 0,
+   "element_index": 84,
+   "element_token": "s0000000d:84",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 1512.0,
+    "x": 0.0,
+    "y": 0.0
+   },
+   "role": "AXMenuBar",
+   "selected": false
+  },
+  {
+   "actions": [
+    "AXCancel",
+    "AXPress",
+    "AXPick"
+   ],
+   "depth": 1,
+   "element_index": 85,
+   "element_token": "s0000000d:85",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 34.0,
+    "x": 10.0,
+    "y": 0.0
+   },
+   "label": "Apple",
+   "parent_index": 84,
+   "role": "AXMenuBarItem",
+   "selected": false,
+   "title": "Apple"
+  },
+  {
+   "actions": [
+    "AXCancel",
+    "AXPress",
+    "AXPick"
+   ],
+   "depth": 1,
+   "element_index": 86,
+   "element_token": "s0000000d:86",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 78.0,
+    "x": 43.0,
+    "y": 0.0
+   },
+   "label": "Obsidian",
+   "parent_index": 84,
+   "role": "AXMenuBarItem",
+   "selected": false,
+   "title": "Obsidian"
+  },
+  {
+   "actions": [
+    "AXCancel",
+    "AXPress",
+    "AXPick"
+   ],
+   "depth": 1,
+   "element_index": 87,
+   "element_token": "s0000000d:87",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 42.0,
+    "x": 120.0,
+    "y": 0.0
+   },
+   "label": "File",
+   "parent_index": 84,
+   "role": "AXMenuBarItem",
+   "selected": false,
+   "title": "File"
+  },
+  {
+   "actions": [
+    "AXCancel",
+    "AXPress",
+    "AXPick"
+   ],
+   "depth": 1,
+   "element_index": 88,
+   "element_token": "s0000000d:88",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 45.0,
+    "x": 161.0,
+    "y": 0.0
+   },
+   "label": "Edit",
+   "parent_index": 84,
+   "role": "AXMenuBarItem",
+   "selected": false,
+   "title": "Edit"
+  },
+  {
+   "actions": [
+    "AXCancel",
+    "AXPress",
+    "AXPick"
+   ],
+   "depth": 1,
+   "element_index": 89,
+   "element_token": "s0000000d:89",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 55.0,
+    "x": 205.0,
+    "y": 0.0
+   },
+   "label": "Insert",
+   "parent_index": 84,
+   "role": "AXMenuBarItem",
+   "selected": false,
+   "title": "Insert"
+  },
+  {
+   "actions": [
+    "AXCancel",
+    "AXPress",
+    "AXPick"
+   ],
+   "depth": 1,
+   "element_index": 90,
+   "element_token": "s0000000d:90",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 64.0,
+    "x": 259.0,
+    "y": 0.0
+   },
+   "label": "Format",
+   "parent_index": 84,
+   "role": "AXMenuBarItem",
+   "selected": false,
+   "title": "Format"
+  },
+  {
+   "actions": [
+    "AXCancel",
+    "AXPress",
+    "AXPick"
+   ],
+   "depth": 1,
+   "element_index": 91,
+   "element_token": "s0000000d:91",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 50.0,
+    "x": 322.0,
+    "y": 0.0
+   },
+   "label": "View",
+   "parent_index": 84,
+   "role": "AXMenuBarItem",
+   "selected": false,
+   "title": "View"
+  },
+  {
+   "actions": [
+    "AXCancel",
+    "AXPress",
+    "AXPick"
+   ],
+   "depth": 1,
+   "element_index": 92,
+   "element_token": "s0000000d:92",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 70.0,
+    "x": 371.0,
+    "y": 0.0
+   },
+   "label": "Window",
+   "parent_index": 84,
+   "role": "AXMenuBarItem",
+   "selected": false,
+   "title": "Window"
+  },
+  {
+   "actions": [
+    "AXCancel",
+    "AXPress",
+    "AXPick"
+   ],
+   "depth": 1,
+   "element_index": 93,
+   "element_token": "s0000000d:93",
+   "enabled": true,
+   "frame": {
+    "h": 33.0,
+    "w": 49.0,
+    "x": 440.0,
+    "y": 0.0
+   },
+   "label": "Help",
+   "parent_index": 84,
+   "role": "AXMenuBarItem",
+   "selected": false,
+   "title": "Help"
+  }
+ ],
+ "elements_complete": false,
+ "observations": [
+  {
+   "depth": 1,
+   "frame": {
+    "h": 949.0,
+    "w": 1261.0,
+    "x": 68.0,
+    "y": 33.0
+   },
+   "label": "2026-W49-测试员未 - vault - Obsidian 1.15.1",
+   "parent_index": 0,
+   "role": "AXGroup"
+  }
+ ],
+ "pid": 68877,
+ "returned_element_count": 94,
+ "snapshot_id": "s0000000d",
+ "timeout_ms": 1000,
+ "total_element_count": 94,
+ "tree_format": "elements",
+ "truncated": true,
+ "truncation_hint": "Tree truncated at max_elements=200 (28 more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
+ "truncation_reason": "node_budget",
+ "ui_tree_revision": 1796562605940248,
+ "window_id": 79822,
+ "window_title": "2026-W49-测试员未 - vault - Obsidian 1.15.1",
+ "_source": "2026-12-06 调度者对临时 vault 窗口(笔记视图,无对话框)的只读 get_window_state {tree_format:elements, include_screenshot:false} 真实回包,原样保留。"
+}
