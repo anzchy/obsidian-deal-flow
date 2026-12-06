@@ -18,23 +18,27 @@ description: Run a real-device acceptance test by driving a fixed Codex pane (Or
 2. **写清单**:复制 `templates/acceptance-spec.md`,放在 vault 目录之外(如 `obsidian-deal-flow-spike/`)。每轮用**新的虚构名字**(如新作者名),避免与上次文件冲突。清单必须含:安全规则、只读 shell、逐步预期、逐字记录界面文本、最后一行 `ALL PASS`/`HAS FAILURES`。
 3. **后台运行脚本**(必须用 `run_in_background`,脚本退出时你会被自动唤醒,这就是结果回传):
    ```bash
-   node .claude/skills/codex-acceptance/scripts/run-acceptance.mjs --spec <清单绝对路径> [--pane <handle>] [--timeout-s 3600] [--stall-s 900]
+   node .claude/skills/codex-acceptance/scripts/run-acceptance.mjs --spec <清单绝对路径> [--pane <handle>] [--timeout-s 3600] [--stall-s 900] [--run-id <ID>]
    ```
+   脚本在发送任务**之前**就登记一个 delegator 监听事件(事件 ID = Run ID,见 `.claude/skills/delegator-listener/SKILL.md`),由已脱离的 worker 等结果。默认路线 `exit-notify`:脚本自己就是等待者;调度者在交互式 Claude 窗格里时,可加 `--notify-route orca-terminal --notify-terminal <handle> --notify-cwd <worktreePath>`,结果另外送一行令牌到那个窗格。想让调度者**提前**挂上自己的等待者,就由调度者定好 `--run-id`,自己后台跑 `listen-notify.mjs wait --event <ID> --appear-seconds 1800`(事件登记之前就能挂上)。
    提醒用户:有 Computer Use 授权弹窗要在 Codex 窗格里批准,测试期间不要手动操作 Obsidian。
 4. **读结果**:唤醒后看退出码与 stdout(报告同时写入 `<清单>.result.md`)。
    | 退出码 | 含义 | 你该做 |
    |---|---|---|
    | 0 | ALL PASS | 独立读文件核对关键证据 → 写验证记录 → 更新账簿 |
    | 1 | HAS FAILURES | 逐个 FAIL 先**复现/判断是产品问题还是测试问题**,再修复 → Agy 审计 → 重测 |
-   | 2 | 超时 | 看会话文件和窗格,别当作通过 |
+   | 2 | 超时 | 看会话文件和窗格,别当作通过;监听器仍在等,结果出来后 `listen-notify.mjs wait --event <Run ID>` 取回 |
    | 3 | 结束但没有 verdict | 读报告,不算通过 |
-   | 4 | 停滞(通常在等授权弹窗) | 让用户去窗格批准,必要时重跑 |
+   | 4 | 停滞(通常在等授权弹窗) | 让用户去窗格批准;监听器仍在等,批准后结果照样落盘,用 `wait` 取回,不必重跑 |
    | 5 | 被中断 | 询问用户 |
-   | 6 | 配置错误(窗格不存在、找不到会话) | 修配置再跑 |
+   | 6 | 配置错误(窗格不存在、找不到会话、监听器登记失败) | 修配置再跑 |
 5. **永远独立核对**:Codex 说 PASS 的关键步骤,你自己读文件确认(校验和、deal_id、文件数)。Codex 的报告是证据之一,不是唯一证据。
 
+## 调用者被杀了怎么办
+脚本或调用它的会话(如 device-tester)被杀,worker 照样等,结果写进 `~/.deal-flow/listeners/<Run ID>/notification.txt`。调度者每轮跑 `listen-notify.mjs status`:看到 `attention … <Run ID> … why=no-waiter`,就后台跑 `listen-notify.mjs wait --event <Run ID>` 取回。**不要**因为等待者死了就重跑验收。
+
 ## 回传机制(为什么可靠)
-不抓终端屏幕。Codex 把每个 turn 写进 `~/.codex/sessions/**/rollout-*.jsonl`,turn 结束时写入 `event_msg/task_complete`,其 `last_agent_message` 就是最终报告。脚本给每次任务打唯一 `Run ID`,据此在 `/clear` 之后产生的新会话文件里定位本次运行,轮询到 `task_complete` 即输出。`orca terminal wait --for tui-idle` 只作发送前的空闲提示,因为"空闲"也可能是在等授权。已用 `--session <rollout.jsonl>` 离线验证解析,并在真机上用一个只读任务端到端验证(`/clear` → 发送 → 拿到报告,退出码 0)。
+不抓终端屏幕。Codex 把每个 turn 写进 `~/.codex/sessions/**/rollout-*.jsonl`,turn 结束时写入 `event_msg/task_complete`,其 `last_agent_message` 就是最终报告。脚本给每次任务打唯一 `Run ID`(整词匹配,`acc-1` 不会匹配 `acc-10`),监听器 worker 据此在登记之后产生的新会话文件里定位本次运行,轮询到 `task_complete` 即写出结果,脚本读到后输出。`orca terminal wait --for tui-idle` 只作发送前的空闲提示,因为"空闲"也可能是在等授权。已用 `--session <rollout.jsonl>` 离线验证解析,并在真机上用一个只读任务端到端验证(`/clear` → 发送 → 拿到报告,退出码 0)。
 
 ## 已知限制
 - 只适用于 Orca 管理的 Codex 窗格(herdr 管不到 Orca 窗格;herdr 自己的窗格另有 `herdr agent wait`)。

@@ -27,7 +27,7 @@ test("verdict only counts as the last line", () => {
 import { writeFileSync as wf, readFileSync as rf, existsSync as ex } from "node:fs";
 import { join as pj, dirname as dn } from "node:path";
 import { fileURLToPath as f2p } from "node:url";
-import { makeEnv, until, userPrompt, taskComplete, toolCall } from "../../delegator-listener/scripts/fixtures/harness.mjs";
+import { makeEnv, killGroup, until, userPrompt, taskComplete, toolCall } from "../../delegator-listener/scripts/fixtures/harness.mjs";
 const RUN = pj(dn(f2p(import.meta.url)), "run-acceptance.mjs");
 const PANE = "term_codex-demo";
 
@@ -44,7 +44,7 @@ function acceptance(t, runId, extra = []) {
   return { h, spec, child, promptSent };
 }
 
-test("验收通过:退出码 0,报告进 stdout 与 result.md;事件 ID = Run ID,通知落盘并标为已送达", async (t) => {
+test("验收通过:退出码 0,报告进 stdout 与 result.md;事件 ID = Run ID,通知落盘并标为已送达", { timeout: 20000 }, async (t) => {
   const { h, spec, child, promptSent } = acceptance(t, "acc-t97a");
   await promptSent();
   assert.equal(h.has("acc-t97a", "config.json"), true, "发送后已登记监听事件");
@@ -57,7 +57,7 @@ test("验收通过:退出码 0,报告进 stdout 与 result.md;事件 ID = Run ID
   assert.match(h.text("acc-t97a", "notification.txt"), /ALL PASS/);
 });
 
-test("退出码语义不变:HAS FAILURES → 1,无 verdict → 3,中断 → 5", async (t) => {
+test("退出码语义不变:HAS FAILURES → 1,无 verdict → 3,中断 → 5", { timeout: 20000 }, async (t) => {
   for (const [id, lines, want] of [
     ["acc-t97f", [taskComplete("S1 FAIL\nHAS FAILURES")], 1],
     ["acc-t97n", [taskComplete("说完了但没有结论")], 3],
@@ -71,12 +71,11 @@ test("退出码语义不变:HAS FAILURES → 1,无 verdict → 3,中断 → 5", 
   }
 });
 
-test("事故回放:调用验收脚本的会话被杀,Codex 之后出 ALL PASS,结果仍写进事件目录,wait 能取回", async (t) => {
+test("事故回放:调用验收脚本的会话被杀,Codex 之后出 ALL PASS,结果仍写进事件目录,wait 能取回", { timeout: 20000 }, async (t) => {
   const { h, child, promptSent } = acceptance(t, "acc-t97k");
   await promptSent();
   await until(() => h.has("acc-t97k", "worker.pid"), 8000, "worker");
-  child.kill("SIGKILL");
-  await child.done;
+  await killGroup(child);
   h.writeRollout("t97k", [userPrompt("Run ID: acc-t97k."), toolCall(), taskComplete("全部通过(虚构)\nALL PASS")]);
   await until(() => h.has("acc-t97k", "notification.txt"), 8000, "notification");
   assert.match(h.text("acc-t97k", "notification.txt"), /ALL PASS/);
@@ -89,7 +88,7 @@ test("事故回放:调用验收脚本的会话被杀,Codex 之后出 ALL PASS,�
   assert.equal(h.status("acc-t97k").state, "delivered");
 });
 
-test("停滞:脚本照旧以 4 退出,但监听器继续等,之后的结果仍落盘", async (t) => {
+test("停滞:脚本照旧以 4 退出,但监听器继续等,之后的结果仍落盘", { timeout: 20000 }, async (t) => {
   const { h, child, promptSent } = acceptance(t, "acc-t97s", ["--stall-s", "0.4"]);
   await promptSent();
   const f = h.writeRollout("t97s", [userPrompt("Run ID: acc-t97s."), toolCall()]);
@@ -102,14 +101,14 @@ test("停滞:脚本照旧以 4 退出,但监听器继续等,之后的结果仍�
   assert.equal(h.json("acc-t97s", "poll-result.json").verdict, "ALL PASS");
 });
 
-test("找不到会话:脚本照旧以 6 退出", async (t) => {
+test("找不到会话:脚本照旧以 6 退出", { timeout: 20000 }, async (t) => {
   const { child, promptSent } = acceptance(t, "acc-t97z", ["--locate-s", "0.3"]);
   await promptSent();
   const { code } = await child.done;
   assert.equal(code, 6, child.errText);
 });
 
-test("通知路线参数不合法:什么也不发,退出码 6", async (t) => {
+test("通知路线参数不合法:什么也不发,退出码 6", { timeout: 20000 }, async (t) => {
   const { h, child } = acceptance(t, "acc-t97r", ["--notify-route", "orca-terminal"]);
   const { code } = await child.done;
   assert.equal(code, 6);

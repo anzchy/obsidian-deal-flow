@@ -9,6 +9,8 @@ export const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const LISTEN = join(SCRIPTS, 'listen-notify.mjs');
 export const FAKE_ORCA = join(SCRIPTS, 'fixtures', 'fake-orca.mjs');
 
+// 模拟会话被杀:杀掉整个进程组(后台命令被中止时通常就是这样),不只是一个 pid
+export const killGroup = (c) => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} return c.done; };
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function until(fn, ms = 8000, what = 'condition') {
   const end = Date.now() + ms;
@@ -55,7 +57,7 @@ export function makeEnv(t) {
     },
     // 后台跑(用来当 exit-notify 等待者,测试可以杀掉它)
     spawnCli(args) {
-      const c = spawn(process.execPath, [LISTEN, ...args, '--state-root', root], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const c = spawn(process.execPath, [LISTEN, ...args, '--state-root', root], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
       c.outText = ''; c.errText = '';
       c.stdout.on('data', (d) => { c.outText += d; });
       c.stderr.on('data', (d) => { c.errText += d; });
@@ -64,7 +66,7 @@ export function makeEnv(t) {
       return c;
     },
     spawnNode(script, args, extraEnv = {}) {
-      const c = spawn(process.execPath, [script, ...args], { env: { ...env, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const c = spawn(process.execPath, [script, ...args], { env: { ...env, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
       c.outText = ''; c.errText = '';
       c.stdout.on('data', (d) => { c.outText += d; });
       c.stderr.on('data', (d) => { c.errText += d; });
@@ -85,7 +87,7 @@ export function makeEnv(t) {
   };
   h.setOrca({ terminals: [h.terminal], screens: { [h.terminal.handle]: claudeScreen() }, idle: {} });
   t.after(() => {
-    for (const c of children) { try { c.kill('SIGKILL'); } catch {} }
+    for (const c of children) { try { process.kill(-c.pid, 'SIGKILL'); } catch {} }
     if (existsSync(root)) {
       for (const ev of readdirSync(root)) {
         const p = join(root, ev, 'worker.pid');

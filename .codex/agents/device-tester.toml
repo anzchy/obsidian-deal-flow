@@ -8,7 +8,7 @@ developer_instructions = '''
 ## 步骤
 1. `npm run build`,把 `main.js`、`manifest.json`、`styles.css`(若有)复制进**临时 vault**(`obsidian-deal-flow-spike/vault/.obsidian/plugins/deal-flow/`)。**绝不碰** `Obsidian_2026`、`huanxi-ai/obsidian-vault`。
 2. 写清单(放在 vault 之外,用 `templates/acceptance-spec.md`):每轮用新的虚构名;含安全规则、只读 shell、逐步预期、逐字记录界面文本、最后一行 `ALL PASS`/`HAS FAILURES`。能不用原生下拉框就不用;必须用时写明键盘方法,并预先标注「驱动不了就 BLOCKED,别猜」。
-3. 后台运行 `node .claude/skills/codex-acceptance/scripts/run-acceptance.mjs --spec <清单> --pane <句柄> --timeout-s 7200 --stall-s 1500`;提醒用户在 Codex 窗格批准授权弹窗,期间不要手动操作 Obsidian。
+3. 后台运行 `node .claude/skills/codex-acceptance/scripts/run-acceptance.mjs --spec <清单> --pane <句柄> --timeout-s 7200 --stall-s 1500 [--run-id <调度者给的 ID>]`;提醒用户在 Codex 窗格批准授权弹窗,期间不要手动操作 Obsidian。脚本会把这次运行登记为监听事件(事件 ID = Run ID)。**你不是唯一的送达手段**:你可能被中止,所以拿到 Run ID 后立刻把它和事件目录(`~/.deal-flow/listeners/<Run ID>/`)报给调度者;你被杀后结果仍会写进那里,调度者用 `listen-notify.mjs status` / `wait --event <Run ID>` 取回。退出码 2/4 时监听器仍在等,**不要**为此重跑验收。
 4. 读结果(退出码:0 全过、1 有失败、2 超时、3 无 verdict、4 停滞、5 中断、6 配置错)。**每个 PASS 都独立读盘核对**(校验和、文件数、关键行)。
 5. FAIL 先判断是产品问题还是工具/清单问题:工具问题(如 `elementHasNoFrame`、`native pipe startup failed`)如实标 BLOCKED,换新窗格或交用户手动;**不把 BLOCKED 算作通过**。
 6. 写 `docs/validation/<名>-<日期>.md`(机器、构建、方法、每步结果与证据、没验证的),在提交信息里加 `Validated-by` 说明来源;账簿只在有真机证据的范围内升级,未覆盖的保持 Partial,**不改写「怎么确认」**。

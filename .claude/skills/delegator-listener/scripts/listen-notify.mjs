@@ -445,7 +445,7 @@ const START_OPTS = ['event', 'task', 'route', 'terminal', 'cwd', 'poll', 'run-id
   'since-ms', 'locate-seconds', 'stall-seconds', 'interval', 'max-minutes', 'typing-retry-seconds', 'typing-slow-retry-seconds',
   'typing-defer-seconds', 'typing-give-up-seconds', 'attention-after-seconds', 'max-delivery-attempts', 'initial-backoff-seconds', 'state-root'];
 const ALLOWED = {
-  start: START_OPTS, wait: ['event', 'state-root'], status: ['state-root', 'all', 'json'], ack: ['event', 'note', 'state-root'],
+  start: START_OPTS, wait: ['event', 'appear-seconds', 'state-root'], status: ['state-root', 'all', 'json'], ack: ['event', 'note', 'state-root'],
   run: ['event-dir'],
 };
 const FLAGS = new Set(['all', 'json']);
@@ -473,7 +473,8 @@ const USAGE = `usage:
              | orca-idle --watch <term_…> [--marker <line>]
         [--interval 15] [--max-minutes 240] [--typing-retry-seconds 5] [--typing-defer-seconds 900]
         [--typing-give-up-seconds 14400] [--attention-after-seconds 600] [--state-root <dir>]
-  listen-notify.mjs wait --event <ID>        (re-attach as the exit-notify waiter; run it in the background)
+  listen-notify.mjs wait --event <ID> [--appear-seconds 0]   (re-attach as the exit-notify waiter; run it in the background;
+                                             --appear-seconds: wait that long for the event to be registered)
   listen-notify.mjs status [--all] [--json]  (exit 3 when any line needs attention)
   listen-notify.mjs ack --event <ID> [--note <text>]
 exit: 0 ok | 2 usage / identity error | 3 status needs attention | 4 refused (delivery uncertain) | 5 waiter gave up`;
@@ -494,6 +495,10 @@ export async function main(argv = process.argv.slice(2)) {
     if (cmd === 'ack') { ack(join(root, o.event), o.note); console.log(`acked ${o.event}`); return 0; }
     if (cmd === 'wait') {
       const dir = join(root, o.event);
+      const appear = Number(o.appear_seconds ?? 0);
+      if (!Number.isFinite(appear) || appear < 0 || appear > 86400) throw new UsageError('--appear-seconds 必须在 0 与 86400 之间');
+      const until = Date.now() + appear * 1000;
+      while (!existsSync(F(dir, 'config.json')) && Date.now() < until) await sleep(250);
       if (!existsSync(F(dir, 'config.json'))) throw new UsageError(`没有这个事件:${dir}`);
       return await runWaiter(dir);
     }
