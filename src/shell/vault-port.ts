@@ -17,6 +17,29 @@ export async function readVaultFiles(app: App, withReports = false): Promise<Map
   return out;
 }
 
+const STAGE_ROOTS = [`${FOLDERS.deals}/`, `${FOLDERS.engagements}/`, `${FOLDERS.events}/`];
+
+/**
+ * 阶段检查关心的路径:项目、跟进、事件这三个目录本身,以及它们下面的**一切**(笔记、子文件夹、附件)。
+ * 只从路径上分不清「带点号的文件夹」(如 `事件/批次.1`)和文件,所以不去猜:一律算,宁可多取消一次确认,也不让整批事件被移进来而漏掉。
+ */
+export function isStagePath(path: string): boolean {
+  return STAGE_ROOTS.some(r => path === r.slice(0, -1) || path.startsWith(r));
+}
+
+/**
+ * 只读阶段检查用得着的文件:项目、跟进、事件目录里的 md。比 readVaultFiles(app, true) 小得多(不读视图、设置、周报),
+ * 范围越小,扫描越快、同步改动撞上扫描的窗口越窄。
+ */
+export async function readStageFiles(app: App): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const f of app.vault.getFiles()) {
+    if (f.extension !== 'md' || !STAGE_ROOTS.some(p => f.path.startsWith(p))) continue;
+    out.set(f.path, await app.vault.read(f));
+  }
+  return out;
+}
+
 export async function ensureFolder(app: App, path: string): Promise<void> {
   const parts = path.split('/').slice(0, -1);
   let cur = '';

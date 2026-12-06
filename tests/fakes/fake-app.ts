@@ -10,6 +10,10 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
   const failOn: { create?: (path: string) => Error | undefined; delete?: (path: string) => Error | undefined; rename?: (path: string) => Error | undefined; process?: (path: string) => Error | undefined } = {};
   const state: { active?: string } = {};
   const files = () => [...store.keys()].map(p => new TFile(p));
+  // 与 Obsidian 一致:vault.on('create'|'modify'|'delete'|'rename', cb) 返回引用,offref 取消;自己的写入也会触发事件
+  type Handler = (f: { path: string }, oldPath?: string) => void;
+  const handlers: Array<{ name: string; cb: Handler; ref: object }> = [];
+  const emit = (name: string, path: string, oldPath?: string): void => { for (const h of [...handlers]) if (h.name === name) h.cb({ path }, oldPath); };
 
   const app = {
     vault: {
@@ -19,19 +23,21 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
       create: async (path: string, content: string) => {
         const err = failOn.create?.(path); if (err) throw err;
         if ([...store.keys()].some(k => k.toLowerCase() === path.toLowerCase())) throw new Error('File already exists.');
-        store.set(path, content); return new TFile(path);
+        store.set(path, content); emit('create', path); return new TFile(path);
       },
       createFolder: async (path: string) => { folders.add(path); },
-      delete: async (f: TFile) => { const err = failOn.delete?.(f.path); if (err) throw err; store.delete(f.path); },
-      process: async (f: TFile, fn: (c: string) => string) => { const perr = failOn.process?.(f.path); if (perr) throw perr; const next = fn(store.get(f.path) ?? ''); store.set(f.path, next); return next; },
+      delete: async (f: TFile) => { const err = failOn.delete?.(f.path); if (err) throw err; store.delete(f.path); emit('delete', f.path); },
+      process: async (f: TFile, fn: (c: string) => string) => { const perr = failOn.process?.(f.path); if (perr) throw perr; const next = fn(store.get(f.path) ?? ''); store.set(f.path, next); emit('modify', f.path); return next; },
       getAbstractFileByPath: (path: string) => (store.has(path) ? new TFile(path) : folders.has(path) ? { path } : null),
+      on: (name: string, cb: Handler) => { const ref = {}; handlers.push({ name, cb, ref }); return ref; },
+      offref: (ref: object) => { const i = handlers.findIndex(h => h.ref === ref); if (i !== -1) handlers.splice(i, 1); },
     },
     fileManager: {
       // 行为对齐 Obsidian:目标已存在时抛错;成功后原路径消失。链接更新由真 Obsidian 完成,这里只记录调用。
       renameFile: async (f: TFile, newPath: string) => {
         const err = failOn.rename?.(f.path); if (err) throw err;
         if ([...store.keys()].some(k => k.toLowerCase() === newPath.toLowerCase() && k !== f.path)) throw new Error('Destination file already exists!');
-        const c = store.get(f.path) ?? ''; store.delete(f.path); store.set(newPath, c); renamed.push([f.path, newPath]);
+        const c = store.get(f.path) ?? ''; store.delete(f.path); store.set(newPath, c); renamed.push([f.path, newPath]); emit('rename', newPath, f.path);
       },
     },
     workspace: {
@@ -40,8 +46,11 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
       getLeaf: () => ({ openFile: async (f: TFile) => { opened.push(f.path); } }),
     },
   };
+  /** 模拟「别处(同步、别的编辑器)」改了文件:写入内容并触发与 Obsidian 一致的事件 */
+  const externalWrite = (path: string, content: string): void => { const had = store.has(path); store.set(path, content); emit(had ? 'modify' : 'create', path); };
+  const externalDelete = (path: string): void => { store.delete(path); emit('delete', path); };
   return {
-    app, store, folders, opened, renamed, failOn, state,
+    app, store, folders, opened, renamed, failOn, state, externalWrite, externalDelete, emit, listenerCount: () => handlers.length,
     runLayoutReady: async () => { const cbs = layoutCallbacks; layoutCallbacks = []; cbs.forEach(c => c()); await new Promise(r => setTimeout(r, 0)); },
   };
 }

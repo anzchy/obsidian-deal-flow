@@ -301,6 +301,11 @@ describe('findStageViolations (property edits cannot silently bypass the rules)'
       const evs = chain(up('尽调', '投决')); // 手改线索 → 尽调(没有事件),再用插件推进到投决
       expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '投决' }), ...evs))).toHaveLength(1);
     });
+    it('a hand-made event without stage_from does not excuse a state that nothing led to, even when that state equals the starting point', () => {
+      const evs = [ev('ev-1', 'eng-a', '2026-12-01', 'stage_to: 深入\n')];
+      // 现状是起点「线索」,但唯一的事件把它带到了「深入」——没有任何事件回到线索,必须报
+      expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '线索' }), ...evs))).toHaveLength(1);
+    });
     it('events written by hand without stage_from cannot be chain-checked: only "some event produced this state" is required', () => {
       const evs = [ev('ev-1', 'eng-a', '2026-12-01', 'stage_to: 深入\n')];
       expect(findStageViolations(vault(eng('eng-a', 'd-1', { stage: '深入' }), ...evs))).toEqual([]);

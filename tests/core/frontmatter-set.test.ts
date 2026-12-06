@@ -65,6 +65,18 @@ describe('setFrontmatterKey: audit regressions', () => {
     expect(() => setFrontmatterKey('---\na: 1\n正文没有结束符\n', 'b', '2')).toThrowError(/frontmatter/);
   });
 
+  it('writes list items that contain braces or a non-breaking space before # in quotes, so they read back intact', () => {
+    const ids = ['ev-a{b}', 'ev-a\u00a0#b', 'ev-c, d', 'ev-plain'];
+    const out = setFrontmatterKey('---\nname: x\n---\n', 'stage_baseline_events', ids);
+    expect(parseFrontmatter(out).data.stage_baseline_events).toEqual(ids);
+  });
+
+  it('refuses to edit a note that mixes CRLF and LF line endings (it would rewrite the body\'s line endings), but edits pure CRLF and pure LF fine', () => {
+    expect(() => setFrontmatterKey('---\r\nstage: 线索\r\n---\r\n正文第一行\n正文第二行\n', 'stage', '初聊')).toThrow('混用了两种换行符');
+    expect(setFrontmatterKey('---\r\nstage: 线索\r\n---\r\n正文\r\n', 'stage', '初聊')).toBe('---\r\nstage: 初聊\r\n---\r\n正文\r\n');
+    expect(setFrontmatterKey('---\nstage: 线索\n---\n正文\n', 'stage', '初聊')).toBe('---\nstage: 初聊\n---\n正文\n');
+  });
+
   describe('comments inside a block list (the shape Obsidian writes for aliases)', () => {
     it('a top-level `#` line between items does not leave the later items behind as broken YAML', () => {
       const src = '---\naliases:\n  - 甲\n#   - 旧称\n  - 乙\nname: x\n---\n正文\n';

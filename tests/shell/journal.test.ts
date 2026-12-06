@@ -71,7 +71,7 @@ describe('recoverPending (simulated crash)', () => {
   it('never deletes a path outside 事件/ and 周报/ even if the journal lists it', async () => {
     const { fake, deal } = await seed();
     fake.store.set(JOURNAL_PATH, JSON.stringify({ created: [deal.path, '设置/基金.md'] }));
-    await expect(recoverPending(fake.app as never)).rejects.toThrow('没能回滚');
+    await expect(recoverPending(fake.app as never)).rejects.toThrow('没有做任何还原或删除');
     expect(fake.store.has(deal.path)).toBe(true);
     expect(fake.store.has('设置/基金.md')).toBe(true);
     expect(fake.store.has(JOURNAL_PATH)).toBe(true);
