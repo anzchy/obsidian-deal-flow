@@ -5,6 +5,8 @@ import { makeFakeApp } from '../fakes/fake-app';
 import { createDealAndOpen } from '../../src/shell/actions';
 import { unblockWrites } from '../../src/shell/lock';
 import { parseFrontmatter, setFrontmatterKey } from '../../src/core/frontmatter';
+import { ReportModal } from '../../src/shell/ReportModal';
+import type { LoadedReport, SavePlan } from '../../src/core/reports';
 
 // 走真实的 main.ts 接线:命令 → 弹窗(自动载入)→ 编辑 → 预览 → 保存。全部为虚构数据。
 const tick = () => new Promise(r => setTimeout(r, 20));
@@ -135,5 +137,57 @@ describe('editing a saved weekly report from the command palette (WEEK-09, WEEK-
     expect(texts(m)).toEqual(['']);
     await click(m, 'load-saved');
     expect(texts(m)).toEqual(['第一条', '第二条']);
+  });
+});
+
+
+describe('round 1 audit (shell)', () => {
+  it('an unchanged re-save does not touch plugin data either (item 6)', async () => {
+    const s = await firstReport();
+    let saves = 0;
+    const real = s.plugin.saveData.bind(s.plugin);
+    s.plugin.saveData = async d => { saves++; await real(d); };
+    const m = await s.open();
+    await click(m, 'save');
+    expect(m.opened).toBe(false);
+    expect(saves).toBe(0);
+  });
+
+  it('the preview says plainly when nothing will be written (item 10)', async () => {
+    const s = await firstReport();
+    const m = await s.open();
+    await click(m, 'preview');
+    expect(m.contentEl.find('div', 'plan-lines')!.children[0]!.text).toBe('没有任何改动,保存不会写入任何文件。');
+  });
+
+  const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/示例项目甲.md' }];
+  const noPlan = async (): Promise<SavePlan> => ({ add: [], keep: [], remove: [], files: [] });
+  const author = (m: ReportModal) => (m as unknown as M).contentEl.find('input', 'author')!;
+
+  it('when loading would fail, no 载入 button is offered; only the reason is shown (item 11)', async () => {
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '', noPlan, async () => undefined, [],
+      async () => { throw new Error('「周报/x.md」第 9 行有表格之外的内容'); });
+    m.open();
+    const a = author(m); a.value = '作者乙'; a.fire('input'); a.fire('change'); await tick();
+    const el = (m as unknown as M).contentEl;
+    expect(el.find('button', 'load-saved')).toBeUndefined();
+    expect(el.find('div', 'load-note')!.text).toContain('第 9 行');
+  });
+
+  it('a slow answer for an earlier author never overrides the answer for the current one, and does not wipe the error shown (item 11)', async () => {
+    const resolvers: Array<(v: LoadedReport | null) => void> = [];
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '', noPlan, async () => { throw new Error('保存失败的原因'); }, [],
+      () => new Promise(r => { resolvers.push(r); }));
+    m.open();
+    const el = (m as unknown as M).contentEl;
+    el.find('button', 'save')!.fire('click'); await tick();
+    expect(el.find('div', 'deal-flow-msg')!.text).toBe('保存失败的原因');
+    const a = author(m);
+    a.value = '作者乙'; a.fire('input'); a.fire('change');
+    a.value = '作者丙'; a.fire('input'); a.fire('change');
+    resolvers[1]!(null); await tick();                       // 当前作者(丙)没有周报
+    resolvers[0]!({ snapshot: { path: 'p', author: '作者乙', week: '2026-11-30', text: '', events: [] }, rows: [], affairs: [] }); await tick(); // 乙的回答晚到
+    expect(el.find('button', 'load-saved')).toBeUndefined();
+    expect(el.find('div', 'deal-flow-msg')!.text).toBe('保存失败的原因');
   });
 });

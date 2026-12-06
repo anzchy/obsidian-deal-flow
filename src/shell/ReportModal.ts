@@ -46,8 +46,9 @@ export class ReportModal extends Modal {
   private loadError = '';
   /** 改了作者之后发现那人本周已有周报:提示可载入 */
   private offer: string | null = null;
-  /** 载入提示与「载入」按钮(改作者时立即移除,不重绘,输入焦点不丢) */
-  private loadEls: HTMLElement[] = [];
+  /** 载入提示与「载入」按钮所在的一小块 */
+  private loadArea: HTMLElement | null = null;
+  private offerSeq = 0;
 
   constructor(
     app: App,
@@ -108,14 +109,28 @@ export class ReportModal extends Modal {
   /** 作者框失去焦点后:这个人本周已有周报就提示可以载入(不自动替换已经写了的草稿)。 */
   private async checkOffer(author: string): Promise<void> {
     if (!this.loader || this.loaded || author.trim() === '') return;
-    const rev = this.rev;
+    const seq = ++this.offerSeq; // 只认最后一次检查的结果:先发出的检查晚回来,不能盖掉后来的
     let has = false;
     let err = '';
-    try { has = (await this.loader(author)) !== null; } catch (e) { has = true; err = e instanceof Error ? e.message : String(e); }
-    if (this.closed || rev !== this.rev || this.author !== author) return;
-    this.offer = has ? author : null;
+    try { has = (await this.loader(author)) !== null; } catch (e) { err = e instanceof Error ? e.message : String(e); }
+    if (this.closed || seq !== this.offerSeq || this.author !== author || this.loaded) return;
+    this.offer = has ? author : null; // 载入会失败的不给「载入」按钮,只显示原因
     this.loadError = err;
-    this.draw('');
+    this.drawLoadArea(); // 只重画这一小块:不清掉别的提示,输入焦点也不丢
+  }
+
+  /** 作者框下面的载入提示:失败原因,或「载入 X 的已存周报」按钮。 */
+  private drawLoadArea(): void {
+    const area = this.loadArea;
+    if (!area) return;
+    area.empty();
+    if (this.loadError !== '') area.createDiv({ cls: 'df-msg df-error load-note', text: this.loadError, attr: ALERT_ATTR });
+    if (this.offer !== null && !this.loaded) {
+      const who = this.offer;
+      const ld = this.track(area.createEl('button', { text: `载入「${who}」本周已存的周报(会替换当前草稿)`, cls: 'df-btn load-saved' }));
+      ld.disabled = this.busy;
+      ld.addEventListener('click', () => { void this.load(who, false); });
+    }
   }
 
   /** 载入时有、现在表格里没有的记录 ID:保存会移除它们。 */
@@ -158,7 +173,7 @@ export class ReportModal extends Modal {
     who.addEventListener('input', () => {
       if (this.busy) return;
       this.author = who.value; this.clearPlan();
-      if (this.offer !== null || this.loadError !== '') { this.offer = null; this.loadError = ''; for (const el of this.loadEls) el.remove(); this.loadEls = []; }
+      if (this.offer !== null || this.loadError !== '') { this.offer = null; this.loadError = ''; this.offerSeq++; this.drawLoadArea(); }
     });
     who.addEventListener('change', () => { if (!this.busy) void this.checkOffer(who.value); });
     if (this.loaded) {
@@ -170,14 +185,8 @@ export class ReportModal extends Modal {
         this.plan = null; this.rev++; this.draw('');
       });
     }
-    this.loadEls = [];
-    if (this.loadError !== '') this.loadEls.push(field.parentElement!.createDiv({ cls: 'df-msg df-error load-note', text: this.loadError, attr: ALERT_ATTR }));
-    if (this.offer !== null && !this.loaded) {
-      const who2 = this.offer;
-      const ld = this.track(field.parentElement!.createEl('button', { text: `载入「${who2}」本周已存的周报(会替换当前草稿)`, cls: 'df-btn load-saved' }));
-      ld.addEventListener('click', () => { void this.load(who2, false); });
-      this.loadEls.push(ld);
-    }
+    this.loadArea = field.parentElement!.createDiv({ cls: 'load-area' });
+    this.drawLoadArea();
     const labels = dealSuggestionLabels(this.deals, this.engagements);
     const table = body.createDiv({ cls: 'df-rows deal-flow-rows' });
     this.rows.forEach((r, i) => {
@@ -419,6 +428,7 @@ export class ReportModal extends Modal {
   override onClose(): void {
     this.closed = true;
     this.planEl = null;
+    this.loadArea = null;
     this.controls = [];
     this.saveBtn = null;
     this.contentEl.empty();

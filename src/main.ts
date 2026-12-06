@@ -137,15 +137,18 @@ export default class DealFlowPlugin extends Plugin {
           (rows, author, extra) => previewReport(this.app, { author, week, rows, affairs: extra.affairs, ...(extra.base ? { base: extra.base } : {}) }),
           async (rows, author, extra) => {
             // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开、草稿保留。
-            const { plan, path } = await saveReport(this.app, {
+            const { plan, path, warnings } = await saveReport(this.app, {
               author, week, rows, affairs: extra.affairs,
               ...(extra.base ? { base: extra.base } : {}), ...(extra.confirmedRemovals ? { confirmedRemovals: extra.confirmedRemovals } : {}),
             });
-            try {
-              await this.patchData(base => ({ ...base, author: authorKey(author) }));
-            } catch {
-              new Notice('周报已保存,但未能记住作者名,下次需要重新填写。');
+            if (!plan.noop) { // 没有任何改动:什么都不写,连插件数据也不动
+              try {
+                await this.patchData(base => ({ ...base, author: authorKey(author) }));
+              } catch {
+                new Notice('周报已保存,但未能记住作者名,下次需要重新填写。');
+              }
             }
+            for (const w of warnings) new Notice(w, 15000);
             const stage = plan.changes?.length ? `;已更新跟进阶段:${plan.changes.join(';')}` : '';
             if (plan.noop) new Notice(`周报没有改动,未写入任何文件(${path})`);
             else if (!extra.base) new Notice(`已保存周报:${plan.add.length} 条事件(${path})${stage}`);
