@@ -22,6 +22,15 @@ Obsidian 插件:把投资例会/周报与项目台账连成一条时间线(Base 
 - **交付流程(用户规定)**:每次写完代码 → 运行 `npm run check` → 交给 Agy 审计(`/cc-suite:agy`,只读)→ 修完所有 critical/high 发现 → 才请用户做真机测试。有 critical/high 未修时不得请用户测试。
 - 改变用户可见行为的提交,同时改账簿对应行;状态升级为 `Shipped` 需要真机记录,实现者不能自己出记录。
 
+## Agent 角色(三家共用)
+
+流程:`planner`(Opus)→ Fable + Codex 同时评审 → Agy 裁决 → `delegator`(Sonnet,只派 issue)→ `implementor`(继承当前模型)→ `agy-auditor` / `codex-auditor`(只读审计)→ `device-tester`(Codex 驱动真机)。
+
+- **唯一源文件**:`.claude/agents/*.md`。不要手改 `.codex/` 与 `.agent/`。
+- **Agy**:读 `.agent/agents/`(软链接指向 `../.claude/agents`);它不读 `.claude/agents`。agy 的 `model` 只认 `inherit/flash/pro`,写 `model: opus` 整份文件会被**静默跳过**,所以钉模型的 `planner`、`delegator` 只在 Claude 里可见,其余 `model: inherit`。工具限制用 Claude 的 `disallowedTools`,**不写 `tools`**(agy 的工具名与 Claude 不同,写了会报错)。
+- **Codex**:只认 `.codex/agents/*.toml`,由 `node scripts/sync-agents.mjs` 生成;改了源文件要重跑,`--check` 可检查是否过期。Codex 的沙箱由父会话决定,agent 文件里不设。
+- 实施者用 `claude --agent implementor` 起独立会话;主会话只调度与核对,不编码。
+
 ## Agent skills
 
 ### Issue tracker
