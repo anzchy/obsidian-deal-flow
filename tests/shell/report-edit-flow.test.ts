@@ -191,3 +191,65 @@ describe('round 1 audit (shell)', () => {
     expect(el.find('div', 'deal-flow-msg')!.text).toBe('保存失败的原因');
   });
 });
+
+describe('round 2 audit (dialog)', () => {
+  const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/示例项目甲.md' }];
+  const noPlan = async (): Promise<SavePlan> => ({ add: [], keep: [], remove: [], files: [] });
+  const saved = (who: string): LoadedReport => ({ snapshot: { path: 'p', author: who, week: '2026-11-30', text: '', events: [] }, rows: [], affairs: [] });
+
+  it('two checks for the same author answered out of order: the earlier, slower "no report" does not wipe the offer (item 5)', async () => {
+    const resolvers: Array<(v: LoadedReport | null) => void> = [];
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '', noPlan, async () => undefined, [],
+      () => new Promise(r => { resolvers.push(r); }));
+    m.open();
+    const el = (m as unknown as M).contentEl;
+    const a = el.find('input', 'author')!;
+    a.value = '作者乙'; a.fire('input'); a.fire('change');
+    a.fire('change');                                   // 同一作者再查一次(例如失焦两次)
+    resolvers[1]!(saved('作者乙')); await tick();        // 后发的先回来:有周报
+    expect(el.find('button', 'load-saved')).toBeDefined();
+    resolvers[0]!(null); await tick();                  // 先发的晚回来:说「没有」
+    expect(el.find('button', 'load-saved')).toBeDefined();
+  });
+
+  it('typing a new author voids a check still in flight even when nothing is shown yet (low item)', async () => {
+    const resolvers: Array<(v: LoadedReport | null) => void> = [];
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '', noPlan, async () => undefined, [],
+      () => new Promise(r => { resolvers.push(r); }));
+    m.open();
+    const el = (m as unknown as M).contentEl;
+    const a = el.find('input', 'author')!;
+    a.value = '作者乙'; a.fire('input'); a.fire('change');
+    a.value = '作者乙二'; a.fire('input');               // 改了名字,还没触发 change
+    a.value = '作者乙'; a.fire('input');                 // 又改回来:旧检查不能再算数
+    resolvers[0]!(saved('作者乙')); await tick();
+    expect(el.find('button', 'load-saved')).toBeUndefined();
+  });
+
+  it('clicking 载入 when loading then fails shows only the reason, with no 载入 button left beside it (item 5)', async () => {
+    let calls = 0;
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '', noPlan, async () => undefined, [],
+      async (who: string) => { calls++; if (calls === 1) return saved(who); throw new Error('周报第 7 行与事件笔记不一致'); });
+    m.open();
+    const el = (m as unknown as M).contentEl;
+    const a = el.find('input', 'author')!;
+    a.value = '作者乙'; a.fire('input'); a.fire('change'); await tick();
+    el.find('button', 'load-saved')!.fire('click'); await tick();
+    expect(el.find('div', 'load-note')!.text).toContain('第 7 行');
+    expect(el.find('button', 'load-saved')).toBeUndefined();
+  });
+
+  it('redrawing the load area does not keep detached 载入 buttons in the busy-state list (low item)', async () => {
+    const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '', noPlan, async () => undefined, [],
+      async (who: string) => saved(who));
+    m.open();
+    const el = (m as unknown as M).contentEl;
+    const a = el.find('input', 'author')!;
+    a.value = '作者乙'; a.fire('input');
+    for (let i = 0; i < 3; i++) { a.fire('change'); await tick(); } // 同一作者查三次:载入区重画三次
+    const isLoad = (c: FakeEl) => c.cls.split(/\s+/).includes('load-saved');
+    expect(el.all().filter(isLoad)).toHaveLength(1);
+    const controls = (m as unknown as { controls: FakeEl[] }).controls;
+    expect(controls.filter(isLoad)).toHaveLength(1);
+  });
+});

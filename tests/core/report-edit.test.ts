@@ -333,3 +333,50 @@ describe('setNoteBody', () => {
     expect(setNoteBody('---\na: 1\n---', 'b\n')).toBe('---\na: 1\n---\nb\n');
   });
 });
+
+describe('round 2 audit: protected is not the same as "already changed stage" (item 1)', () => {
+  it('a record that is only protected (e.g. a stray reason) does not use up the engagement\'s one stage change in this report', () => {
+    const v = saved({ [eng('eng-1', 'd-1', '初聊')[0]]: eng('eng-1', 'd-1', '初聊')[1] }, [row({ type: '决策', text: '只带原因' })]);
+    v.set('事件/ev-00000001.md', setFrontmatterKey(v.get('事件/ev-00000001.md')!, 'reason', '手工加的原因'));
+    const l = load(v);
+    expect(l.rows[0]!.locked).toBe('阶段变化(记录不完整)');
+    const r = edit(v, [...l.rows, row({ type: '决策', text: '推进', stage: { toStage: '深入' } })]);
+    expect(r.plan.changes).toEqual(['示例项目甲 · 主基金:初聊 → 深入']);
+  });
+  it('a record that really recorded a stage change still uses it up', () => {
+    const v = saved({ [eng('eng-1', 'd-1', '初聊')[0]]: eng('eng-1', 'd-1', '初聊')[1] }, [row({ type: '决策', text: '推进过' })]);
+    let c = v.get('事件/ev-00000001.md')!;
+    for (const [k, val] of Object.entries(stageEventFields({ kind: 'advance', from: '线索', toStage: '初聊', outcome: null, reason: '' }))) c = setFrontmatterKey(c, k, val);
+    v.set('事件/ev-00000001.md', c);
+    expect(() => edit(v, [...load(v).rows, row({ type: '决策', text: '再推进', stage: { toStage: '深入' } })])).toThrowError(/只能有一次阶段变化/);
+  });
+});
+
+describe('round 2 audit: line endings and headings', () => {
+  it('a report with mixed CRLF/LF line endings is refused on load with a clear message, instead of failing on save (item 6)', () => {
+    const v = saved();
+    v.set(RP, v.get(RP)!.replace('\n', '\r\n'));
+    expect(() => load(v)).toThrowError(/混用了两种换行符/);
+  });
+  it('an event note with mixed line endings is refused on load too', () => {
+    const v = saved();
+    v.set('事件/ev-00000002.md', v.get('事件/ev-00000002.md')!.replace('\n', '\r\n'));
+    expect(() => load(v)).toThrowError(/ev-00000002.md」混用了两种换行符/);
+  });
+  it('a CRLF report still re-saves unchanged without errors', () => {
+    const v = saved();
+    v.set(RP, v.get(RP)!.replace(/\n/g, '\r\n'));
+    expect(edit(v, load(v).rows).plan.noop).toBe(true);
+  });
+  it('setNoteBody does not double the CR when the new body already uses CRLF', () => {
+    expect(setNoteBody('---\r\na: 1\r\n---\r\nold\r\n', 'x\r\ny\r\n')).toBe('---\r\na: 1\r\n---\r\nx\r\ny\r\n');
+  });
+  it('a project whose name contains "]" still matches its heading after a rename-style rewrite', () => {
+    const v = base({ '项目/示例项目丙.md': '---\ndeal_id: d-3\nname: 示例]项目丙\naliases: []\ntags: [deal]\n---\n' }); // 文件名不会含 ](插件会去掉),显示名可以
+    apply(v, buildSave(v, { author: '作者甲', week: W, rows: [row({ dealId: 'd-3', text: '丙的记录' })] }, rng('00000001')));
+    expect(v.get(RP)).toContain('## [[项目/示例项目丙|示例]项目丙]]');
+    expect(load(v).rows).toHaveLength(1);
+    v.set(RP, v.get(RP)!.replace('|示例]项目丙]]', '|丙的新显示名]]'));
+    expect(load(v).rows).toHaveLength(1);
+  });
+});

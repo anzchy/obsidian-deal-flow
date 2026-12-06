@@ -49,6 +49,7 @@ export class ReportModal extends Modal {
   /** 载入提示与「载入」按钮所在的一小块 */
   private loadArea: HTMLElement | null = null;
   private offerSeq = 0;
+  private loadBtn: HTMLButtonElement | null = null;
 
   constructor(
     app: App,
@@ -101,6 +102,7 @@ export class ReportModal extends Modal {
     } catch (e) {
       this.setBusy(false);
       if (this.closed) return;
+      this.offer = null; // 载入失败:只显示原因,不再给「载入」按钮
       this.loadError = e instanceof Error ? e.message : String(e);
       this.plan = null; this.rev++; this.draw('');
     }
@@ -123,12 +125,14 @@ export class ReportModal extends Modal {
   private drawLoadArea(): void {
     const area = this.loadArea;
     if (!area) return;
+    if (this.loadBtn) { this.controls = this.controls.filter(c => c !== this.loadBtn); this.loadBtn = null; } // 旧按钮已脱离页面,不再跟着忙碌态
     area.empty();
     if (this.loadError !== '') area.createDiv({ cls: 'df-msg df-error load-note', text: this.loadError, attr: ALERT_ATTR });
     if (this.offer !== null && !this.loaded) {
       const who = this.offer;
       const ld = this.track(area.createEl('button', { text: `载入「${who}」本周已存的周报(会替换当前草稿)`, cls: 'df-btn load-saved' }));
       ld.disabled = this.busy;
+      this.loadBtn = ld;
       ld.addEventListener('click', () => { void this.load(who, false); });
     }
   }
@@ -173,7 +177,8 @@ export class ReportModal extends Modal {
     who.addEventListener('input', () => {
       if (this.busy) return;
       this.author = who.value; this.clearPlan();
-      if (this.offer !== null || this.loadError !== '') { this.offer = null; this.loadError = ''; this.offerSeq++; this.drawLoadArea(); }
+      this.offerSeq++; // 作者变了:还在路上的检查结果一律作废
+      if (this.offer !== null || this.loadError !== '') { this.offer = null; this.loadError = ''; this.drawLoadArea(); }
     });
     who.addEventListener('change', () => { if (!this.busy) void this.checkOffer(who.value); });
     if (this.loaded) {

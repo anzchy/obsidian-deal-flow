@@ -26,7 +26,18 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
         store.set(path, content); emit('create', path); return new TFile(path);
       },
       createFolder: async (path: string) => { folders.add(path); },
-      delete: async (f: TFile) => { const err = failOn.delete?.(f.path); if (err) throw err; if (!store.has(f.path) && folders.has(f.path)) { folders.delete(f.path); return; } store.delete(f.path); emit('delete', f.path); },
+      // 与 Obsidian 一致:删文件夹时不传 force,文件夹里还有东西就失败;传 force 才连里面一起删
+      delete: async (f: TFile, force?: boolean) => {
+        const err = failOn.delete?.(f.path); if (err) throw err;
+        if (!store.has(f.path) && folders.has(f.path)) {
+          const inside = (p: string) => p.startsWith(`${f.path}/`);
+          if (!force && ([...folders].some(inside) || [...store.keys()].some(inside))) throw new Error('Folder is not empty.');
+          for (const d of [...folders]) if (inside(d)) folders.delete(d);
+          for (const k of [...store.keys()]) if (inside(k)) store.delete(k);
+          folders.delete(f.path); return;
+        }
+        store.delete(f.path); emit('delete', f.path);
+      },
       // 与 Obsidian 的 vault.rename 一致:目标已存在时抛错;不更新链接
       rename: async (f: TFile, newPath: string) => {
         const err = failOn.rename?.(f.path); if (err) throw err;

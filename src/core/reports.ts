@@ -1,7 +1,7 @@
-import { parseFrontmatter, serializeFrontmatter, setFrontmatterKey, setNoteBody } from './frontmatter';
+import { parseFrontmatter, serializeFrontmatter, setFrontmatterKey, setNoteBody, type Frontmatter } from './frontmatter';
 import { listDeals, type Deal } from './deals';
 import { attributableEngagements, listEngagements, type Engagement } from './engagements';
-import { describeStageChange, isProtectedEvent, resolveStageChange, stageChangeEdits, stageEventFields, type NoteEdit, type StageChange, type StageChangeInput } from './stages';
+import { describeStageChange, isLockedEvent, isProtectedEvent, resolveStageChange, stageChangeEdits, stageEventFields, type NoteEdit, type StageChange, type StageChangeInput } from './stages';
 import { EV_MARK, firstDifference, groupByDeal, oneLine, parseBody, renderBody, sourcePointsTo } from './report-format';
 import { FOLDERS } from './paths';
 import { addDays, authorKey, isValidDate, mondayOf, reportPath } from './weeks';
@@ -22,6 +22,7 @@ export interface Row {
   dealId: string; type: EventType; text: string; day: string; engagementId?: string;
   /** 决策可附阶段变化(WEEK-05);必须指向一条跟进;只能加在新行上 */ stage?: StageChangeInput;
   eventId?: string; locked?: string;
+  /** 载入的记录确实记录过一次阶段变化或结局(isLockedEvent):算作这条跟进本周报里的那一次 */ stageEvent?: true;
 }
 /** 载入时的快照:周报与它的每篇事件笔记的路径与原文。保存时核对磁盘仍是这个样子,不拿旧快照覆盖别处的改动。 */
 export interface ReportSnapshot { path: string; author: string; week: string; text: string; events: Array<{ id: string; path: string; text: string }> }
@@ -96,7 +97,8 @@ export function validateRows(vault: VaultFiles, rows: readonly Row[], week: stri
   const engagements = listEngagements(vault);
   const days = isValidDate(week) ? new Set([0, 1, 2, 3, 4, 5, 6].map(k => addDays(week, k))) : new Set<string>();
   const changed = new Set<string>(); // 本份周报里已经有阶段变化的跟进:同一条跟进一份周报只能变一次
-  for (const o of originals?.values() ?? []) { const e = attrOf(o); if (o.locked && e !== null) changed.add(e); }
+  // 只有真的记录过阶段变化的旧记录才占用「本周报一次」;只是受保护(不可删改)的不算
+  for (const o of originals?.values() ?? []) { const e = attrOf(o); if (o.stageEvent && e !== null) changed.add(e); }
   return rows.map(r => {
     const orig = r.eventId ? originals?.get(r.eventId) : undefined;
     if (orig?.locked) return [];
@@ -199,12 +201,15 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
   if (path === null) return null;
   const text = vault.get(path)!;
   const bad = (m: string): ReportError => new ReportError('load-mismatch', `「${path}」${m}`);
+  // 两种换行混用的笔记,插件改它时会停下(与跟进笔记的口径一致);载入时就说清楚,而不是等到保存才报错
+  const mixed = (t: string): boolean => t.includes('\r\n') && /(^|[^\r])\n/.test(t);
+  if (mixed(text)) throw bad('里混用了两种换行符(Windows 与 Unix),插件不能在这里编辑它;请先在编辑器里统一换行,或直接在 Obsidian 里编辑。');
   const { data, body } = parseFrontmatter(text);
   if (data.type !== 'weekly' || data.week !== week || data.author !== author) throw bad('的属性(type、week、author)与这份周报对不上,插件不能在这里编辑它;请在 Obsidian 里检查。');
   const { ids, affairs } = parseBody(body);
   if (new Set(ids).size !== ids.length) throw bad(`里同一条记录出现了两次(${ids.find((x, i) => ids.indexOf(x) !== i)}),插件不能在这里编辑它。`);
 
-  const byId = new Map<string, Array<{ path: string; text: string; data: Record<string, unknown>; body: string }>>();
+  const byId = new Map<string, Array<{ path: string; text: string; data: Frontmatter; body: string }>>();
   const owned: string[] = [];
   for (const [p, c] of vault) {
     if (!p.startsWith(`${FOLDERS.events}/`) || !p.endsWith('.md')) continue;
@@ -224,6 +229,7 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
     if (list.length === 0) throw bad(`列出的记录 ${id} 找不到事件笔记,插件不能在这里编辑它。`);
     if (list.length > 1) throw bad(`列出的记录 ${id} 有 ${list.length} 篇事件笔记(${list.map(x => x.path).join('、')},可能是同步冲突的副本),插件不能在这里编辑它。`);
     const ev = list[0]!;
+    if (mixed(ev.text)) throw bad(`里的事件「${ev.path}」混用了两种换行符(Windows 与 Unix),插件不能在这里编辑这份周报;请先统一换行。`);
     if (!sourcePointsTo(ev.data.source, path) || ev.data.author !== author || ev.data.week !== week) throw bad(`列出的记录 ${id} 的事件笔记「${ev.path}」不属于这份周报(来源、作者或周不一致),插件不能在这里编辑它。`);
     const dealId = strOf(ev.data.deal_id);
     if (dealId === null || !deals.some(d => d.id === dealId)) throw bad(`里的事件「${ev.path}」指向的项目找不到,插件不能在这里编辑它。`);
@@ -234,7 +240,8 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
     if (mondayOf(day) !== week) throw bad(`里的事件「${ev.path}」的日期 ${day} 不在这一周。`);
     const eng = strOf(ev.data.engagement_id);
     const row: Row = { dealId, type, text: oneLine(ev.body), day, engagementId: eng ?? PROJECT_ONLY, eventId: id };
-    if (isProtectedEvent(ev.data as never)) row.locked = lockLabel(ev.data);
+    if (isProtectedEvent(ev.data)) row.locked = lockLabel(ev.data);
+    if (isLockedEvent(ev.data)) row.stageEvent = true;
     rows.push(row);
     events.push({ id, path: ev.path, text: ev.text });
   }
