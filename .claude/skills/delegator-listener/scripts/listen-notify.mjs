@@ -6,16 +6,16 @@
 import { spawn } from 'node:child_process';
 import {
   existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, unlinkSync, rmSync,
-  openSync, closeSync, statSync, linkSync,
+  openSync, closeSync, statSync, chmodSync, appendFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, dirname, isAbsolute, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { randomBytes } from 'node:crypto';
-import { makePoller, reportBaseline } from './poll.mjs';
+import { makePoller, reportBaseline, validCursor } from './poll.mjs';
 import { listTerminals, snapshotOf, identityProblem, checkIdentity, readScreen, classifyInput, sendLine, readStream } from './orca.mjs';
-import { tryLock, releaseLock, readOwner, ownerAlive, selfOwner, pidAlive, pidForeign } from './proc.mjs';
+import { tryLock, releaseLock, readOwner, ownerAlive, ownerStatus, selfOwner, pidAlive, pidStatus, createExclusive } from './proc.mjs';
 
 export const LISTEN_SCRIPT = fileURLToPath(import.meta.url);
 export const EVENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -45,7 +45,7 @@ const iso = () => new Date().toISOString();
 const log = (m) => console.error(`[listener ${iso()}] ${m}`);
 
 // ---------- 文件(全部原子写:临时文件 + rename;独占创建用 link)----------
-function atomicWrite(path, text) {
+export function atomicWrite(path, text) {
   const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
   writeFileSync(tmp, text, { mode: 0o600 });
   renameSync(tmp, path);
@@ -53,10 +53,25 @@ function atomicWrite(path, text) {
 const writeJson = (p, v) => atomicWrite(p, JSON.stringify(v, null, 2) + '\n');
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 const F = (dir, name) => join(dir, name);
-function createExclusive(path, text) {
-  const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
-  writeFileSync(tmp, text, { mode: 0o600 });
-  try { linkSync(tmp, path); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } finally { try { unlinkSync(tmp); } catch {} }
+// 被杀的写入者留下的临时文件(<name>.tmp-<pid>-<hex>):写它的进程已死才删
+const TEMP_NAME = /\.tmp-(\d+)-[0-9a-f]+$/;
+export function removeDeadTemps(dir) {
+  let names = []; try { names = readdirSync(dir); } catch {}
+  for (const n of names) {
+    const m = n.match(TEMP_NAME);
+    if (m && pidStatus(Number(m[1])) === 'dead') { try { unlinkSync(join(dir, n)); } catch {} }
+  }
+}
+
+// 收紧已存在的目录与文件(早先的版本或别的 umask 可能留下更宽的权限):目录 0700、文件 0600
+export function tighten(dir, { recurse = true } = {}) {
+  try { chmodSync(dir, 0o700); } catch {}
+  if (!recurse) return;
+  let ents = []; try { ents = readdirSync(dir, { withFileTypes: true }); } catch {}
+  for (const e of ents) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) tighten(p); else if (e.isFile()) { try { chmodSync(p, 0o600); } catch {} }
+  }
 }
 function appendAtomic(path, line) {
   let cur = ''; try { cur = readFileSync(path, 'utf8'); } catch {}
@@ -177,8 +192,9 @@ export function buildConfig(o) {
 export function registerEvent(opts, stateRoot = defaultStateRoot(), prebuilt = null) {
   const config = prebuilt ?? buildConfig(opts);
   mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
+  tighten(stateRoot, { recurse: false });
   const dir = join(stateRoot, config.event);
-  if (existsSync(dir)) return { dir, config: reuse(dir, config), created: false };
+  if (existsSync(dir)) { const have = reuse(dir, config); tighten(dir); return { dir, config: have, created: false }; }
 
   if (config.route === 'orca-terminal') {
     let terminals;
@@ -193,7 +209,7 @@ export function registerEvent(opts, stateRoot = defaultStateRoot(), prebuilt = n
   if (config.poll.kind === 'orca-idle') {
     let cur;
     try { cur = readStream(config.poll.watch).latestCursor; } catch (e) { bad(`读不到被观察的终端:${e.message}`); }
-    if (cur === null || cur === undefined || !Number.isFinite(Number(cur))) bad('被观察的终端没有可用的输出游标,不能用 orca-idle');
+    if (!validCursor(cur)) bad(`被观察的终端没有可用的输出游标(${JSON.stringify(cur ?? null)}),不能用 orca-idle`);
     config.poll_baseline = { cursor: String(cur) };
   }
   if (config.poll.kind === 'report') config.poll_baseline = reportBaseline(config.poll.report);
@@ -223,8 +239,8 @@ function reuse(dir, wanted) {
 export function workerOwner(dir) { return readOwner(F(dir, 'worker.lock')); }
 export function workerState(dir) {
   const owner = workerOwner(dir);
-  if (owner && ownerAlive(owner)) return 'alive';
-  if (owner && pidForeign(owner.pid)) return 'foreign';
+  const os = owner ? ownerStatus(owner) : 'dead';
+  if (os !== 'dead') return os; // 'alive' | 'foreign'
   try {
     const sp = readJson(F(dir, 'spawned.json'));
     if (Date.now() - Date.parse(sp.at) < WORKER_START_GRACE_MS && pidAlive(sp.pid)) return 'starting';
@@ -232,22 +248,30 @@ export function workerState(dir) {
   return 'dead';
 }
 
+// 拉起 worker。整个「检查 → spawn → 记下 spawned.json」在 spawn.lock 里做,并发的 start 只会真的拉起一个进程;
+// 拿不到 spawn.lock 说明别人正在拉起,当作已在运行。
 export function ensureWorker(dir) {
-  const ws = workerState(dir);
-  if (ws === 'alive' || ws === 'starting') return 'already-running';
+  const ws0 = workerState(dir);
+  if (ws0 === 'alive' || ws0 === 'starting' || ws0 === 'foreign') return 'already-running';
+  const lockPath = F(dir, 'spawn.lock');
+  const me = selfOwner('spawner');
+  if (tryLock(lockPath, me) !== 'acquired') return 'already-running';
   try {
+    const ws = workerState(dir);
+    if (ws === 'alive' || ws === 'starting' || ws === 'foreign') return 'already-running';
     const fd = openSync(F(dir, 'listener.log'), 'a', 0o600);
     const child = spawn(process.execPath, [LISTEN_SCRIPT, 'run', '--event-dir', dir], { detached: true, stdio: ['ignore', fd, fd], env: process.env });
     closeSync(fd);
     if (!child.pid) throw new Error('spawn returned no pid');
     child.unref();
-    writeJson(F(dir, 'spawned.json'), { pid: child.pid, at: iso() });
+    writeJson(F(dir, 'spawned.json'), { pid: child.pid, at: iso(), by: process.pid });
+    try { appendFileSync(F(dir, 'listener.log'), `[listener ${iso()}] spawned worker pid=${child.pid} by=${process.pid}\n`, { mode: 0o600 }); } catch {}
     return 'started';
   } catch (e) {
     setStatus(dir, 'launch-failed', { attention: true, reason: e.message });
     attention(dir, `launch-failed ${e.message}`);
     return 'launch-failed';
-  }
+  } finally { releaseLock(lockPath, me); }
 }
 
 export async function runWorker(dir) {
@@ -255,6 +279,8 @@ export async function runWorker(dir) {
   const owner = selfOwner('worker');
   if (tryLock(F(dir, 'worker.lock'), owner) !== 'acquired') { log('another worker holds the lock; exiting without side effects'); return 0; }
   log(`worker acquired pid=${process.pid}`);
+  tighten(dir);
+  removeDeadTemps(dir);
   try {
     const config = readJson(F(dir, 'config.json'));
     if (isUncertain(dir)) { setStatus(dir, 'delivery-uncertain', { attention: true, reason: 'send attempted earlier without a receipt; never replayed' }); return 0; }
@@ -341,6 +367,8 @@ export function renderNotification(dir, config, result) {
 }
 
 // ---------- orca-terminal 送达(实验性)----------
+// 刻意没有拆成小函数:「闸门读 → 独占写 send-attempt → 发送 → 送后核对身份 → 回执」这条单向的「可能已发送」顺序
+// 放在一个函数里从上读到下,审计时能逐行对照;拆开后每一步的前置条件要跨函数去找,更难审。
 async function deliverOrca(dir, config) {
   const st0 = readStatus(dir);
   if (st0?.state === 'delivered' || isUncertain(dir)) return;
@@ -505,7 +533,7 @@ export function eventLines(stateRoot, { all = false } = {}) {
     if (name.startsWith('.')) continue; // 暂存目录、归档
     const dir = join(stateRoot, name);
     try { if (!statSync(dir).isDirectory()) continue; } catch { continue; }
-    if (!all && (existsSync(F(dir, 'ack.json')) || existsSync(F(dir, 'cancel.json')))) continue;
+    if (!all && existsSync(F(dir, 'ack.json'))) continue;
     let config = null; try { config = readJson(F(dir, 'config.json')); } catch {}
     const st = readStatus(dir);
     if (!config || !st) { out.push({ level: 'attention', state: 'invalid', event: name, dir, reasons: [!config ? 'config.json unreadable' : 'status.json unreadable'] }); continue; }
@@ -517,8 +545,8 @@ export function eventLines(stateRoot, { all = false } = {}) {
     const workerNeeded = ACTIVE_STATES.has(state) && !(state === 'notification-ready' && config.route === 'exit-notify')
       && !(state === 'deferred-user-typing' && st.retrying === false);
     if (workerNeeded && ws !== 'alive' && ws !== 'starting') reasons.push(ws === 'foreign' ? 'worker-foreign' : 'worker-stopped');
-    if (config.route === 'exit-notify' && state !== 'delivered' && liveWaiters(dir) === 0) reasons.push('no-waiter');
-    const level = reasons.length ? 'attention' : (state === 'delivered' || state === 'ready') ? 'unacked' : 'pending';
+    if (config.route === 'exit-notify' && state !== 'delivered' && state !== 'cancelled' && liveWaiters(dir) === 0) reasons.push('no-waiter');
+    const level = reasons.length ? 'attention' : (state === 'delivered' || state === 'ready' || state === 'cancelled') ? 'unacked' : 'pending';
     out.push({ level, state, event: name, task: config.task, route: config.route, outcome: st.outcome, input: st.input, dir, reasons });
   }
   return out;
@@ -537,11 +565,17 @@ export function formatLine(l) {
 
 function ack(dir, note) {
   if (!existsSync(F(dir, 'config.json'))) bad(`没有这个事件:${dir}`);
-  if (!existsSync(F(dir, 'notification.txt'))) bad('通知还没写出,不能 ack(先等结果,或检查 status)');
+  if (!existsSync(F(dir, 'notification.txt')) && !existsSync(F(dir, 'cancel.json'))) bad('通知还没写出,不能 ack(先等结果,或检查 status)');
   writeJson(F(dir, 'ack.json'), { acked_at: iso(), note: note ?? null, state_at_ack: readStatus(dir)?.state ?? null });
 }
 
-// 只删「已 ack 或已取消、且超过 N 天」的事件目录,与超过一天的暂存目录;attention.log 只保留 N 天内的行
+// 只删超过 N 天的「已 ack」事件(按 ack 时间),和「已送达(有合法回执、没有不确定的发送)」的事件(按送达时间);
+// 取消了但没人 ack 的、不确定送达的、还在等的一律保留。另删超过一天的暂存目录;attention.log 只保留 N 天内的行。
+function closedAt(dir) {
+  try { const t = Date.parse(readJson(F(dir, 'ack.json')).acked_at); if (Number.isFinite(t)) return t; } catch {}
+  if (isUncertain(dir) || !validReceipt(dir) || readStatus(dir)?.state !== 'delivered') return null;
+  try { const r = readJson(F(dir, 'receipt.json')); const t = Date.parse(r.delivered_at ?? r.sent_at); return Number.isFinite(t) ? t : null; } catch { return null; }
+}
 export function prune(stateRoot, days, { dryRun = false } = {}) {
   const cutoff = Date.now() - days * 86400000;
   const removed = [];
@@ -555,12 +589,9 @@ export function prune(stateRoot, days, { dryRun = false } = {}) {
       continue;
     }
     if (name.startsWith('.')) continue;
-    let closedAt = null;
-    for (const [file, key] of [['ack.json', 'acked_at'], ['cancel.json', 'at']]) {
-      try { closedAt = Date.parse(readJson(F(dir, file))[key]); break; } catch {}
-    }
-    if (closedAt === null || !Number.isFinite(closedAt) || closedAt > cutoff) continue;
-    if (workerState(dir) === 'alive') continue;
+    const at = closedAt(dir);
+    if (at === null || at > cutoff) continue;
+    if (workerState(dir) !== 'dead') continue;
     removed.push(name);
     if (!dryRun) rmSync(dir, { recursive: true, force: true });
   }
@@ -611,7 +642,7 @@ const USAGE = `usage:
   listen-notify.mjs status [--all] [--json]  (exit 3 when any line needs attention)
   listen-notify.mjs ack --event <ID> [--note <text>]
   listen-notify.mjs cancel --event <ID> [--note <text>]     (only before any send attempt)
-  listen-notify.mjs prune --older-than <days> [--dry-run]    (removes acked/cancelled events older than that)
+  listen-notify.mjs prune --older-than <days> [--dry-run]    (removes acked, or delivered, events older than that; never cancelled-unacked or uncertain)
 exit: 0 ok | 2 usage / identity error | 3 status needs attention | 4 refused (delivery uncertain) | 5 waiter gave up / cancelled`;
 
 async function cmdWait(o, root) {

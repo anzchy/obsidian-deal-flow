@@ -72,9 +72,10 @@ export function sendLine(handle, text) {
 }
 
 // ---- Claude Code 输入框 ----
-// 只有**正向证据**才返回 'empty':
+// 只有**正向证据**才返回 'empty'(白名单,不是黑名单):
 //   1. 屏幕最后两条整行横线之间恰好一行,以 ❯ 开头且其后为空白;
-//   2. 下边框之后只有少量(≤ MAX_FOOTER_LINES)缩进的状态行,没有选项、光标、按键提示;
+//   2. 下边框之后的每一行都是认得的 Claude Code 状态行(STATUS_LINES),最多 MAX_FOOTER_LINES 行;
+//      任何认不出的行(授权提示、选项、换了措辞的对话框……)都让结果变成 'unknown';
 //   3. Orca 的草稿为空。
 // 认得出的选择对话框(已知页脚 + 光标)返回 'dialog';框里有字返回 'typing';其余一律 'unknown'(保持不发)。
 // Orca 的 --screen 是纯文本,分不出 Claude 灰色的建议文字:它算 typing(只会多等)。
@@ -82,8 +83,15 @@ export const MAX_FOOTER_LINES = 6;
 const RULE = /^─{20,}(?: .* ─)?$/;
 const DIALOG_FOOTER = /^Enter to (?:select|confirm) · (?:.* · )?Esc to cancel$/;
 const DIALOG_CURSOR = /^\s*❯\s+\S/;
-const SUSPICIOUS_FOOTER = /❯|^\s*\d+[.)]\s|\b(?:Esc|Enter|Tab)\b|\[[yYnN]\/[yYnN]\]|\?\s*$/;
+// 状态行的已知形状(取自本机 Claude Code 窗格):模型/目录行、上下文用量条、模式行、快捷键提示
+export const STATUS_LINES = [
+  /^ {1,4}\[[^\]\n]{1,40}\] │ \S.*$/,              //   [Opus 5.5] │ listener git:(feat/x)
+  /^ {1,4}Context [█░▓▒ ]{1,40} \d{1,3}%$/,          //   Context █░░░░░░░░░ 7%
+  /^ {1,4}⏵⏵ [a-z][^\n]*$/,                          //   ⏵⏵ auto mode on · 1 shell · esc to interrupt
+  /^ {1,4}\? for shortcuts$/,                        //   ? for shortcuts
+];
 const blank = (s) => !String(s).replace(/[\s ]/g, '');
+const isStatusLine = (l) => STATUS_LINES.some((re) => re.test(l));
 
 // 'empty' | 'typing' | 'dialog' | 'unknown'
 export function classifyInput(rawLines, draft = '') {
@@ -106,8 +114,8 @@ export function classifyInput(rawLines, draft = '') {
   if (box.length === 0 || !/^❯(?:[\s ]|$)/.test(box[0])) return 'unknown';
   if (!blank(box[0].slice(1)) || box.slice(1).some((l) => !blank(l))) return 'typing';
   if (box.length !== 1) return 'unknown';
-  const footer = lines.slice(bottom + 1, last + 1).filter((l) => !blank(l));
+  const footer = lines.slice(bottom + 1, last + 1).filter((l) => !blank(l)); // 空行无害
   if (footer.length > MAX_FOOTER_LINES) return 'unknown';
-  if (footer.some((l) => !/^\s/.test(l) || SUSPICIOUS_FOOTER.test(l))) return 'unknown';
+  if (!footer.every(isStatusLine)) return 'unknown';
   return 'empty';
 }

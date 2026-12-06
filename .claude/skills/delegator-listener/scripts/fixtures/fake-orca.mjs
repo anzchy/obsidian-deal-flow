@@ -10,6 +10,9 @@
 //   "failList": false, "failListTimes": 0,  // failListTimes>0:前 n 次 list 失败
 //   "failSend": false, "failSendIf": "子串",  // 文本含该子串的 send 失败
 //   "noCursor": false,                        // read 不给游标
+//   "cursorOverride": "-1",                   // read 返回这个(不合法的)游标
+//   "rejectSendIf": "子串",                   // 文本含该子串的 send 被 orca 明确拒绝({ok:false},退出 1),肯定没发
+//   "hangSendIf": "子串", "hangMs": 5000,     // 文本含该子串的 send 先记下(=已送到)再卡住,模拟 --wait-submit 超时
 //   "afterSend": { ...合并进状态的补丁,模拟发送后窗格变了 }
 // }
 // 每次 send 往 $FAKE_ORCA_STATE.sends.jsonl 追加一行 argv。
@@ -45,7 +48,7 @@ if (cmd === 'read') {
   }
   const lines = (state.streams || {})[handle] || [];
   const cursor = Number(opt('cursor') ?? Math.max(0, lines.length - 120));
-  const cur = state.noCursor ? null : String(lines.length);
+  const cur = state.noCursor ? null : 'cursorOverride' in state ? state.cursorOverride : String(lines.length);
   out({ terminal: { handle, status: 'running', tail: lines.slice(cursor), truncated: false, source: 'stream', nextCursor: cur, latestCursor: cur } });
 }
 if (cmd === 'wait') {
@@ -53,6 +56,12 @@ if (cmd === 'wait') {
 }
 if (cmd === 'send') {
   appendFileSync(`${statePath}.sends.jsonl`, JSON.stringify(argv) + '\n');
+  const text = argv.join(' ');
+  if (state.rejectSendIf && text.includes(state.rejectSendIf)) {
+    process.stdout.write(JSON.stringify({ ok: false, error: { code: 'terminal_not_writable', message: 'rejected (fake)' } }) + '\n');
+    process.exit(1);
+  }
+  if (state.hangSendIf && text.includes(state.hangSendIf)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.hangMs ?? 5000);
   if (state.failSend) { console.error('send failed'); process.exit(1); }
   if (state.failSendIf && argv.join(' ').includes(state.failSendIf)) { console.error('send failed (matched)'); process.exit(1); }
   if (state.afterSend) { const { afterSend, ...rest } = state; save({ ...rest, ...afterSend }); }

@@ -1,13 +1,19 @@
 // 读 Codex 的会话文件(~/.codex/sessions/**/rollout-*.jsonl)。只读。
 // parseRollout / verdictOf 原本在 codex-acceptance/scripts/run-acceptance.mjs,搬到这里供监听器复用;
 // run-acceptance.mjs 原样再导出它们。
-// 起点的认定:只认 **用户消息** 里完整的 `Run ID: <id>` 字段(前面是开头或空白,后面必须是空白或结尾);
+// 起点的认定:只认 **用户消息** 里完整的 `Run ID: <id>` 字段(前面是开头或空白;后面是空白、`|`、行尾,
+// 或「`.` 再接空白/行尾」——兼容旧提示词 `Run ID: acc-x. Read …`;`acc-1..z`、`acc-1.z` 都不算 acc-1)。
+// 给了 sinceMs 时,这条用户消息的 timestamp 必须不早于它(登记时刻),没有 timestamp 的不算。
 // 同一个 ID 在同一文件里出现多次,以最后一次为准(重发后取新一轮的结论)。
+// 结论归属(按本机真实会话文件确认过的字段):回合开始是 event_msg/task_started{turn_id};
+// 用户消息带 internal_chat_message_metadata_passthrough.turn_id;结束是 event_msg/task_complete{turn_id}
+// (或 turn_aborted/task_aborted)。只认 turn_id 与我们那条用户消息所在回合相同的结束事件;
+// 旧格式没有 turn_id 时退回「提示词之后的下一个结束事件」。
 import { readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-export const runIdField = (runId) => new RegExp(`(?:^|\\s)Run ID: ${esc(runId)}(?=\\s|$)`);
+export const runIdField = (runId) => new RegExp(`(?:^|\\s)Run ID: ${esc(runId)}(?=[\\s|]|\\.(?:\\s|$)|$)`);
 
 // 用户消息的文字(content 可以是字符串或 [{type,text}] 数组)
 export function userText(o) {
@@ -18,12 +24,19 @@ export function userText(o) {
   return null;
 }
 
+const turnOfItem = (p) => p?.internal_chat_message_metadata_passthrough?.turn_id ?? null;
+
 // 增量解析器:feed() 接收任意切开的文本,只处理完整的行
 export class RolloutTracker {
-  constructor(runId) {
+  constructor(runId, { sinceMs } = {}) {
     this.field = runId ? runIdField(runId) : null;
+    this.sinceMs = Number.isFinite(sinceMs) ? sinceMs : null;
     this.partial = '';
     this.promptSeen = !runId;
+    this.promptAt = null;      // 我们那条用户消息的 timestamp(ms)
+    this.currentTurn = null;   // 最近一个开始、还没结束的回合
+    this.ourTurn = null;       // 我们那条用户消息所在的回合
+    this.adoptNext = false;    // 提示词所在回合不明:认下一个开始的回合
     this.tools = 0;
     this.result = null; // { state: 'complete'|'aborted', message }
   }
@@ -33,16 +46,39 @@ export class RolloutTracker {
     for (const line of lines) this.line(line);
     return this;
   }
+  isOurPrompt(o) {
+    if (!this.field) return false;
+    const text = userText(o);
+    if (text === null || !this.field.test(text)) return false;
+    if (this.sinceMs === null) return true;
+    const ts = Date.parse(o.timestamp);
+    return Number.isFinite(ts) && ts >= this.sinceMs;
+  }
   line(line) {
     if (!line.trim()) return;
     let o; try { o = JSON.parse(line); } catch { return; }
-    const text = this.field ? userText(o) : null;
-    if (text !== null && this.field.test(text)) { this.promptSeen = true; this.tools = 0; this.result = null; return; }
-    if (!this.promptSeen || this.result) return;
     const p = o.payload || {};
+    const ev = o.type === 'event_msg' ? p.type : null;
+    if (ev === 'task_started') {
+      this.currentTurn = p.turn_id ?? null;
+      if (this.adoptNext && this.promptSeen && !this.result) { this.ourTurn = this.currentTurn; this.adoptNext = false; }
+      return;
+    }
+    if (this.isOurPrompt(o)) {
+      this.promptSeen = true; this.tools = 0; this.result = null;
+      this.promptAt = Number.isFinite(Date.parse(o.timestamp)) ? Date.parse(o.timestamp) : null;
+      this.ourTurn = turnOfItem(p) ?? this.currentTurn ?? null;
+      this.adoptNext = this.ourTurn === null;
+      return;
+    }
+    const ended = ev === 'task_complete' || ev === 'turn_aborted' || ev === 'task_aborted';
+    const tid = ended ? (p.turn_id ?? null) : turnOfItem(p);
+    const mine = !this.ourTurn || !tid || tid === this.ourTurn;
+    if (ended && (!tid || tid === this.currentTurn)) this.currentTurn = null;
+    if (!this.promptSeen || this.result || !mine) return;
     if (p.type === 'function_call' || p.type === 'custom_tool_call') this.tools++;
-    if (o.type === 'event_msg' && p.type === 'task_complete') this.result = { state: 'complete', message: p.last_agent_message || '' };
-    if (o.type === 'event_msg' && (p.type === 'turn_aborted' || p.type === 'task_aborted')) this.result = { state: 'aborted', message: '' };
+    if (ev === 'task_complete') this.result = { state: 'complete', message: p.last_agent_message || '' };
+    if (ev === 'turn_aborted' || ev === 'task_aborted') this.result = { state: 'aborted', message: '' };
   }
   state() {
     if (this.result) return { ...this.result, tools: this.tools };
@@ -80,7 +116,8 @@ export function readFrom(path, offset) {
   } finally { closeSync(fd); }
 }
 
-// 跟踪 sessionsDir 下登记后改过的所有会话文件,增量读;返回含本 Run ID 的候选里最新的一个
+// 跟踪 sessionsDir 下登记后改过的所有会话文件,增量读。候选 = 含本 Run ID 的用户消息、且其 timestamp 不早于登记;
+// 多个候选时取那条用户消息最新的一个(不看文件 mtime)。
 export class SessionLocator {
   constructor(sessionsDir, runId, sinceMs) {
     Object.assign(this, { sessionsDir, runId, sinceMs });
@@ -93,7 +130,7 @@ export class SessionLocator {
       if (st.mtimeMs < this.sinceMs - 5000) continue;
       seen.add(f);
       let e = this.files.get(f);
-      if (!e || st.size < e.offset) { e = { offset: 0, tracker: new RolloutTracker(this.runId), decoder: new TextDecoder('utf-8') }; this.files.set(f, e); }
+      if (!e || st.size < e.offset) { e = { offset: 0, tracker: new RolloutTracker(this.runId, { sinceMs: this.sinceMs }), decoder: new TextDecoder('utf-8') }; this.files.set(f, e); }
       if (st.size > e.offset) {
         const r = readFrom(f, e.offset);
         e.tracker.feed(e.decoder.decode(r.bytes, { stream: true }));
@@ -102,18 +139,16 @@ export class SessionLocator {
       e.mtimeMs = st.mtimeMs; e.size = st.size;
     }
     for (const f of [...this.files.keys()]) if (!seen.has(f)) this.files.delete(f);
+    const cands = [...this.files].filter(([, e]) => e.tracker.promptSeen && e.tracker.promptAt !== null);
     let best = null;
-    for (const [path, e] of this.files) {
-      if (!e.tracker.promptSeen) continue;
-      if (!best || e.mtimeMs > best.mtimeMs) best = { path, ...e };
-    }
-    return best ? { path: best.path, size: best.size, state: best.tracker.state(), candidates: [...this.files.values()].filter((e) => e.tracker.promptSeen).length } : null;
+    for (const [path, e] of cands) if (!best || e.tracker.promptAt > best.e.tracker.promptAt) best = { path, e };
+    if (!best) return null;
+    return { path: best.path, size: best.e.size, state: best.e.tracker.state(), candidates: cands.length,
+      prompt_at: new Date(best.e.tracker.promptAt).toISOString(), chosen_by: 'latest Run ID prompt not earlier than registration' };
   }
 }
 
-// 兼容旧调用:登记后改过、含本 Run ID 的最新会话文件;没有就 null
+// 登记后、含本 Run ID 提示词的最新会话文件;没有就 null
 export function findSession(dir, runId, sinceMs) {
   return new SessionLocator(dir, runId, sinceMs).scan()?.path ?? null;
 }
-// 旧名字留给测试:整词判断
-export const containsRunId = (text, runId) => runIdField(runId).test(text);

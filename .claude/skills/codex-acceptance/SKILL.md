@@ -31,14 +31,14 @@ description: Run a real-device acceptance test by driving a fixed Codex pane (Or
    | 3 | 结束但没有 verdict | 读报告,不算通过 |
    | 4 | 停滞(通常在等授权弹窗) | 让用户去窗格批准;监听器仍在等,批准后结果照样落盘,用 `wait` 取回,不必重跑 |
    | 5 | 被中断 | 询问用户 |
-   | 6 | 配置错误(窗格不存在、找不到会话、监听器登记失败) | 修配置再跑 |
+   | 6 | 配置错误(窗格不存在、找不到会话、监听器登记失败);或任务发送**没得到确认** | 看 stderr:写着「事件 <ID> 仍在等待,取回命令:…」时**不要重跑**——Codex 可能已经收到,照那条命令后台取回;其余情况修配置再跑 |
 5. **永远独立核对**:Codex 说 PASS 的关键步骤,你自己读文件确认(校验和、deal_id、文件数)。Codex 的报告是证据之一,不是唯一证据。
 
 ## 调用者被杀了怎么办
 脚本或调用它的会话(如 device-tester)被杀,worker 照样等,结果写进 `~/.deal-flow/listeners/<Run ID>/notification.txt`。调度者每轮跑 `listen-notify.mjs status`:看到 `attention … <Run ID> … why=no-waiter`,就后台跑 `listen-notify.mjs wait --event <Run ID>` 取回。**不要**因为等待者死了就重跑验收。
 
 ## 回传机制(为什么可靠)
-不抓终端屏幕。Codex 把每个 turn 写进 `~/.codex/sessions/**/rollout-*.jsonl`,turn 结束时写入 `event_msg/task_complete`,其 `last_agent_message` 就是最终报告。脚本给每次任务打唯一 `Run ID`,提示里写成 `Run ID: <ID> | …`;只认 Codex 用户消息里完整的这个字段(`acc-1` 不会匹配 `acc-10` 或 `acc-1.x`),同一 ID 重发取最后一轮;监听器 worker 据此在登记之后产生的新会话文件里定位本次运行,轮询到 `task_complete` 即写出结果,脚本读到后输出。`orca terminal wait --for tui-idle` 只作发送前的空闲提示,因为"空闲"也可能是在等授权。已用 `--session <rollout.jsonl>` 离线验证解析,并在真机上用一个只读任务端到端验证(`/clear` → 发送 → 拿到报告,退出码 0)。
+不抓终端屏幕。Codex 把每个 turn 写进 `~/.codex/sessions/**/rollout-*.jsonl`,turn 结束时写入 `event_msg/task_complete`,其 `last_agent_message` 就是最终报告。脚本给每次任务打唯一 `Run ID`,提示里写成 `Run ID: <ID> | …`;只认 Codex 用户消息里完整的这个字段(`acc-1` 不会匹配 `acc-10` 或 `acc-1.x`;旧格式 `Run ID: <ID>. Read …` 仍认得),且这条消息不早于登记;只取这条消息所在回合(`turn_id`)的 `task_complete`,同一 ID 重发取最后一轮;监听器 worker 据此在登记之后产生的新会话文件里定位本次运行,轮询到 `task_complete` 即写出结果,脚本读到后输出。`orca terminal wait --for tui-idle` 只作发送前的空闲提示,因为"空闲"也可能是在等授权。已用 `--session <rollout.jsonl>` 离线验证解析,并在真机上用一个只读任务端到端验证(`/clear` → 发送 → 拿到报告,退出码 0)。
 
 ## 已知限制
 - 只适用于 Orca 管理的 Codex 窗格(herdr 管不到 Orca 窗格;herdr 自己的窗格另有 `herdr agent wait`)。

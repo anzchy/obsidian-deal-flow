@@ -105,6 +105,11 @@ export function makeEnv(t) {
   return h;
 }
 
-export const userPrompt = (text) => ({ type: 'response_item', payload: { type: 'message', role: 'user', content: text } });
-export const taskComplete = (message) => ({ type: 'event_msg', payload: { type: 'task_complete', last_agent_message: message } });
+// 形状照本机真实的 Codex 会话文件(字段名核对过):每行有 timestamp;用户消息带 internal_chat_message_metadata_passthrough.turn_id;
+// 回合开始 event_msg/task_started{turn_id},结束 event_msg/task_complete{turn_id,last_agent_message}。
+export const userPrompt = (text, { at = Date.now(), turn } = {}) => ({ timestamp: new Date(at).toISOString(), type: 'response_item',
+  payload: { type: 'message', role: 'user', content: text, ...(turn ? { internal_chat_message_metadata_passthrough: { turn_id: turn } } : {}) } });
+export const taskStarted = (turn) => ({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'task_started', turn_id: turn } });
+export const taskComplete = (message, { turn } = {}) => ({ timestamp: new Date().toISOString(), type: 'event_msg',
+  payload: { type: 'task_complete', last_agent_message: message, ...(turn ? { turn_id: turn } : {}) } });
 export const toolCall = () => ({ type: 'response_item', payload: { type: 'function_call' } });

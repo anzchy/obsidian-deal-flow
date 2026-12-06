@@ -76,8 +76,11 @@ function rolloutPoller(poll, { createdMs, now = Date.now }) {
 //  - 必须有 marker 和登记时取得的有效游标(登记时检查);
 //  - marker 必须作为**独立的一行**出现在登记之后的新输出里;工具输出/引用的回显(以 ⎿ 或 > 开头的行)不算;
 //  - 之后连续 IDLE_READS_REQUIRED 次 tui-idle,且这期间没有新的输出;
-//  - 游标倒退(终端重启/输出被重置)时不完成,报 interim。
+//  - 游标倒退(终端重启/输出被重置)时不完成,报 interim;游标不合法报 cursor-invalid;输出被截断报 output-truncated。
 // 它分不清「最终回报」与「正好打印了同一行」:完成结果标为 auxiliary,通知里写「需要检查」。
+// 游标必须是非负整数(字符串或数字);空白、负数、小数都不算
+export const validCursor = (c) => /^\d+$/.test(String(c ?? '').trim()) && String(c).trim() === String(c);
+
 export function idlePoller(poll, { baseline, deps = orca }) {
   let cursor = baseline?.cursor;
   let seen = [], ready = false, idle = 0;
@@ -88,11 +91,16 @@ export function idlePoller(poll, { baseline, deps = orca }) {
       let r;
       try { r = deps.readStream(poll.watch, cursor); } catch { idle = 0; return { done: false, interim: 'terminal-unreadable' }; }
       if (r.nextCursor !== null && r.nextCursor !== undefined) {
-        if (Number(r.nextCursor) < Number(cursor)) { idle = 0; ready = false; cursor = r.nextCursor; return { done: false, interim: 'cursor-reset' }; }
-        cursor = r.nextCursor;
+        if (!validCursor(r.nextCursor)) { idle = 0; return { done: false, interim: 'cursor-invalid' }; }
+        if (Number(r.nextCursor) < Number(cursor)) { idle = 0; ready = false; cursor = String(r.nextCursor); return { done: false, interim: 'cursor-reset' }; }
+        cursor = String(r.nextCursor);
       }
+      // 输出被截断:中间有行丢了,「这期间没有新输出」无从确认——空闲重新计数,并报出来
+      const truncated = !!r.truncated;
+      if (truncated) idle = 0;
       if (r.lines.length) { idle = 0; seen = seen.concat(r.lines).slice(-SEEN_LINES_KEPT); }
       if (!ready && r.lines.some(isMarker)) ready = true;
+      if (truncated) return { done: false, interim: 'output-truncated' };
       if (!ready) return { done: false };
       if (r.lines.length) return { done: false };
       idle = deps.waitIdle(poll.watch) ? idle + 1 : 0;

@@ -7,21 +7,49 @@ import { parseRollout, runIdField, findSession, SessionLocator, RolloutTracker }
 import { classifyInput, checkIdentity, identityProblem } from './orca.mjs';
 import { reportState, reportBaseline, makePoller, idlePoller } from './poll.mjs';
 import { renderNotification, NOTIFICATION_MAX_CHARS } from './listen-notify.mjs';
-import { makeEnv, RULE, claudeScreen, userPrompt, taskComplete, toolCall } from './fixtures/harness.mjs';
+import { makeEnv, RULE, claudeScreen, userPrompt, taskComplete, taskStarted, toolCall } from './fixtures/harness.mjs';
 
 const J = (o) => JSON.stringify(o);
 const assistant = (t) => ({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: t }] } });
 
 // ---------- Run ID ----------
-test('Run ID 只认完整字段:「Run ID: <id>」后面必须是空白或结尾', () => {
+test('Run ID 只认完整字段:后面是空白、|、行尾,或「. 再接空白/行尾」(旧提示词);acc-1..z、acc-1.z 不算 acc-1', () => {
   const f = runIdField('acc-1');
   assert.equal(f.test('Run ID: acc-1 | Read the file'), true);
+  assert.equal(f.test('Run ID: acc-1|Read'), true);
   assert.equal(f.test('Run ID: acc-1'), true);
+  assert.equal(f.test('Run ID: acc-1. Read /tmp/x.md in full'), true, '旧提示词格式');
+  assert.equal(f.test('Run ID: acc-1.'), true);
   assert.equal(f.test('Run ID: acc-10 | x'), false);
-  assert.equal(f.test('Run ID: acc-1.'), false);
   assert.equal(f.test('Run ID: acc-1..z'), false);
+  assert.equal(f.test('Run ID: acc-1.z'), false);
+  assert.equal(f.test('Run ID: acc-1-b | x'), false);
   assert.equal(f.test('只提到 acc-1 但没有字段'), false);
   assert.equal(f.test('xRun ID: acc-1 y'), false);
+});
+
+test('旧提示词原样(Run ID: acc-xxx. Read …):能定位并取到结论', () => {
+  const old = 'Run ID: acc-mq2x9k-ab12. Read the file /tmp/demo/T99-spec.md in full and execute it exactly as written. End with ALL PASS or HAS FAILURES.';
+  const t = [J(userPrompt(old)), J(toolCall()), J(taskComplete('旧格式的报告(虚构)\nALL PASS'))].join('\n');
+  assert.equal(parseRollout(t, 'acc-mq2x9k-ab12').message, '旧格式的报告(虚构)\nALL PASS');
+  assert.equal(parseRollout(t, 'acc-mq2x9k-ab1').state, 'waiting-prompt', '前缀不算');
+});
+
+test('结论归属:只认我们那条用户消息所在回合(turn_id)的 task_complete;别的回合的 ALL PASS 不算', () => {
+  const ours = [J(taskStarted('turn-ours')), J(userPrompt('Run ID: acc-1 | go', { turn: 'turn-ours' }))];
+  const other = J(taskComplete('别的回合\nALL PASS', { turn: 'turn-other' }));
+  assert.equal(parseRollout([...ours, other].join('\n'), 'acc-1').state, 'running');
+  const done = [...ours, other, J(taskComplete('本回合\nHAS FAILURES', { turn: 'turn-ours' }))];
+  assert.equal(parseRollout(done.join('\n'), 'acc-1').message, '本回合\nHAS FAILURES');
+  // 用户消息没带 turn_id:取它之前开始的回合
+  const noMeta = [J(taskStarted('t1')), J(userPrompt('Run ID: acc-1 | go')), J(taskComplete('别的\nALL PASS', { turn: 't9' }))];
+  assert.equal(parseRollout(noMeta.join('\n'), 'acc-1').state, 'running');
+  assert.equal(parseRollout([...noMeta, J(taskComplete('t1 的\nALL PASS', { turn: 't1' }))].join('\n'), 'acc-1').message, 't1 的\nALL PASS');
+  // 之前的回合已结束、提示词之后才开始新回合:认那个新回合
+  const later = [J(taskStarted('t0')), J(taskComplete('t0\nALL PASS', { turn: 't0' })), J(userPrompt('Run ID: acc-1 | go')), J(taskStarted('t2')),
+    J(taskComplete('t7\nALL PASS', { turn: 't7' }))];
+  assert.equal(parseRollout(later.join('\n'), 'acc-1').state, 'running');
+  assert.equal(parseRollout([...later, J(taskComplete('t2 的\nHAS FAILURES', { turn: 't2' }))].join('\n'), 'acc-1').message, 't2 的\nHAS FAILURES');
 });
 
 test('只有用户消息里的 Run ID 才是起点;助手消息里提到不算', () => {
@@ -47,21 +75,29 @@ test('增量解析:任意切开喂入,结果与整段解析相同', () => {
   assert.deepEqual(tr.state(), parseRollout(text, 'acc-9'));
 });
 
-test('会话定位:不只读前 400KB;多个候选取登记后最新的;只认登记后改过的文件', (t) => {
+test('会话定位:不只读前 400KB;候选必须有登记后的 Run ID 用户消息;多个候选按那条消息的时间取最新,不看 mtime', (t) => {
   const h = makeEnv(t);
+  const since = Date.now() - 2000;
   const filler = Array.from({ length: 3000 }, (_, i) => J(assistant(`填充 ${i} ${'x'.repeat(200)}`)));
-  const big = h.writeRollout('big', [...filler.map((l) => JSON.parse(l)), userPrompt('Run ID: acc-7 | go')]);
-  const past = (Date.now() - 3600_000) / 1000;
-  const old = h.writeRollout('old', [userPrompt('Run ID: acc-7 | go')]);
-  utimesSync(old, past, past);
-  assert.equal(findSession(h.sessions, 'acc-7', Date.now() - 1000), big);
-  const newer = h.writeRollout('newer', [userPrompt('Run ID: acc-7 | go')]);
-  const later = (Date.now() + 5000) / 1000;
-  utimesSync(newer, later, later);
-  const loc = new SessionLocator(h.sessions, 'acc-7', Date.now() - 1000);
+  const big = h.writeRollout('big', [...filler.map((l) => JSON.parse(l)), userPrompt('Run ID: acc-7 | go', { at: since + 100 })]);
+  // 旧文件:Run ID 消息早于登记,但文件刚被改过(mtime 新)——不是候选
+  const old = h.writeRollout('old', [userPrompt('Run ID: acc-7 | go', { at: since - 3600_000 }), taskComplete('旧的\nALL PASS')]);
+  assert.equal(findSession(h.sessions, 'acc-7', since), big);
+  // 提示词更晚、但文件 mtime 更早的候选胜出
+  const newer = h.writeRollout('newer', [userPrompt('Run ID: acc-7 | go', { at: since + 900 })]);
+  const earlier = (since - 1000) / 1000;
+  utimesSync(newer, earlier, earlier);
+  appendFileSync(big, J(toolCall()) + '\n');
+  const loc = new SessionLocator(h.sessions, 'acc-7', since);
   const s = loc.scan();
   assert.equal(s.path, newer);
-  assert.equal(s.candidates, 2);
+  assert.equal(s.candidates, 2, '旧文件不算候选');
+  assert.equal(s.prompt_at, new Date(since + 900).toISOString());
+  utimesSync(old, Date.now() / 1000, Date.now() / 1000);
+  assert.equal(new SessionLocator(h.sessions, 'acc-7', since).scan().candidates, 2);
+  // 没有 timestamp 的提示词不算
+  const noTs = h.writeRollout('nots', [{ type: 'response_item', payload: { type: 'message', role: 'user', content: 'Run ID: acc-8 | go' } }]);
+  assert.equal(findSession(h.sessions, 'acc-8', since), null, noTs);
 });
 
 test('会话定位是增量的:同一文件追加后能看到完成;--no-clear 时旧会话里早先的别的回合不算', (t) => {
@@ -87,7 +123,7 @@ test('输入框:空、正在输入、续行、对话框、读不懂、Orca 草�
   assert.equal(classifyInput(lines('只有普通输出\n没有输入框')), 'unknown');
   assert.equal(classifyInput([]), 'unknown');
   const top = `${'─'.repeat(40)} implementor ─`;
-  assert.equal(classifyInput(lines([top, '❯ ', RULE, '  状态行'].join('\n'))), 'empty', '上边框可以带标签');
+  assert.equal(classifyInput(lines([top, '❯ ', RULE, '  ? for shortcuts'].join('\n'))), 'empty', '上边框可以带标签');
   const dialog = ['⏺ 问题(虚构)', RULE, ' 选一个颜色', '❯ 1. 红', '  2. 蓝', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'].join('\n');
   assert.equal(classifyInput(lines(dialog)), 'dialog');
   assert.equal(classifyInput(lines(claudeScreen('❯ ')), '草稿'), 'typing', 'Orca 草稿非空也算在输入');
@@ -102,11 +138,28 @@ test('输入框:没有正向证据就是 unknown——旧的空框下面压着�
   assert.equal(classifyInput(lines(promptBelow)), 'unknown', '下边框之后有不缩进的提问');
   const twoBlankLines = [RULE, '❯ ', '   ', RULE, '  状态'].join('\n');
   assert.equal(classifyInput(lines(twoBlankLines)), 'unknown', '空框应恰好一行');
-  const tooLong = [RULE, '❯ ', RULE, ...Array.from({ length: 8 }, (_, i) => `  状态 ${i}`)].join('\n');
+  const tooLong = [RULE, '❯ ', RULE, ...Array.from({ length: 8 }, () => '  ⏵⏵ auto mode on')].join('\n');
   assert.equal(classifyInput(lines(tooLong)), 'unknown', '下边框之后行数过多');
   const real = ['✳ Hyperspacing… (2m 44s · ↓ 3.2k tokens)', `${'─'.repeat(120)} implementor ─`, '❯', '─'.repeat(130),
     '  [Opus 5.5] │ listener git:(feat/delegator-listener)', '  Context █░░░░░░░░░ 7%', '  ⏵⏵ auto mode on · 1 shell · esc to interrupt · ← 11 agents · ↓ to manage'];
   assert.equal(classifyInput(real), 'empty', '本机 Claude Code 窗格的真实取样');
+});
+
+test('输入框白名单:下边框之后只允许认得的 Claude 状态行;旧空框 + 缩进的授权页脚(换措辞)一律 unknown', () => {
+  const box = (footer) => [RULE, '❯ ', RULE, ...footer];
+  for (const footer of [
+    ['  Permission required', '  Allow once', '  Dismiss'],
+    ['  需要授权:允许 Codex 运行命令', '  允许一次', '  关闭'],
+    ['  [Opus] │ demo', '  Approve this action', '  Deny'],
+    ['  ⏵⏵ auto mode on', '  Waiting for approval'],
+    ['  Context █░░░ 7%', '  Context window almost full: compact now'],
+  ]) assert.equal(classifyInput(box(footer)), 'unknown', footer.join(' / '));
+  for (const footer of [
+    [],
+    ['  [Opus] │ demo-wt', '  ⏵⏵ auto mode on'],
+    ['  [Sonnet 5.5] │ m1-taxonomy git:(m1-taxonomy)', '  Context ███████░░░ 66%', '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 11 agents · PR #2'],
+    ['  ? for shortcuts'],
+  ]) assert.equal(classifyInput(box(footer)), 'empty', footer.join(' / '));
 });
 
 // ---------- 身份 ----------
@@ -189,7 +242,7 @@ function fakeIdle(script) {
   return {
     calls,
     deps: {
-      readStream: () => { const s = script[Math.min(i, script.length - 1)]; i++; cur = s.cursor ?? cur + s.lines.length; return { lines: s.lines, nextCursor: String(cur) }; },
+      readStream: () => { const s = script[Math.min(i, script.length - 1)]; i++; cur = s.cursor ?? cur + s.lines.length; return { lines: s.lines, nextCursor: 'raw' in s ? s.raw : String(cur), truncated: !!s.truncated }; },
       waitIdle: () => { calls.idle++; return script[Math.min(i - 1, script.length - 1)].idle; },
     },
   };
@@ -235,4 +288,20 @@ test('orca-idle:游标倒退(终端重启)报 interim,之前的标记作废', ()
   p.step();
   assert.equal(p.step().interim, 'cursor-reset');
   assert.equal(runSteps(p, 5).r.done, false);
+});
+
+test('orca-idle:游标空白/负数/非整数报 cursor-invalid 且不完成;输出被截断(truncated)报 output-truncated 并重新计空闲', () => {
+  for (const raw of ['', '  ', '-1', '3.5', 'abc']) {
+    const f = fakeIdle([{ lines: [M], idle: true, raw }, { lines: [], idle: true, raw }]);
+    const p = idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: f.deps });
+    assert.equal(p.step().interim, 'cursor-invalid', JSON.stringify(raw));
+    assert.equal(runSteps(p, 6).r.done, false, JSON.stringify(raw));
+  }
+  const g = fakeIdle([{ lines: [M], idle: true }, { lines: [], idle: true }, { lines: [], idle: true, truncated: true }, { lines: [], idle: true }, { lines: [], idle: true }]);
+  const q = idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: g.deps });
+  assert.equal(q.step().done, false);
+  assert.equal(q.step().done, false, '一次空闲');
+  assert.equal(q.step().interim, 'output-truncated');
+  assert.equal(q.step().done, false, '截断之后空闲重新计数');
+  assert.equal(q.step().done, true);
 });

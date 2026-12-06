@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 process.env.ACCEPTANCE_TEST_IMPORT = "1";
-const { parseRollout, verdictOf, tickDecision } = await import("./run-acceptance.mjs");
+const { parseRollout, verdictOf, tickDecision, sendFailureKind, sendOutputProblem } = await import("./run-acceptance.mjs");
 const L = (o) => JSON.stringify(o);
-const user = (t) => L({ type: "response_item", payload: { type: "message", role: "user", content: t } });
+const user = (t) => L({ timestamp: new Date().toISOString(), type: "response_item", payload: { type: "message", role: "user", content: t } });
 const done = (m) => L({ type: "event_msg", payload: { type: "task_complete", last_agent_message: m } });
 test("ignores a task_complete from before our prompt", () => {
   const t = [user("old"), done("OLD"), user("Run ID: acc-1"), L({ type: "response_item", payload: { type: "function_call" } })].join("\n");
@@ -33,12 +33,13 @@ const PANE = "term_codex-demo";
 const T = { timeout: 30000 };
 const prompt = (id) => `Run ID: ${id} | Read the file`;
 
-function acceptance(t, runId, extra = [], orcaPatch = {}) {
+function acceptance(t, runId, extra = [], orcaPatch = {}, before = null) {
   const h = makeEnv(t);
   const pane = { handle: PANE, tabId: "tab-c", leafId: "leaf-c", incarnationId: "inc-c", worktreePath: h.dir, connected: true, writable: true, title: "Codex 电脑使用测试(虚构)" };
   h.setOrca({ terminals: [h.terminal, pane], screens: {}, idle: { [PANE]: true }, ...orcaPatch });
   const spec = pj(h.dir, "t97-spec.md");
   wf(spec, "# 虚构的验收清单\n最后一行写 ALL PASS 或 HAS FAILURES\n");
+  if (before) before(h);
   const args = ["--spec", spec, "--pane", PANE, "--run-id", runId, "--sessions-dir", h.sessions, "--state-root", h.root, "--poll-s", "0.05", ...extra];
   if (!extra.includes("--with-clear")) args.splice(4, 0, "--no-clear"); else args.splice(args.indexOf("--with-clear"), 1);
   const child = h.spawnNode(RUN, args, { ACCEPTANCE_TEST_IMPORT: "" });
@@ -164,18 +165,84 @@ test("通知路线参数不合法、或 orca-terminal 没加 --notify-experiment
   }
 });
 
-test("/clear 发送失败:退出 6,还没登记,不留 worker", T, async (t) => {
-  const { h, child } = acceptance(t, "acc-t97q", ["--with-clear"], { failSendIf: "/clear" });
+test("顺序:登记不了(同一 ID 已用于别的任务)时什么也不发,连 /clear 也不发", T, async (t) => {
+  const { h, child } = acceptance(t, "acc-t97o", ["--with-clear"], {}, (h) => {
+    const pre = h.cli(["start", "--event", "acc-t97o", "--task", "别的任务(虚构)", "--route", "none", "--poll", "report", "--report", pj(h.dir, "x.md"), "--max-minutes", "1"]);
+    assert.equal(pre.code, 0, pre.err);
+  });
   const { code } = await child.done;
   assert.equal(code, 6, child.errText);
-  assert.equal(ex(h.eventDir("acc-t97q")), false);
+  assert.match(child.errText, /registration failed/);
+  assert.equal(h.sends().length, 0, "没有任何 send(包括 /clear)");
 });
 
-test("任务发送失败:退出 6,监听事件被取消,worker 停下,status 不再列出", T, async (t) => {
-  const { h, child } = acceptance(t, "acc-t97e", [], { failSendIf: "Run ID:" });
+test("/clear 被明确拒绝:登记之后才发 /clear;失败则取消事件、退出 6,任务没发", T, async (t) => {
+  const { h, child } = acceptance(t, "acc-t97q", ["--with-clear"], { rejectSendIf: "/clear" });
+  const { code } = await child.done;
+  assert.equal(code, 6, child.errText);
+  assert.equal(h.has("acc-t97q", "config.json"), true, "/clear 之前已经登记");
+  assert.equal(h.has("acc-t97q", "cancel.json"), true);
+  assert.equal(h.sends().some((a) => a.join(" ").includes("Run ID:")), false);
+});
+
+test("发送失败分类:明确拒绝才算没发;超时、信号、读不懂的输出都算不知道", () => {
+  assert.equal(sendFailureKind({ status: 1, stdout: JSON.stringify({ ok: false, error: { code: "x" } }) }), "rejected");
+  assert.equal(sendFailureKind({ code: "ENOENT" }), "rejected");
+  assert.equal(sendFailureKind({ code: "ETIMEDOUT", signal: "SIGTERM", status: null, stdout: "" }), "unknown");
+  assert.equal(sendFailureKind({ signal: "SIGKILL", status: null }), "unknown");
+  assert.equal(sendFailureKind({ status: 1, stdout: "garbage", stderr: "send failed" }), "unknown");
+  assert.equal(sendFailureKind({ status: 1, stdout: JSON.stringify({ ok: true }) }), "unknown");
+  assert.equal(sendOutputProblem(JSON.stringify({ ok: true, result: {} })), null);
+  assert.equal(sendOutputProblem(JSON.stringify({ ok: false })), "rejected");
+  assert.equal(sendOutputProblem("not json"), "unknown");
+});
+
+test("任务被 orca 明确拒绝:退出 6,监听事件被取消,worker 停下", T, async (t) => {
+  const { h, child } = acceptance(t, "acc-t97e", [], { rejectSendIf: "Run ID:" });
   const { code } = await child.done;
   assert.equal(code, 6, child.errText);
   assert.equal(h.has("acc-t97e", "cancel.json"), true);
   await until(() => h.status("acc-t97e").state === "cancelled", 8000, "cancelled");
-  assert.doesNotMatch(h.cli(["status"]).out, /acc-t97e/);
+  assert.match(h.cli(["status"]).out, /^unacked cancelled acc-t97e/m);
+});
+
+test("任务发送超时(--wait-submit 等不到,但 Codex 其实收到了):不取消;退出 6 并给出取回命令;之后结果照样落盘并能取回", T, async (t) => {
+  const { h, child } = acceptance(t, "acc-t97h", ["--send-timeout-s", "1"], { hangSendIf: "Run ID:", hangMs: 4000 });
+  const { code } = await child.done;
+  assert.equal(code, 6, child.errText);
+  assert.match(child.errText, /事件 acc-t97h 仍在等待,取回命令:node .*listen-notify\.mjs wait --event acc-t97h/);
+  assert.equal(h.has("acc-t97h", "cancel.json"), false, "没有取消");
+  assert.equal(h.sends().some((a) => a.join(" ").includes("Run ID: acc-t97h |")), true, "提示词其实已经送到");
+  h.writeRollout("t97h", [userPrompt(prompt("acc-t97h")), toolCall(), taskComplete("超时之后跑完了(虚构)\nALL PASS")]);
+  await until(() => h.has("acc-t97h", "notification.txt"), 10000, "notification");
+  const w = h.cli(["wait", "--event", "acc-t97h"]);
+  assert.equal(w.code, 0, w.err);
+  assert.match(w.out, /ALL PASS/);
+  assert.equal(h.status("acc-t97h").state, "delivered");
+});
+
+test("监听器总时限先到、一直没找到会话:退出 6(与原版一致),不是 2", T, async (t) => {
+  const { child, promptSent } = acceptance(t, "acc-t97d", ["--listen-max-min", "0.01", "--locate-s", "600"]);
+  await promptSent();
+  const { code } = await child.done;
+  assert.equal(code, 6, child.errText);
+  assert.match(child.outText + child.errText, /could not find a Codex session/);
+});
+
+test("stdout 被提前关掉:不以 0 退出,不写送达回执;完整报告在 result.md 与事件目录里,wait 仍能取回", T, async (t) => {
+  const { h, spec, child, promptSent } = acceptance(t, "acc-t97p2");
+  child.stdout.destroy();
+  await promptSent();
+  const body = "| 步骤 | 结果 |\n" + "证据(虚构)".repeat(20000) + "\nALL PASS";
+  h.writeRollout("t97p2", [userPrompt(prompt("acc-t97p2")), taskComplete(body)]);
+  const { code } = await child.done;
+  assert.notEqual(code, 0, child.errText);
+  assert.match(child.errText, /NOT marked delivered/);
+  assert.equal(rf(spec.replace(/\.md$/, ".result.md"), "utf8"), body + "\n");
+  assert.equal(h.json("acc-t97p2", "poll-result.json").message, body);
+  assert.equal(h.has("acc-t97p2", "receipt.json"), false);
+  assert.notEqual(h.status("acc-t97p2").state, "delivered");
+  const w = h.cli(["wait", "--event", "acc-t97p2"]);
+  assert.equal(w.code, 0, w.err);
+  assert.match(w.out, /ALL PASS/);
 });
