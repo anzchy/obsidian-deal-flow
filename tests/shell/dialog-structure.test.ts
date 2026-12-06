@@ -86,7 +86,7 @@ describe('accessibility hooks', () => {
     const { contentEl } = m as unknown as Opened;
     const row = contentEl.find('div', 'deal-flow-row')!;
     const names = row.all().filter(c => ['select', 'input', 'button'].includes(c.tag)).map(c => c.attrs['aria-label']);
-    expect(names).toEqual(['按名字或别名筛选公司', '公司', '删除这一行', '类型', '内容', '日期']);
+    expect(names).toEqual(['按名字或别名筛选公司', '公司', '上移这一行', '下移这一行', '在下方插入一行', '删除这一行', '类型', '内容', '日期']);
   });
   it('announces errors as alerts and the preview as a polite status', async () => {
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',
