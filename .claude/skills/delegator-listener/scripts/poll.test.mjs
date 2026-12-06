@@ -1,33 +1,81 @@
-// 完成信号与输入框判断的单元测试(纯函数 + 临时文件)。数据全部虚构。
+// 完成信号、Run ID、输入框判断的单元测试(纯函数 + 临时文件 + 注入的假依赖)。数据全部虚构。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, utimesSync } from 'node:fs';
+import { writeFileSync, appendFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseRollout, containsRunId, findSession } from './rollout.mjs';
-import { classifyInput } from './orca.mjs';
-import { reportState, makePoller } from './poll.mjs';
-import { makeEnv, RULE, claudeScreen, userPrompt, taskComplete } from './fixtures/harness.mjs';
+import { parseRollout, runIdField, findSession, SessionLocator, RolloutTracker } from './rollout.mjs';
+import { classifyInput, checkIdentity, identityProblem } from './orca.mjs';
+import { reportState, reportBaseline, makePoller, idlePoller } from './poll.mjs';
+import { renderNotification, NOTIFICATION_MAX_CHARS } from './listen-notify.mjs';
+import { makeEnv, RULE, claudeScreen, userPrompt, taskComplete, toolCall } from './fixtures/harness.mjs';
 
-test('Run ID 按整词匹配:acc-1 不匹配 acc-10 的会话', () => {
-  assert.equal(containsRunId('Run ID: acc-1. Read the file', 'acc-1'), true);
-  assert.equal(containsRunId('Run ID: acc-10. Read the file', 'acc-1'), false);
-  assert.equal(containsRunId('Run ID: acc-1x.', 'acc-1'), false);
-  const t = [JSON.stringify(userPrompt('Run ID: acc-10.')), JSON.stringify(taskComplete('别人的报告\nALL PASS'))].join('\n');
+const J = (o) => JSON.stringify(o);
+const assistant = (t) => ({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: t }] } });
+
+// ---------- Run ID ----------
+test('Run ID 只认完整字段:「Run ID: <id>」后面必须是空白或结尾', () => {
+  const f = runIdField('acc-1');
+  assert.equal(f.test('Run ID: acc-1 | Read the file'), true);
+  assert.equal(f.test('Run ID: acc-1'), true);
+  assert.equal(f.test('Run ID: acc-10 | x'), false);
+  assert.equal(f.test('Run ID: acc-1.'), false);
+  assert.equal(f.test('Run ID: acc-1..z'), false);
+  assert.equal(f.test('只提到 acc-1 但没有字段'), false);
+  assert.equal(f.test('xRun ID: acc-1 y'), false);
+});
+
+test('只有用户消息里的 Run ID 才是起点;助手消息里提到不算', () => {
+  const t = [J(assistant('Run ID: acc-1 我记住了')), J(taskComplete('不是我们的\nALL PASS'))].join('\n');
   assert.equal(parseRollout(t, 'acc-1').state, 'waiting-prompt');
+  const arr = { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Run ID: acc-1 | go' }] } };
+  assert.equal(parseRollout([J(arr), J(taskComplete('R\nALL PASS'))].join('\n'), 'acc-1').message, 'R\nALL PASS');
 });
 
-test('findSession 只认登记之后改过、含本 Run ID 的会话文件', (t) => {
+test('同一个 Run ID 重发:以最后一轮为准', () => {
+  const first = [J(userPrompt('Run ID: acc-1 | go')), J(taskComplete('旧一轮\nHAS FAILURES'))];
+  assert.equal(parseRollout(first.join('\n'), 'acc-1').message, '旧一轮\nHAS FAILURES');
+  const again = [...first, J(userPrompt('Run ID: acc-1 | go')), J(toolCall())];
+  assert.equal(parseRollout(again.join('\n'), 'acc-1').state, 'running');
+  const done = [...again, J(taskComplete('新一轮\nALL PASS'))];
+  assert.equal(parseRollout(done.join('\n'), 'acc-1').message, '新一轮\nALL PASS');
+});
+
+test('增量解析:任意切开喂入,结果与整段解析相同', () => {
+  const text = [J(userPrompt('Run ID: acc-9 | go')), J(toolCall()), J(taskComplete('报告\nALL PASS'))].join('\n') + '\n';
+  const tr = new RolloutTracker('acc-9');
+  for (let i = 0; i < text.length; i += 7) tr.feed(text.slice(i, i + 7));
+  assert.deepEqual(tr.state(), parseRollout(text, 'acc-9'));
+});
+
+test('会话定位:不只读前 400KB;多个候选取登记后最新的;只认登记后改过的文件', (t) => {
   const h = makeEnv(t);
-  const old = h.writeRollout('old', [userPrompt('Run ID: acc-7.'), taskComplete('旧的\nALL PASS')]);
+  const filler = Array.from({ length: 3000 }, (_, i) => J(assistant(`填充 ${i} ${'x'.repeat(200)}`)));
+  const big = h.writeRollout('big', [...filler.map((l) => JSON.parse(l)), userPrompt('Run ID: acc-7 | go')]);
   const past = (Date.now() - 3600_000) / 1000;
+  const old = h.writeRollout('old', [userPrompt('Run ID: acc-7 | go')]);
   utimesSync(old, past, past);
-  assert.equal(findSession(h.sessions, 'acc-7', Date.now()), null);
-  const other = h.writeRollout('other', [userPrompt('Run ID: acc-70.')]);
-  assert.equal(findSession(h.sessions, 'acc-7', Date.now() - 1000), null, `不应匹配 ${other}`);
-  const mine = h.writeRollout('mine', [userPrompt('Run ID: acc-7.')]);
-  assert.equal(findSession(h.sessions, 'acc-7', Date.now() - 1000), mine);
+  assert.equal(findSession(h.sessions, 'acc-7', Date.now() - 1000), big);
+  const newer = h.writeRollout('newer', [userPrompt('Run ID: acc-7 | go')]);
+  const later = (Date.now() + 5000) / 1000;
+  utimesSync(newer, later, later);
+  const loc = new SessionLocator(h.sessions, 'acc-7', Date.now() - 1000);
+  const s = loc.scan();
+  assert.equal(s.path, newer);
+  assert.equal(s.candidates, 2);
 });
 
+test('会话定位是增量的:同一文件追加后能看到完成;--no-clear 时旧会话里早先的别的回合不算', (t) => {
+  const h = makeEnv(t);
+  const f = h.writeRollout('shared', [userPrompt('Run ID: acc-old | go'), taskComplete('上一次的\nALL PASS')]);
+  const loc = new SessionLocator(h.sessions, 'acc-new', Date.now() - 1000);
+  assert.equal(loc.scan(), null);
+  appendFileSync(f, J(userPrompt('Run ID: acc-new | go')) + '\n');
+  assert.equal(loc.scan().state.state, 'running');
+  appendFileSync(f, J(taskComplete('这一次的\nHAS FAILURES')) + '\n');
+  assert.equal(loc.scan().state.message, '这一次的\nHAS FAILURES');
+});
+
+// ---------- 输入框 ----------
 test('输入框:空、正在输入、续行、对话框、读不懂、Orca 草稿', () => {
   const lines = (s) => s.split('\n');
   assert.equal(classifyInput(lines(claudeScreen('❯ '))), 'empty');
@@ -46,7 +94,40 @@ test('输入框:空、正在输入、续行、对话框、读不懂、Orca 草�
   assert.equal(classifyInput(lines(claudeScreen('❯ ')), '  '), 'empty');
 });
 
-test('报告:恰有一行 Report-Task 且整行 ID 相等、新鲜、内容稳定才算', (t) => {
+test('输入框:没有正向证据就是 unknown——旧的空框下面压着换了措辞的授权对话框', () => {
+  const lines = (s) => s.split('\n');
+  const oldBoxThenDialog = [RULE, '❯ ', RULE, '  [Opus] │ demo', '', ' Allow Codex to run `rm -rf build`?', '❯ 1. Yes', '  2. No', 'Press Enter to approve · Esc to deny'].join('\n');
+  assert.equal(classifyInput(lines(oldBoxThenDialog)), 'unknown');
+  const promptBelow = [RULE, '❯ ', RULE, '  [Opus] │ demo', 'Do you want to proceed? [y/N]'].join('\n');
+  assert.equal(classifyInput(lines(promptBelow)), 'unknown', '下边框之后有不缩进的提问');
+  const twoBlankLines = [RULE, '❯ ', '   ', RULE, '  状态'].join('\n');
+  assert.equal(classifyInput(lines(twoBlankLines)), 'unknown', '空框应恰好一行');
+  const tooLong = [RULE, '❯ ', RULE, ...Array.from({ length: 8 }, (_, i) => `  状态 ${i}`)].join('\n');
+  assert.equal(classifyInput(lines(tooLong)), 'unknown', '下边框之后行数过多');
+  const real = ['✳ Hyperspacing… (2m 44s · ↓ 3.2k tokens)', `${'─'.repeat(120)} implementor ─`, '❯', '─'.repeat(130),
+    '  [Opus 5.5] │ listener git:(feat/delegator-listener)', '  Context █░░░░░░░░░ 7%', '  ⏵⏵ auto mode on · 1 shell · esc to interrupt · ← 11 agents · ↓ to manage'];
+  assert.equal(classifyInput(real), 'empty', '本机 Claude Code 窗格的真实取样');
+});
+
+// ---------- 身份 ----------
+test('身份检查 fail-closed:字段不全、connected/writable 不为 true、leafId 变了都不通过', () => {
+  const t = { handle: 'term_a', tabId: 't', leafId: 'l', incarnationId: 'i', worktreePath: '/w', connected: true, writable: true };
+  const snap = { handle: 'term_a', tabId: 't', leafId: 'l', incarnationId: 'i', worktreePath: '/w' };
+  const dest = { terminal: 'term_a', cwd: '/w' };
+  assert.equal(checkIdentity([t], dest, snap).ok, true);
+  assert.equal(checkIdentity([{ ...t, connected: false }], dest, snap).ok, false);
+  assert.equal(checkIdentity([{ ...t, connected: undefined }], dest, snap).ok, false);
+  assert.equal(checkIdentity([{ ...t, writable: false }], dest, snap).ok, false);
+  assert.equal(checkIdentity([{ ...t, leafId: 'l2' }], dest, snap).ok, false);
+  const { incarnationId, ...noInc } = t;
+  assert.match(identityProblem(noInc), /incarnationId/);
+  assert.equal(checkIdentity([noInc], dest, snap).ok, false);
+  const { leafId, ...snapNoLeaf } = snap;
+  assert.equal(checkIdentity([t], dest, snapNoLeaf).ok, false, '登记时的快照不全也不发');
+});
+
+// ---------- 报告 ----------
+test('报告:整份报告恰有一行 Report-Task 且整行 ID 相等、内容相对登记时有变化才算', (t) => {
   const h = makeEnv(t);
   const p = join(h.dir, 'report.md');
   const since = Date.now() - 1000;
@@ -55,6 +136,8 @@ test('报告:恰有一行 Report-Task 且整行 ID 相等、新鲜、内容稳�
   assert.equal(reportState(p, 'issue7-r1', since).state, 'no-marker', '前缀相同的别的回合不算');
   writeFileSync(p, 'Report-Task: issue7-r1\n结论\nReport-Task: issue7-r1\n');
   assert.equal(reportState(p, 'issue7-r1', since).state, 'duplicate');
+  writeFileSync(p, 'Report-Task: issue7-r1\n结论\nReport-Task: issue7-r2\n');
+  assert.equal(reportState(p, 'issue7-r1', since).state, 'duplicate', '一行本任务 + 一行别的任务也不行');
   writeFileSync(p, '结论(虚构)\nReport-Task: issue7-r1\n');
   assert.equal(reportState(p, 'issue7-r1', since).state, 'ok');
   const past = (since - 60_000) / 1000;
@@ -62,15 +145,94 @@ test('报告:恰有一行 Report-Task 且整行 ID 相等、新鲜、内容稳�
   assert.equal(reportState(p, 'issue7-r1', since).state, 'stale', '登记之前就写好的报告是过期的');
 });
 
-test('report 轮询器:第一次看到合格报告不完成,内容不变的下一次才完成', (t) => {
+test('报告:旧报告被 touch 不算新;1 秒精度的 mtime 落在登记的同一秒里不误判', (t) => {
+  const h = makeEnv(t);
+  const p = join(h.dir, 'report.md');
+  writeFileSync(p, '旧结论\nReport-Task: issue7-r1\n');
+  const base = reportBaseline(p);
+  const since = Date.now();
+  const now = Date.now() / 1000 + 1;
+  utimesSync(p, now, now);
+  assert.equal(reportState(p, 'issue7-r1', since, base).state, 'stale');
+  writeFileSync(p, '新结论\nReport-Task: issue7-r1\n');
+  const sameSecond = Math.floor(since / 1000);
+  utimesSync(p, sameSecond, sameSecond);
+  assert.equal(reportState(p, 'issue7-r1', since, base).state, 'ok');
+});
+
+test('report 轮询器:第一次看到合格报告不完成,内容不变的下一次才完成;返回完整报告', (t) => {
   const h = makeEnv(t);
   const p = join(h.dir, 'report.md');
   const poller = makePoller({ kind: 'report', report: p, task: 'issue7-r1' }, { createdMs: Date.now() - 1000 });
   assert.equal(poller.step().done, false);
-  writeFileSync(p, '结论(虚构)\nReport-Task: issue7-r1\n');
+  const long = 'x'.repeat(50000) + '\nReport-Task: issue7-r1\n';
+  writeFileSync(p, long);
   assert.equal(poller.step().done, false);
   const r = poller.step();
   assert.equal(r.done, true);
-  assert.equal(r.result.outcome, 'complete');
-  assert.match(r.result.message, /Report-Task: issue7-r1/);
+  assert.equal(r.result.message, long, '不截断');
+});
+
+test('通知:长报告只在通知里截断展示', () => {
+  const msg = 'y'.repeat(50000) + '\nALL PASS';
+  const n = renderNotification('/tmp/ev', { event: 'ev', task: 't', route: 'none' }, { outcome: 'complete', verdict: 'ALL PASS', message: msg, finished_at: 'x' });
+  assert.ok(n.length < msg.length);
+  assert.match(n, new RegExp(`前 ${NOTIFICATION_MAX_CHARS} 字符`));
+  assert.match(n, /Verdict: ALL PASS/);
+});
+
+// ---------- orca-idle ----------
+function fakeIdle(script) {
+  // script:每一步 { lines: [...], idle: bool, cursor? }
+  let i = 0, cur = 10;
+  const calls = { idle: 0 };
+  return {
+    calls,
+    deps: {
+      readStream: () => { const s = script[Math.min(i, script.length - 1)]; i++; cur = s.cursor ?? cur + s.lines.length; return { lines: s.lines, nextCursor: String(cur) }; },
+      waitIdle: () => { calls.idle++; return script[Math.min(i - 1, script.length - 1)].idle; },
+    },
+  };
+}
+const M = 'Report-Task: impl-r1';
+const runSteps = (p, n) => { let r; for (let k = 0; k < n; k++) { r = p.step(); if (r.done) return { r, k }; } return { r, k: n }; };
+
+test('orca-idle:标记出现后要连续两次空闲才完成,一次不够', () => {
+  const f = fakeIdle([{ lines: ['做完了', M], idle: true }, { lines: [], idle: true }, { lines: [], idle: true }, { lines: [], idle: true }]);
+  const p = idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: f.deps });
+  assert.equal(p.step().done, false, '刚看到标记那一步不算');
+  assert.equal(p.step().done, false, '一次空闲不够');
+  const r = p.step();
+  assert.equal(r.done, true);
+  assert.equal(r.result.auxiliary, true);
+});
+
+test('orca-idle:空闲/不空闲翻转会重新计数;空闲之间有新输出也重新计数', () => {
+  const f = fakeIdle([{ lines: [M], idle: true }, { lines: [], idle: true }, { lines: [], idle: false }, { lines: [], idle: true },
+    { lines: ['又输出了一行'], idle: true }, { lines: [], idle: true }, { lines: [], idle: true }]);
+  const p = idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: f.deps });
+  const { r, k } = runSteps(p, 10);
+  assert.equal(r.done, true);
+  assert.equal(k, 6, '只有最后两次连续空闲才完成');
+});
+
+test('orca-idle:等授权(空闲但没有标记)永不完成;工具输出里回显的标记不算', () => {
+  const f = fakeIdle([{ lines: ['Allow command? [y/N]'], idle: true }, { lines: [], idle: true }]);
+  const p = idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: f.deps });
+  assert.equal(runSteps(p, 8).r.done, false);
+  const g = fakeIdle([{ lines: [`  ⎿  ${M}`, `> ${M}`, `     ${M}`, `\t${M}`], idle: true }, { lines: [], idle: true }]);
+  const q = idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: g.deps });
+  assert.equal(runSteps(q, 8).r.done, false, '工具输出的续行(缩进 5 格)也不算');
+  for (const line of [`⏺ ${M}`, `  ${M}`, M]) {
+    const ok = fakeIdle([{ lines: [line], idle: true }, { lines: [], idle: true }]);
+    assert.equal(runSteps(idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: ok.deps }), 5).r.done, true, line);
+  }
+});
+
+test('orca-idle:游标倒退(终端重启)报 interim,之前的标记作废', () => {
+  const f = fakeIdle([{ lines: [M], idle: true }, { lines: [], idle: true, cursor: 2 }, { lines: [], idle: true }, { lines: [], idle: true }]);
+  const p = idlePoller({ watch: 'term_x', marker: M }, { baseline: { cursor: '10' }, deps: f.deps });
+  p.step();
+  assert.equal(p.step().interim, 'cursor-reset');
+  assert.equal(runSteps(p, 5).r.done, false);
 });

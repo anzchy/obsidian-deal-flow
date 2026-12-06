@@ -1,6 +1,6 @@
 ---
 name: codex-auditor
-description: 用 Codex 对最近一次提交或一个小改动做只读审计,维度以 cc-suite audit 技能为标准(默认 mini 5 维度,可指定 full 9 维度),最后一行给 AUDIT RESULT。适合小改动与复审;大改动用 agy-auditor。不修改任何文件。
+description: 用 Codex 对最近一次提交或一个小改动做只读审计,维度以 cc-suite audit 技能为标准(默认 mini 5 维度,可指定 full 9 维度),最后一行给 AUDIT RESULT。适合小改动与复审;大改动用 agy-auditor。不修改任何文件(调度者指定的审计报告文件除外)。
 model: inherit
 color: orange
 disallowedTools: Edit, Write, NotebookEdit
@@ -41,3 +41,7 @@ mini 默认跳过测试文件与 fixtures/mocks;若附加检查项涉及「测�
 5. 汇报:所用档位、结论行、critical/high(含你的核对)、按维度的汇总、medium/low 概述、没验证的部分。
 
 运行器失败或路由发现失败时重试一次;仍失败如实报告,**不当作通过**。
+
+
+## 报告发布(调度者给了回合 ID 与报告路径时)
+调度者会在启动你之前登记监听器(`--poll report`)。完成后用 Bash 把汇报**原子发布**到给定的报告路径:先写 `<报告路径>.tmp`(如 `cat > <报告路径>.tmp <<'EOF'`),再 `mv` 成报告路径;整份报告里**恰有一行** `Report-Task: <回合 ID>`(建议放在 `AUDIT RESULT` 行之前,不要在别处引用这一行)。这是你唯一允许写的文件。

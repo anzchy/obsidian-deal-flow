@@ -6,7 +6,10 @@
 //   "drafts":   { "<handle>": "Orca 自己的草稿" },
 //   "streams":  { "<handle>": ["累计输出的行", ...] },    // read --cursor
 //   "idle":     { "<handle>": true },                      // wait --for tui-idle
-//   "failList": false, "failSend": false,
+//   "screenQueue": { "<handle>": ["先返回这一屏", "再返回这一屏"] },  // 有就先用(每次读弹出一个)
+//   "failList": false, "failListTimes": 0,  // failListTimes>0:前 n 次 list 失败
+//   "failSend": false, "failSendIf": "子串",  // 文本含该子串的 send 失败
+//   "noCursor": false,                        // read 不给游标
 //   "afterSend": { ...合并进状态的补丁,模拟发送后窗格变了 }
 // }
 // 每次 send 往 $FAKE_ORCA_STATE.sends.jsonl 追加一行 argv。
@@ -26,12 +29,15 @@ const handle = opt('terminal');
 
 if (cmd === 'list') {
   if (state.failList) { console.error('list failed'); process.exit(1); }
+  if (state.failListTimes > 0) { save({ ...state, failListTimes: state.failListTimes - 1 }); console.error('list failed (transient)'); process.exit(1); }
   out({ terminals: state.terminals || [], totalCount: (state.terminals || []).length, truncated: false });
 }
 if (cmd === 'read') {
   if (!(state.terminals || []).some((t) => t.handle === handle)) { console.error('no such terminal'); process.exit(1); }
   if (argv.includes('--screen')) {
-    const text = (state.screens || {})[handle] ?? '';
+    const queue = (state.screenQueue || {})[handle];
+    let text = (state.screens || {})[handle] ?? '';
+    if (Array.isArray(queue) && queue.length) { text = queue[0]; save({ ...state, screenQueue: { ...state.screenQueue, [handle]: queue.slice(1) } }); }
     const terminal = { handle, status: 'running', tail: text.split('\n'), truncated: false, source: 'screen' };
     const draft = (state.drafts || {})[handle];
     if (draft !== undefined) terminal.draft = draft;
@@ -39,8 +45,8 @@ if (cmd === 'read') {
   }
   const lines = (state.streams || {})[handle] || [];
   const cursor = Number(opt('cursor') ?? Math.max(0, lines.length - 120));
-  out({ terminal: { handle, status: 'running', tail: lines.slice(cursor), truncated: false, source: 'stream',
-    nextCursor: String(lines.length), latestCursor: String(lines.length) } });
+  const cur = state.noCursor ? null : String(lines.length);
+  out({ terminal: { handle, status: 'running', tail: lines.slice(cursor), truncated: false, source: 'stream', nextCursor: cur, latestCursor: cur } });
 }
 if (cmd === 'wait') {
   process.exit((state.idle || {})[handle] ? 0 : 1);
@@ -48,6 +54,7 @@ if (cmd === 'wait') {
 if (cmd === 'send') {
   appendFileSync(`${statePath}.sends.jsonl`, JSON.stringify(argv) + '\n');
   if (state.failSend) { console.error('send failed'); process.exit(1); }
+  if (state.failSendIf && argv.join(' ').includes(state.failSendIf)) { console.error('send failed (matched)'); process.exit(1); }
   if (state.afterSend) { const { afterSend, ...rest } = state; save({ ...rest, ...afterSend }); }
   out({ handle, accepted: true });
 }

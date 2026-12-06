@@ -50,6 +50,9 @@ export function makeEnv(t) {
     json: (ev, name) => JSON.parse(readFileSync(join(root, ev, name), 'utf8')),
     text: (ev, name) => readFileSync(join(root, ev, name), 'utf8'),
     status: (ev) => h.json(ev, 'status.json'),
+    workerPid: (ev) => { try { return JSON.parse(readFileSync(join(root, ev, 'worker.lock'), 'utf8')).pid; } catch { return null; } },
+    waiterFiles: (ev) => { try { return readdirSync(join(root, ev, 'waiters')).filter((n) => n.endsWith('.json')).length; } catch { return 0; } },
+    logCount: (ev, re) => { try { return (readFileSync(join(root, ev, 'listener.log'), 'utf8').match(re) || []).length; } catch { return 0; } },
     // 同步跑一次 CLI
     cli(args, extraEnv = {}) {
       const r = spawnSync(process.execPath, [LISTEN, ...args, '--state-root', root], { env: { ...env, ...extraEnv }, encoding: 'utf8', timeout: 20000 });
@@ -59,6 +62,7 @@ export function makeEnv(t) {
     spawnCli(args) {
       const c = spawn(process.execPath, [LISTEN, ...args, '--state-root', root], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
       c.outText = ''; c.errText = '';
+      c.stdout.setEncoding('utf8'); c.stderr.setEncoding('utf8');
       c.stdout.on('data', (d) => { c.outText += d; });
       c.stderr.on('data', (d) => { c.errText += d; });
       c.done = new Promise((r) => c.on('exit', (code, sig) => r({ code, sig })));
@@ -68,6 +72,7 @@ export function makeEnv(t) {
     spawnNode(script, args, extraEnv = {}) {
       const c = spawn(process.execPath, [script, ...args], { env: { ...env, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
       c.outText = ''; c.errText = '';
+      c.stdout.setEncoding('utf8'); c.stderr.setEncoding('utf8');
       c.stdout.on('data', (d) => { c.outText += d; });
       c.stderr.on('data', (d) => { c.errText += d; });
       c.done = new Promise((r) => c.on('exit', (code, sig) => r({ code, sig })));
@@ -90,8 +95,9 @@ export function makeEnv(t) {
     for (const c of children) { try { process.kill(-c.pid, 'SIGKILL'); } catch {} }
     if (existsSync(root)) {
       for (const ev of readdirSync(root)) {
-        const p = join(root, ev, 'worker.pid');
-        if (existsSync(p)) { try { process.kill(Number(readFileSync(p, 'utf8')), 'SIGKILL'); } catch {} }
+        for (const [f, k] of [['worker.lock', 'pid'], ['spawned.json', 'pid']]) {
+          try { const pid = JSON.parse(readFileSync(join(root, ev, f), 'utf8'))[k]; if (pid !== process.pid) process.kill(pid, 'SIGKILL'); } catch {}
+        }
       }
     }
     rmSync(dir, { recursive: true, force: true });

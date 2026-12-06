@@ -18,7 +18,7 @@ ALL PASS
 ```
 
 规则:
-- `结果` 只有 `complete` 才写「已完成」;`timeout`、`aborted` 一律写「需要检查」。任何情况下都不写「通过」「已验收」。
-- 报告正文最多 20000 字符,超出截断并注明;完整内容看「来源」。
+- `结果` 只有 `complete` 才写「已完成」;`timeout`、`aborted`、以及 orca-idle 的辅助信号一律写「需要检查」。任何情况下都不写「通过」「已验收」。
+- 报告正文在通知里最多显示 20000 字符,超出截断并注明;**完整报告**在 `poll-result.json` 的 `message`(verdict 也是在完整报告上算的)。
 - orca-terminal 路线在输入框被保持过时,末尾追加一行 `Send held <n>s while the destination input box was not empty.`
-- 往窗格发的只有一行令牌 `: DEAL_FLOW_LISTENER_EVENT_<event>`(在 shell 里 `:` 是空操作);完整内容只在这个文件里。
+- (orca-terminal,实验性)往窗格发的只有一行令牌 `: DEAL_FLOW_LISTENER_EVENT_<event>`(在 shell 里 `:` 是空操作);完整内容只在这个文件里。

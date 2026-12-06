@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 process.env.ACCEPTANCE_TEST_IMPORT = "1";
-const { parseRollout, verdictOf } = await import("./run-acceptance.mjs");
+const { parseRollout, verdictOf, tickDecision } = await import("./run-acceptance.mjs");
 const L = (o) => JSON.stringify(o);
 const user = (t) => L({ type: "response_item", payload: { type: "message", role: "user", content: t } });
 const done = (m) => L({ type: "event_msg", payload: { type: "task_complete", last_agent_message: m } });
@@ -24,31 +24,33 @@ test("verdict only counts as the last line", () => {
 });
 
 // ---- 与监听器联动(假 orca + 假 Codex 会话文件;数据虚构)----
-import { writeFileSync as wf, readFileSync as rf, existsSync as ex } from "node:fs";
+import { writeFileSync as wf, readFileSync as rf, existsSync as ex, appendFileSync as af, utimesSync as ut } from "node:fs";
 import { join as pj, dirname as dn } from "node:path";
 import { fileURLToPath as f2p } from "node:url";
 import { makeEnv, killGroup, until, userPrompt, taskComplete, toolCall } from "../../delegator-listener/scripts/fixtures/harness.mjs";
 const RUN = pj(dn(f2p(import.meta.url)), "run-acceptance.mjs");
 const PANE = "term_codex-demo";
+const T = { timeout: 30000 };
+const prompt = (id) => `Run ID: ${id} | Read the file`;
 
-function acceptance(t, runId, extra = []) {
+function acceptance(t, runId, extra = [], orcaPatch = {}) {
   const h = makeEnv(t);
   const pane = { handle: PANE, tabId: "tab-c", leafId: "leaf-c", incarnationId: "inc-c", worktreePath: h.dir, connected: true, writable: true, title: "Codex 电脑使用测试(虚构)" };
-  h.setOrca({ terminals: [h.terminal, pane], screens: {}, idle: { [PANE]: true } });
+  h.setOrca({ terminals: [h.terminal, pane], screens: {}, idle: { [PANE]: true }, ...orcaPatch });
   const spec = pj(h.dir, "t97-spec.md");
   wf(spec, "# 虚构的验收清单\n最后一行写 ALL PASS 或 HAS FAILURES\n");
-  const env = { ACCEPTANCE_TEST_IMPORT: "" };
-  const child = h.spawnNode(RUN, ["--spec", spec, "--pane", PANE, "--no-clear", "--run-id", runId, "--sessions-dir", h.sessions,
-    "--state-root", h.root, "--poll-s", "0.05", ...extra], env);
-  const promptSent = () => until(() => h.sends().some((a) => a.join(" ").includes(`Run ID: ${runId}.`)), 8000, "prompt sent");
+  const args = ["--spec", spec, "--pane", PANE, "--run-id", runId, "--sessions-dir", h.sessions, "--state-root", h.root, "--poll-s", "0.05", ...extra];
+  if (!extra.includes("--with-clear")) args.splice(4, 0, "--no-clear"); else args.splice(args.indexOf("--with-clear"), 1);
+  const child = h.spawnNode(RUN, args, { ACCEPTANCE_TEST_IMPORT: "" });
+  const promptSent = () => until(() => h.sends().some((a) => a.join(" ").includes(`Run ID: ${runId} |`)), 8000, "prompt sent");
   return { h, spec, child, promptSent };
 }
 
-test("验收通过:退出码 0,报告进 stdout 与 result.md;事件 ID = Run ID,通知落盘并标为已送达", { timeout: 20000 }, async (t) => {
+test("验收通过:退出码 0,报告进 stdout 与 result.md;事件 ID = Run ID,通知落盘并标为已送达", T, async (t) => {
   const { h, spec, child, promptSent } = acceptance(t, "acc-t97a");
   await promptSent();
-  assert.equal(h.has("acc-t97a", "config.json"), true, "发送后已登记监听事件");
-  h.writeRollout("t97a", [userPrompt("Run ID: acc-t97a. Read the file"), toolCall(), taskComplete("| S1 | PASS |\nALL PASS")]);
+  assert.equal(h.has("acc-t97a", "config.json"), true, "发送前已登记监听事件");
+  h.writeRollout("t97a", [userPrompt(prompt("acc-t97a")), toolCall(), taskComplete("| S1 | PASS |\nALL PASS")]);
   const { code } = await child.done;
   assert.equal(code, 0, child.errText);
   assert.match(child.outText, /ALL PASS/);
@@ -57,7 +59,22 @@ test("验收通过:退出码 0,报告进 stdout 与 result.md;事件 ID = Run ID
   assert.match(h.text("acc-t97a", "notification.txt"), /ALL PASS/);
 });
 
-test("退出码语义不变:HAS FAILURES → 1,无 verdict → 3,中断 → 5", { timeout: 20000 }, async (t) => {
+test("长报告(50000 字符,结论在末行):退出码仍是 0/1,result.md 与 stdout 是完整报告", T, async (t) => {
+  for (const [id, last, want] of [["acc-long-p", "ALL PASS", 0], ["acc-long-f", "HAS FAILURES", 1]]) {
+    const { h, spec, child, promptSent } = acceptance(t, id);
+    await promptSent();
+    const body = "| 步骤 | 结果 |\n" + "很长的证据(虚构)".repeat(6000) + `\n${last}`;
+    assert.ok(body.length > 50000);
+    h.writeRollout(id, [userPrompt(prompt(id)), taskComplete(body)]);
+    const { code } = await child.done;
+    assert.equal(code, want, child.errText);
+    assert.equal(rf(spec.replace(/\.md$/, ".result.md"), "utf8"), body + "\n");
+    assert.equal(child.outText, body + "\n");
+    assert.equal(h.json(id, "poll-result.json").message, body);
+  }
+});
+
+test("退出码语义不变:HAS FAILURES → 1,无 verdict → 3,中断 → 5", T, async (t) => {
   for (const [id, lines, want] of [
     ["acc-t97f", [taskComplete("S1 FAIL\nHAS FAILURES")], 1],
     ["acc-t97n", [taskComplete("说完了但没有结论")], 3],
@@ -65,18 +82,28 @@ test("退出码语义不变:HAS FAILURES → 1,无 verdict → 3,中断 → 5", 
   ]) {
     const { h, child, promptSent } = acceptance(t, id);
     await promptSent();
-    h.writeRollout(id, [userPrompt(`Run ID: ${id}.`), ...lines]);
+    h.writeRollout(id, [userPrompt(prompt(id)), ...lines]);
     const { code } = await child.done;
     assert.equal(code, want, `${id}: ${child.errText}`);
   }
 });
 
-test("事故回放:调用验收脚本的会话被杀,Codex 之后出 ALL PASS,结果仍写进事件目录,wait 能取回", { timeout: 20000 }, async (t) => {
+test("--no-clear:同一个会话文件里早先的别的回合不算,取本回合的结论", T, async (t) => {
+  const { h, child, promptSent } = acceptance(t, "acc-t97c");
+  const f = h.writeRollout("shared", [userPrompt(prompt("acc-earlier")), taskComplete("上一次\nHAS FAILURES")]);
+  await promptSent();
+  af(f, [userPrompt(prompt("acc-t97c")), taskComplete("这一次\nALL PASS")].map((o) => JSON.stringify(o)).join("\n") + "\n");
+  const { code } = await child.done;
+  assert.equal(code, 0, child.errText);
+  assert.match(child.outText, /这一次/);
+});
+
+test("事故回放:调用验收脚本的会话(整个进程组)被杀,Codex 之后出 ALL PASS,结果仍写进事件目录,wait 能取回", T, async (t) => {
   const { h, child, promptSent } = acceptance(t, "acc-t97k");
   await promptSent();
-  await until(() => h.has("acc-t97k", "worker.pid"), 8000, "worker");
+  await until(() => h.workerPid("acc-t97k"), 8000, "worker");
   await killGroup(child);
-  h.writeRollout("t97k", [userPrompt("Run ID: acc-t97k."), toolCall(), taskComplete("全部通过(虚构)\nALL PASS")]);
+  h.writeRollout("t97k", [userPrompt(prompt("acc-t97k")), toolCall(), taskComplete("全部通过(虚构)\nALL PASS")]);
   await until(() => h.has("acc-t97k", "notification.txt"), 8000, "notification");
   assert.match(h.text("acc-t97k", "notification.txt"), /ALL PASS/);
   const s = h.cli(["status"]);
@@ -88,10 +115,10 @@ test("事故回放:调用验收脚本的会话被杀,Codex 之后出 ALL PASS,�
   assert.equal(h.status("acc-t97k").state, "delivered");
 });
 
-test("停滞:脚本照旧以 4 退出,但监听器继续等,之后的结果仍落盘", { timeout: 20000 }, async (t) => {
+test("停滞:脚本照旧以 4 退出,但监听器继续等,之后的结果仍落盘", T, async (t) => {
   const { h, child, promptSent } = acceptance(t, "acc-t97s", ["--stall-s", "0.4"]);
   await promptSent();
-  const f = h.writeRollout("t97s", [userPrompt("Run ID: acc-t97s."), toolCall()]);
+  const f = h.writeRollout("t97s", [userPrompt(prompt("acc-t97s")), toolCall()]);
   const { code } = await child.done;
   assert.equal(code, 4, child.errText);
   assert.match(child.outText, /listen-notify\.mjs wait --event acc-t97s/);
@@ -101,17 +128,54 @@ test("停滞:脚本照旧以 4 退出,但监听器继续等,之后的结果仍�
   assert.equal(h.json("acc-t97s", "poll-result.json").verdict, "ALL PASS");
 });
 
-test("找不到会话:脚本照旧以 6 退出", { timeout: 20000 }, async (t) => {
-  const { child, promptSent } = acceptance(t, "acc-t97z", ["--locate-s", "0.3"]);
-  await promptSent();
-  const { code } = await child.done;
-  assert.equal(code, 6, child.errText);
+test("等待判定:超时与停滞同时到期时超时优先(2);到超时还没找到会话算 6;只停滞是 4", () => {
+  assert.deepEqual(tickDecision({ interim: "stalled", source: "/s" }, 10, 5), { code: 2, kind: "timeout" });
+  assert.deepEqual(tickDecision({ interim: "stalled", source: "/s" }, 1, 5), { code: 4, kind: "stalled" });
+  assert.deepEqual(tickDecision({}, 10, 5), { code: 6, kind: "no-session-before-timeout" });
+  assert.deepEqual(tickDecision({ interim: "no-session" }, 1, 5), { code: 6, kind: "no-session" });
+  assert.equal(tickDecision({ source: "/s" }, 1, 5), null);
 });
 
-test("通知路线参数不合法:什么也不发,退出码 6", { timeout: 20000 }, async (t) => {
-  const { h, child } = acceptance(t, "acc-t97r", ["--notify-route", "orca-terminal"]);
+test("超时(会话已找到、还没完成):退出码 2", T, async (t) => {
+  const { h, child, promptSent } = acceptance(t, "acc-t97b", ["--timeout-s", "0.6", "--stall-s", "0.6"]);
+  await promptSent();
+  h.writeRollout("t97b", [userPrompt(prompt("acc-t97b")), toolCall()]);
   const { code } = await child.done;
-  assert.equal(code, 6);
-  assert.equal(h.sends().length, 0);
-  assert.equal(ex(h.eventDir("acc-t97r")), false);
+  assert.equal(code, 2, child.errText);
+});
+
+test("找不到会话:定位时限到了退出 6;总超时比定位时限短、到期时还没找到会话也退出 6", T, async (t) => {
+  const a = acceptance(t, "acc-t97z", ["--locate-s", "0.3"]);
+  await a.promptSent();
+  assert.equal((await a.child.done).code, 6, a.child.errText);
+  const b = acceptance(t, "acc-t97y", ["--timeout-s", "0.5"]);
+  await b.promptSent();
+  const r = await b.child.done;
+  assert.equal(r.code, 6, b.child.errText);
+});
+
+test("通知路线参数不合法、或 orca-terminal 没加 --notify-experimental:什么也不发,退出码 6", T, async (t) => {
+  for (const extra of [["--notify-route", "orca-terminal"], ["--notify-route", "orca-terminal", "--notify-terminal", "term_demo-1", "--notify-cwd", "/tmp"]]) {
+    const { h, child } = acceptance(t, "acc-t97r", extra);
+    const { code } = await child.done;
+    assert.equal(code, 6);
+    assert.equal(h.sends().length, 0);
+    assert.equal(ex(h.eventDir("acc-t97r")), false);
+  }
+});
+
+test("/clear 发送失败:退出 6,还没登记,不留 worker", T, async (t) => {
+  const { h, child } = acceptance(t, "acc-t97q", ["--with-clear"], { failSendIf: "/clear" });
+  const { code } = await child.done;
+  assert.equal(code, 6, child.errText);
+  assert.equal(ex(h.eventDir("acc-t97q")), false);
+});
+
+test("任务发送失败:退出 6,监听事件被取消,worker 停下,status 不再列出", T, async (t) => {
+  const { h, child } = acceptance(t, "acc-t97e", [], { failSendIf: "Run ID:" });
+  const { code } = await child.done;
+  assert.equal(code, 6, child.errText);
+  assert.equal(h.has("acc-t97e", "cancel.json"), true);
+  await until(() => h.status("acc-t97e").state === "cancelled", 8000, "cancelled");
+  assert.doesNotMatch(h.cli(["status"]).out, /acc-t97e/);
 });

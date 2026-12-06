@@ -20,7 +20,7 @@ description: Run a real-device acceptance test by driving a fixed Codex pane (Or
    ```bash
    node .claude/skills/codex-acceptance/scripts/run-acceptance.mjs --spec <清单绝对路径> [--pane <handle>] [--timeout-s 3600] [--stall-s 900] [--run-id <ID>]
    ```
-   脚本在发送任务**之前**就登记一个 delegator 监听事件(事件 ID = Run ID,见 `.claude/skills/delegator-listener/SKILL.md`),由已脱离的 worker 等结果。默认路线 `exit-notify`:脚本自己就是等待者;调度者在交互式 Claude 窗格里时,可加 `--notify-route orca-terminal --notify-terminal <handle> --notify-cwd <worktreePath>`,结果另外送一行令牌到那个窗格。想让调度者**提前**挂上自己的等待者,就由调度者定好 `--run-id`,自己后台跑 `listen-notify.mjs wait --event <ID> --appear-seconds 1800`(事件登记之前就能挂上)。
+   脚本在发送任务**之前**就登记一个 delegator 监听事件(事件 ID = Run ID,见 `.claude/skills/delegator-listener/SKILL.md`),由已脱离的 worker 等结果。默认路线 `exit-notify`:脚本自己就是等待者;(实验性、真机未验证)调度者在交互式 Claude 窗格里时,可加 `--notify-route orca-terminal --notify-terminal <handle> --notify-cwd <worktreePath> --notify-experimental`,结果另外送一行令牌到那个窗格。想让调度者**提前**挂上自己的等待者,就由调度者定好 `--run-id`,自己后台跑 `listen-notify.mjs wait --event <ID> --appear-seconds 1800`(事件登记之前就能挂上)。
    提醒用户:有 Computer Use 授权弹窗要在 Codex 窗格里批准,测试期间不要手动操作 Obsidian。
 4. **读结果**:唤醒后看退出码与 stdout(报告同时写入 `<清单>.result.md`)。
    | 退出码 | 含义 | 你该做 |
@@ -38,7 +38,7 @@ description: Run a real-device acceptance test by driving a fixed Codex pane (Or
 脚本或调用它的会话(如 device-tester)被杀,worker 照样等,结果写进 `~/.deal-flow/listeners/<Run ID>/notification.txt`。调度者每轮跑 `listen-notify.mjs status`:看到 `attention … <Run ID> … why=no-waiter`,就后台跑 `listen-notify.mjs wait --event <Run ID>` 取回。**不要**因为等待者死了就重跑验收。
 
 ## 回传机制(为什么可靠)
-不抓终端屏幕。Codex 把每个 turn 写进 `~/.codex/sessions/**/rollout-*.jsonl`,turn 结束时写入 `event_msg/task_complete`,其 `last_agent_message` 就是最终报告。脚本给每次任务打唯一 `Run ID`(整词匹配,`acc-1` 不会匹配 `acc-10`),监听器 worker 据此在登记之后产生的新会话文件里定位本次运行,轮询到 `task_complete` 即写出结果,脚本读到后输出。`orca terminal wait --for tui-idle` 只作发送前的空闲提示,因为"空闲"也可能是在等授权。已用 `--session <rollout.jsonl>` 离线验证解析,并在真机上用一个只读任务端到端验证(`/clear` → 发送 → 拿到报告,退出码 0)。
+不抓终端屏幕。Codex 把每个 turn 写进 `~/.codex/sessions/**/rollout-*.jsonl`,turn 结束时写入 `event_msg/task_complete`,其 `last_agent_message` 就是最终报告。脚本给每次任务打唯一 `Run ID`,提示里写成 `Run ID: <ID> | …`;只认 Codex 用户消息里完整的这个字段(`acc-1` 不会匹配 `acc-10` 或 `acc-1.x`),同一 ID 重发取最后一轮;监听器 worker 据此在登记之后产生的新会话文件里定位本次运行,轮询到 `task_complete` 即写出结果,脚本读到后输出。`orca terminal wait --for tui-idle` 只作发送前的空闲提示,因为"空闲"也可能是在等授权。已用 `--session <rollout.jsonl>` 离线验证解析,并在真机上用一个只读任务端到端验证(`/clear` → 发送 → 拿到报告,退出码 0)。
 
 ## 已知限制
 - 只适用于 Orca 管理的 Codex 窗格(herdr 管不到 Orca 窗格;herdr 自己的窗格另有 `herdr agent wait`)。
