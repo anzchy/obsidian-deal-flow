@@ -1,9 +1,9 @@
 // 监听器端到端测试:真的起脱离的 worker 进程,用假的 orca 和假的 Codex 会话文件,只看磁盘上的事件目录。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, utimesSync, existsSync, readFileSync, mkdirSync, statSync, readdirSync, chmodSync } from 'node:fs';
+import { writeFileSync, utimesSync, existsSync, readFileSync, mkdirSync, statSync, readdirSync, chmodSync, rmSync } from 'node:fs';
 import { tryLock, procInfo, ownerStatus, selfOwner, BREAKER_STALE_MS } from './proc.mjs';
-import { workerState, atomicWrite } from './listen-notify.mjs';
+import { workerState, atomicWrite, registerEvent, ensureWorker } from './listen-notify.mjs';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
@@ -61,10 +61,11 @@ test('事件目录整体发布:0700/0600,暂存目录不出现在 status 里', T
   assert.doesNotMatch(h.cli(['status']).out, /staging/);
 });
 
-test('已有的目录与文件被收紧:根目录与事件目录 0700、文件 0600(复用登记与 worker 启动时)', T, (t) => {
+test('已有的目录与文件被收紧:根目录与事件目录 0700、文件 0600(复用登记与 worker 启动时)', T, async (t) => {
   const h = makeEnv(t);
   const args = reportArgs(h, 'ev-loose', join(h.dir, 'r.md'), ['--route', 'none', '--max-minutes', '1']);
   assert.equal(h.cli(args).code, 0);
+  await until(() => h.logCount('ev-loose', /worker acquired/g) >= 1, 8000, 'worker started');
   chmodSync(h.root, 0o755);
   chmodSync(h.eventDir('ev-loose'), 0o755);
   chmodSync(h.file('ev-loose', 'config.json'), 0o644);
@@ -108,6 +109,24 @@ test('锁:持有者是别的用户的进程(EPERM)不算陈旧,不接管;workerS
   // 启动时间对不上也一样:EPERM 判断不了,不接管
   writeFileSync(lock, JSON.stringify({ ...foreign, start: 'Thu Jan  1 00:00:00 1970' }));
   assert.equal(tryLock(lock, selfOwner('worker')), 'held');
+  // 刚拉起的 pid 是别的用户的进程:不算「正在启动」
+  const dir2 = join(h.dir, 'lockdir2');
+  mkdirSync(dir2);
+  writeFileSync(join(dir2, 'spawned.json'), JSON.stringify({ pid: 1, at: new Date().toISOString() }));
+  assert.equal(workerState(dir2), 'dead');
+});
+
+test('拉起 worker 在 spawn.lock 里:别人持有 spawn.lock 时不 spawn;放开后才拉起', T, async (t) => {
+  const h = makeEnv(t);
+  const { dir } = registerEvent({ event: 'ev-spawnlock', task: 'ev-spawnlock', route: 'none', poll: 'report', report: join(h.dir, 'r.md'), max_minutes: '1' }, h.root);
+  writeFileSync(join(dir, 'spawn.lock'), JSON.stringify(selfOwner('spawner')));
+  assert.equal(ensureWorker(dir), 'already-running');
+  assert.equal(existsSync(join(dir, 'spawned.json')), false, '没有拉起进程');
+  rmSync(join(dir, 'spawn.lock'));
+  assert.equal(ensureWorker(dir), 'started');
+  assert.equal(h.logCount('ev-spawnlock', /spawned worker pid=/g), 1);
+  await until(() => h.workerPid('ev-spawnlock'), 8000, 'worker');
+  process.kill(h.workerPid('ev-spawnlock'), 'SIGKILL');
 });
 
 test('锁:拆锁短锁超过 10 秒仍不强拆,除非核对过它的持有者已死;持有者已死才拆并接管', T, (t) => {
@@ -353,6 +372,7 @@ test('prune:只删超期的「已 ack」与「已送达」;取消但没 ack 的�
   writeFileSync(h.file('ev-delivered', 'status.json'), JSON.stringify({ event: 'ev-delivered', state: 'delivered', updated_at: old }));
   writeFileSync(h.file('ev-cancelled', 'cancel.json'), JSON.stringify({ at: old, reason: '虚构' }));
   writeFileSync(h.file('ev-uncertain', 'send-attempt.json'), JSON.stringify({ at: old }));
+  writeFileSync(h.file('ev-uncertain', 'receipt.json'), JSON.stringify({ delivered_at: old })); // 不合法的回执(没有 route)
   writeFileSync(h.file('ev-uncertain', 'status.json'), JSON.stringify({ event: 'ev-uncertain', state: 'delivered', updated_at: old }));
   writeFileSync(join(h.root, 'attention.log'), `${old} ev-x 旧的\n${new Date().toISOString()} ev-y 新的\n`);
   const dry = h.cli(['prune', '--older-than', '30', '--dry-run']);

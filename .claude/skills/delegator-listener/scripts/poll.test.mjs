@@ -98,6 +98,13 @@ test('会话定位:不只读前 400KB;候选必须有登记后的 Run ID 用户�
   // 没有 timestamp 的提示词不算
   const noTs = h.writeRollout('nots', [{ type: 'response_item', payload: { type: 'message', role: 'user', content: 'Run ID: acc-8 | go' } }]);
   assert.equal(findSession(h.sessions, 'acc-8', since), null, noTs);
+  const tr = new RolloutTracker('acc-8', { sinceMs: since });
+  tr.feed(J({ type: 'response_item', payload: { type: 'message', role: 'user', content: 'Run ID: acc-8 | go' } }) + '\n');
+  assert.equal(tr.state().state, 'waiting-prompt', '给了登记时刻时,没有 timestamp 的提示词不算');
+  tr.feed(J(userPrompt('Run ID: acc-8 | go', { at: since - 1 })) + '\n');
+  assert.equal(tr.state().state, 'waiting-prompt', '早于登记的不算');
+  tr.feed(J(userPrompt('Run ID: acc-8 | go', { at: since })) + '\n');
+  assert.equal(tr.state().state, 'running');
 });
 
 test('会话定位是增量的:同一文件追加后能看到完成;--no-clear 时旧会话里早先的别的回合不算', (t) => {
@@ -136,7 +143,7 @@ test('输入框:没有正向证据就是 unknown——旧的空框下面压着�
   assert.equal(classifyInput(lines(oldBoxThenDialog)), 'unknown');
   const promptBelow = [RULE, '❯ ', RULE, '  [Opus] │ demo', 'Do you want to proceed? [y/N]'].join('\n');
   assert.equal(classifyInput(lines(promptBelow)), 'unknown', '下边框之后有不缩进的提问');
-  const twoBlankLines = [RULE, '❯ ', '   ', RULE, '  状态'].join('\n');
+  const twoBlankLines = [RULE, '❯ ', '   ', RULE, '  ? for shortcuts'].join('\n');
   assert.equal(classifyInput(lines(twoBlankLines)), 'unknown', '空框应恰好一行');
   const tooLong = [RULE, '❯ ', RULE, ...Array.from({ length: 8 }, () => '  ⏵⏵ auto mode on')].join('\n');
   assert.equal(classifyInput(lines(tooLong)), 'unknown', '下边框之后行数过多');

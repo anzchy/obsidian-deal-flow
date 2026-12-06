@@ -573,7 +573,8 @@ function ack(dir, note) {
 // 取消了但没人 ack 的、不确定送达的、还在等的一律保留。另删超过一天的暂存目录;attention.log 只保留 N 天内的行。
 function closedAt(dir) {
   try { const t = Date.parse(readJson(F(dir, 'ack.json')).acked_at); if (Number.isFinite(t)) return t; } catch {}
-  if (isUncertain(dir) || !validReceipt(dir) || readStatus(dir)?.state !== 'delivered') return null;
+  // 合法回执已经意味着「不是不确定的发送」(isUncertain = 有发送标记且没有合法回执)
+  if (!validReceipt(dir) || readStatus(dir)?.state !== 'delivered') return null;
   try { const r = readJson(F(dir, 'receipt.json')); const t = Date.parse(r.delivered_at ?? r.sent_at); return Number.isFinite(t) ? t : null; } catch { return null; }
 }
 export function prune(stateRoot, days, { dryRun = false } = {}) {
