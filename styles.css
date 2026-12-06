@@ -147,6 +147,18 @@
 .df-modal button.df-add:focus-visible { outline: 2px solid var(--df-accent); outline-offset: 2px; }
 .df-modal button.df-add:disabled { opacity: .45; cursor: default; }
 
+/* ── 周报:锁定行、公司事务(T09)──────── */
+.df-modal .df-row > .lock-note { height: auto; min-height: var(--df-h); white-space: normal; }
+.df-modal textarea.affairs {
+  box-sizing: border-box; width: 100%; min-height: 64px; padding: 6px 10px; font: inherit; font-size: 13px; line-height: 1.5; resize: vertical;
+  color: var(--df-text); background: var(--df-bg, transparent); border: 1px solid var(--df-border); border-radius: var(--df-r-control); box-shadow: none;
+}
+.df-modal textarea.affairs:focus-visible { border-color: var(--df-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-accent) 22%, transparent); outline: none; }
+.df-modal textarea.affairs:disabled { opacity: .5; cursor: default; }
+.df-modal .plan-remove, .df-modal .plan-update { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.df-modal .plan-remove-item, .df-modal .plan-update-item { padding-left: 12px; }
+.df-modal .plan-remove-item { color: var(--df-bad); }
+
 /* ── 提示条:错误 / 信息 / 预览 ───────────── */
 .df-modal .df-msg { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; font-size: 12px; line-height: 1.6; border-radius: var(--df-r-control); background: var(--df-surface); color: var(--df-muted); }
 .df-modal .df-msg::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: var(--df-faint); }

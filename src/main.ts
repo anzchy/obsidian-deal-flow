@@ -4,7 +4,7 @@ import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
 import { BASE_SPECS, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
-import { readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
+import { loadSavedReport, readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
 import { StageChangeModal } from './shell/StageChangeModal';
 import { BaselineModal } from './shell/BaselineModal';
 import { baselineCandidates, findStageViolations, type StageViolation } from './core/stages';
@@ -134,18 +134,25 @@ export default class DealFlowPlugin extends Plugin {
         const week = mondayOf(today);
         const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
         new ReportModal(this.app, listDeals(files), week, today, remembered,
-          (rows, author) => previewReport(this.app, { author, week, rows }),
-          async (rows, author) => {
+          (rows, author, extra) => previewReport(this.app, { author, week, rows, affairs: extra.affairs, ...(extra.base ? { base: extra.base } : {}) }),
+          async (rows, author, extra) => {
             // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开、草稿保留。
-            const { plan, path } = await saveReport(this.app, { author, week, rows });
+            const { plan, path } = await saveReport(this.app, {
+              author, week, rows, affairs: extra.affairs,
+              ...(extra.base ? { base: extra.base } : {}), ...(extra.confirmedRemovals ? { confirmedRemovals: extra.confirmedRemovals } : {}),
+            });
             try {
               await this.patchData(base => ({ ...base, author: authorKey(author) }));
             } catch {
               new Notice('周报已保存,但未能记住作者名,下次需要重新填写。');
             }
-            new Notice(`已保存周报:${plan.add.length} 条事件(${path})${plan.changes?.length ? `;已更新跟进阶段:${plan.changes.join(';')}` : ''}`);
+            const stage = plan.changes?.length ? `;已更新跟进阶段:${plan.changes.join(';')}` : '';
+            if (plan.noop) new Notice(`周报没有改动,未写入任何文件(${path})`);
+            else if (!extra.base) new Notice(`已保存周报:${plan.add.length} 条事件(${path})${stage}`);
+            else new Notice(`已保存周报(${path}):新增 ${plan.add.length} 条、改动 ${plan.update?.length ?? 0} 条、移除 ${plan.remove.length} 条事件${stage}`);
           },
           listEngagements(files),
+          author => loadSavedReport(this.app, author, week),
         ).open();
       }),
     });

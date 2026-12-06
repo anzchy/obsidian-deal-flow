@@ -26,7 +26,13 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
         store.set(path, content); emit('create', path); return new TFile(path);
       },
       createFolder: async (path: string) => { folders.add(path); },
-      delete: async (f: TFile) => { const err = failOn.delete?.(f.path); if (err) throw err; store.delete(f.path); emit('delete', f.path); },
+      delete: async (f: TFile) => { const err = failOn.delete?.(f.path); if (err) throw err; if (!store.has(f.path) && folders.has(f.path)) { folders.delete(f.path); return; } store.delete(f.path); emit('delete', f.path); },
+      // 与 Obsidian 的 vault.rename 一致:目标已存在时抛错;不更新链接
+      rename: async (f: TFile, newPath: string) => {
+        const err = failOn.rename?.(f.path); if (err) throw err;
+        if ([...store.keys()].some(k => k.toLowerCase() === newPath.toLowerCase() && k !== f.path)) throw new Error('Destination file already exists!');
+        const c = store.get(f.path) ?? ''; store.delete(f.path); store.set(newPath, c); renamed.push([f.path, newPath]); emit('rename', newPath, f.path);
+      },
       process: async (f: TFile, fn: (c: string) => string) => { const perr = failOn.process?.(f.path); if (perr) throw perr; const next = fn(store.get(f.path) ?? ''); store.set(f.path, next); emit('modify', f.path); return next; },
       getAbstractFileByPath: (path: string) => (store.has(path) ? new TFile(path) : folders.has(path) ? { path } : null),
       on: (name: string, cb: Handler) => { const ref = {}; handlers.push({ name, cb, ref }); return ref; },
