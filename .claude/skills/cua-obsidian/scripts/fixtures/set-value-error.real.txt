@@ -1,0 +1,1 @@
+set_value failed: AXPopUpButton [262] "" exposed no options even after its menu was opened, so nothing was selected. Click the popup, then choose the option with press_key (down, return) or a pixel click on the item.
