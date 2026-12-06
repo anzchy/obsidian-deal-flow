@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { makeFakeApp } from '../fakes/fake-app';
 import { ensureScaffold, createDealAndOpen, saveReport, loadSavedReport } from '../../src/shell/actions';
 import { recoverPending, writeAtomicallyUnlocked, CommitPendingError, JOURNAL_PATH, STAGE_ROOT } from '../../src/shell/journal';
@@ -531,10 +531,12 @@ describe('round 2 audit', () => {
   });
 });
 
-describe('device test B3: an emptied batch folder must go even when the in-memory file tree lags behind the disk', () => {
+// 真机 B3 发现留下空批次目录;C 批复验仍失败,诊断出 Obsidian 1.15.1 里不递归删目录(空的也一样)报 ERR_FS_EISDIR。
+// 模拟 vault 现在同样报 EISDIR,所以这里的测试只有在「磁盘层确认空 → 递归删除」时才会通过。
+describe('device tests B3/C: emptied batch folders are removed although a non-recursive folder delete always fails (EISDIR)', () => {
   const batchDirs = (fake: ReturnType<typeof makeFakeApp>) => [...fake.folders].filter(d => d.startsWith(`${STAGE_ROOT}/`));
 
-  it('a save that removes a record leaves no batch folder behind although the folder still lists the deleted file in memory', async () => {
+  it('after a committed save that removes a record no batch folder is left (also when the in-memory tree is stale)', async () => {
     const { fake } = await seed();
     fake.lag.tree = true; // 真机:删完暂存文件后,父目录的 children 里稍晚才去掉它
     await writeAtomicallyUnlocked(fake.app as never, [], [], { removes: [removeOne(fake)] });
@@ -566,12 +568,43 @@ describe('device test B3: an emptied batch folder must go even when the in-memor
     expect([...fake.hiddenFiles]).toHaveLength(1);
   });
 
-  it('a failing rmdir is swallowed: the save still succeeds and the empty folder just stays', async () => {
+  it('a failing delete does not change the save result, but is logged with console.warn instead of being swallowed', async () => {
     const { fake } = await seed();
     fake.failOn.rmdir = () => new Error('EBUSY');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await writeAtomicallyUnlocked(fake.app as never, [], [], { removes: [removeOne(fake)] });
+      expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+      expect(batchDirs(fake)).toHaveLength(1);
+      expect(warn).toHaveBeenCalledWith('[deal-flow] 清理暂存空目录失败', expect.stringMatching(new RegExp(`^${STAGE_ROOT}/`)), expect.any(Error));
+    } finally { warn.mockRestore(); }
+  });
+
+  it('after a rolled-back save the emptied batch folder is removed too', async () => {
+    const { fake, deal } = await seed();
+    const input = await editInput(fake, deal.id);
+    const before = vaultSnapshot(fake.store);
+    fake.failOn.process = p => (p === JOURNAL_PATH ? new Error('写不进标记') : undefined);
+    await expect(saveReport(fake.app as never, input, rng(20000000))).rejects.toThrow('写不进标记');
+    expect(vaultSnapshot(fake.store)).toEqual(before);
+    expect(batchDirs(fake)).toEqual([]);
+    expect(fake.folders.has(STAGE_ROOT)).toBe(true);
+  });
+
+  it('a file that appears right after the emptiness check is not deleted with the folder (checked again just before deleting)', async () => {
+    const { fake } = await seed();
+    const disk = (fake.app.vault as unknown as { adapter: { list: (d: string) => Promise<{ files: string[]; folders: string[] }> } }).adapter;
+    const real = disk.list.bind(disk);
+    let arrived = '';
+    disk.list = async d => {
+      const out = await real(d);
+      if (!arrived && d.startsWith(`${STAGE_ROOT}/`) && out.files.length === 0) { arrived = `${d}/0-ev-10000001.md`; fake.store.set(arrived, '同步送回来的副本'); }
+      return out;
+    };
     await writeAtomicallyUnlocked(fake.app as never, [], [], { removes: [removeOne(fake)] });
-    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
-    expect(batchDirs(fake)).toHaveLength(1);
+    disk.list = real;
+    expect(arrived).not.toBe('');
+    expect(fake.store.get(arrived)).toBe('同步送回来的副本');
   });
 
   describe('self-healing sweep of leftover empty batch folders', () => {
@@ -634,7 +667,20 @@ describe('device test B3: an emptied batch folder must go even when the in-memor
       expect(fake.folders.has(`${STAGE_ROOT}/空的旧批次`)).toBe(true); // 不动
     });
 
-    it('rmdir is only ever called non-recursively, and never on a folder the disk says is not empty', async () => {
+    it('a journal that appears during the sweep stops it before the next delete', async () => {
+      const { fake } = await seed();
+      leftovers(fake);
+      fake.folders.add(`${STAGE_ROOT}/另一个空批次`);
+      const disk = (fake.app.vault as unknown as { adapter: { list: (d: string) => Promise<{ files: string[]; folders: string[] }> } }).adapter;
+      const real = disk.list.bind(disk);
+      disk.list = async d => { const out = await real(d); if (d !== STAGE_ROOT) fake.hiddenFiles.add(JOURNAL_PATH); return out; };
+      await recoverPending(fake.app as never);
+      disk.list = real;
+      expect(fake.folders.has(`${STAGE_ROOT}/空的旧批次`)).toBe(true);
+      expect(fake.folders.has(`${STAGE_ROOT}/另一个空批次`)).toBe(true);
+    });
+
+    it('a delete is only ever issued (recursively, as the device requires) for folders the disk shows as empty', async () => {
       const { fake } = await seed();
       leftovers(fake);
       const disk = (fake.app.vault as unknown as { adapter: { rmdir: (d: string, r: boolean) => Promise<void> } }).adapter;
@@ -642,7 +688,7 @@ describe('device test B3: an emptied batch folder must go even when the in-memor
       const calls: Array<[string, boolean]> = [];
       disk.rmdir = async (d, r) => { calls.push([d, r]); return real(d, r); };
       await recoverPending(fake.app as never);
-      expect(calls).toEqual([[`${STAGE_ROOT}/空的旧批次`, false]]);
+      expect(calls).toEqual([[`${STAGE_ROOT}/空的旧批次`, true]]);
     });
   });
 });
