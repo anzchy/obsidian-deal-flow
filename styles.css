@@ -116,6 +116,9 @@
   box-shadow: none; cursor: pointer;
 }
 .df-modal button.df-iconbtn:hover:not(:disabled) { color: var(--df-text); background: var(--df-hover); }
+/* 删除这一行:与 ↑ ↓ ＋ 区分开,不只靠形状 */
+.df-modal button.df-iconbtn.del { color: var(--df-bad); }
+.df-modal button.df-iconbtn.del:hover:not(:disabled) { color: var(--df-bad); background: color-mix(in srgb, var(--df-bad) 10%, transparent); }
 .df-modal button.df-iconbtn:focus-visible { outline: 2px solid var(--df-accent); outline-offset: 1px; }
 .df-modal button.df-iconbtn:disabled { opacity: .35; cursor: default; }
 

@@ -530,3 +530,120 @@ describe('round 2 audit', () => {
     expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
 });
+
+describe('device test B3: an emptied batch folder must go even when the in-memory file tree lags behind the disk', () => {
+  const batchDirs = (fake: ReturnType<typeof makeFakeApp>) => [...fake.folders].filter(d => d.startsWith(`${STAGE_ROOT}/`));
+
+  it('a save that removes a record leaves no batch folder behind although the folder still lists the deleted file in memory', async () => {
+    const { fake } = await seed();
+    fake.lag.tree = true; // 真机:删完暂存文件后,父目录的 children 里稍晚才去掉它
+    await writeAtomicallyUnlocked(fake.app as never, [], [], { removes: [removeOne(fake)] });
+    expect(fake.store.has('事件/ev-10000001.md')).toBe(false);
+    expect(stagedFiles(fake)).toEqual([]);
+    expect(batchDirs(fake)).toEqual([]);
+    expect(fake.folders.has(STAGE_ROOT)).toBe(true);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('the same through the command path (saveReport with a confirmed removal)', async () => {
+    const { fake, deal } = await seed();
+    const input = await editInput(fake, deal.id);
+    fake.lag.tree = true;
+    await saveReport(fake.app as never, input, rng(20000000));
+    expect(batchDirs(fake)).toEqual([]);
+  });
+
+  it('a batch folder that still holds a file only the disk can see (hidden file) is kept, never force-deleted', async () => {
+    const { fake } = await seed();
+    const rm = removeOne(fake);
+    const v = vaultOf(fake);
+    const real = v.rename.bind(v);
+    v.rename = async (f, p) => { await real(f, p); if (p.startsWith(`${STAGE_ROOT}/`)) fake.hiddenFiles.add(`${p.slice(0, p.lastIndexOf('/'))}/.DS_Store`); };
+    await writeAtomicallyUnlocked(fake.app as never, [], [], { removes: [rm] });
+    v.rename = real;
+    expect(stagedFiles(fake)).toEqual([]);
+    expect(batchDirs(fake)).toHaveLength(1);
+    expect([...fake.hiddenFiles]).toHaveLength(1);
+  });
+
+  it('a failing rmdir is swallowed: the save still succeeds and the empty folder just stays', async () => {
+    const { fake } = await seed();
+    fake.failOn.rmdir = () => new Error('EBUSY');
+    await writeAtomicallyUnlocked(fake.app as never, [], [], { removes: [removeOne(fake)] });
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+    expect(batchDirs(fake)).toHaveLength(1);
+  });
+
+  describe('self-healing sweep of leftover empty batch folders', () => {
+    const leftovers = (fake: ReturnType<typeof makeFakeApp>) => {
+      fake.folders.add('设置'); fake.folders.add(STAGE_ROOT);
+      for (const b of ['空的旧批次', '有文件', '有隐藏文件', '有子目录']) fake.folders.add(`${STAGE_ROOT}/${b}`);
+      fake.store.set(`${STAGE_ROOT}/有文件/0-ev-1.md`, '用户留着的');
+      fake.hiddenFiles.add(`${STAGE_ROOT}/有隐藏文件/.DS_Store`);
+      fake.folders.add(`${STAGE_ROOT}/有子目录/子`);
+    };
+
+    it('at startup with no journal: empty batch folders are removed; ones holding anything, and the staging root, stay', async () => {
+      const { fake } = await seed();
+      leftovers(fake);
+      await recoverPending(fake.app as never);
+      expect(fake.folders.has(`${STAGE_ROOT}/空的旧批次`)).toBe(false);
+      expect(fake.folders.has(`${STAGE_ROOT}/有文件`)).toBe(true);
+      expect(fake.store.get(`${STAGE_ROOT}/有文件/0-ev-1.md`)).toBe('用户留着的');
+      expect(fake.folders.has(`${STAGE_ROOT}/有隐藏文件`)).toBe(true);
+      expect(fake.folders.has(`${STAGE_ROOT}/有子目录/子`)).toBe(true);
+      expect(fake.folders.has(STAGE_ROOT)).toBe(true);
+    });
+
+    it('while a journal is still there (recovery not finished), the staging area is not touched', async () => {
+      const { fake } = await seed();
+      leftovers(fake);
+      fake.store.set(JOURNAL_PATH, '{坏掉的日志');
+      await expect(recoverPending(fake.app as never)).rejects.toThrow('无法读取');
+      expect(fake.folders.has(`${STAGE_ROOT}/空的旧批次`)).toBe(true);
+    });
+
+    it('after startup finishes a committed journal, the sweep runs too', async () => {
+      const { fake } = await seed();
+      leftovers(fake);
+      fake.store.set(JOURNAL_PATH, JSON.stringify({ batch: 'b9', created: [], committed: true }));
+      await recoverPending(fake.app as never);
+      expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+      expect(fake.folders.has(`${STAGE_ROOT}/空的旧批次`)).toBe(false);
+    });
+
+    it('after a save clears a leftover committed journal, the sweep runs before the save continues', async () => {
+      const { fake } = await seed();
+      leftovers(fake);
+      fake.store.set(JOURNAL_PATH, JSON.stringify({ batch: 'b9', created: [], committed: true }));
+      await writeAtomicallyUnlocked(fake.app as never, [{ path: '事件/ev-99999999.md', content: 'y' }]);
+      expect(fake.folders.has(`${STAGE_ROOT}/空的旧批次`)).toBe(false);
+      expect(fake.folders.has(`${STAGE_ROOT}/有文件`)).toBe(true);
+    });
+
+    it('with no staging area at all, startup is unaffected', async () => {
+      const { fake } = await seed();
+      await expect(recoverPending(fake.app as never)).resolves.toBe(0);
+    });
+
+    it('a journal the file tree does not show yet but the disk has also stops the sweep', async () => {
+      const { fake } = await seed();
+      leftovers(fake);
+      fake.hiddenFiles.add(JOURNAL_PATH); // 树里还没有,磁盘上有
+      await recoverPending(fake.app as never);
+      expect(fake.folders.has(`${STAGE_ROOT}/空的旧批次`)).toBe(true); // 不动
+    });
+
+    it('rmdir is only ever called non-recursively, and never on a folder the disk says is not empty', async () => {
+      const { fake } = await seed();
+      leftovers(fake);
+      const disk = (fake.app.vault as unknown as { adapter: { rmdir: (d: string, r: boolean) => Promise<void> } }).adapter;
+      const real = disk.rmdir.bind(disk);
+      const calls: Array<[string, boolean]> = [];
+      disk.rmdir = async (d, r) => { calls.push([d, r]); return real(d, r); };
+      await recoverPending(fake.app as never);
+      expect(calls).toEqual([[`${STAGE_ROOT}/空的旧批次`, false]]);
+    });
+  });
+});
+

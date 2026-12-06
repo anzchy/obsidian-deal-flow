@@ -253,3 +253,24 @@ describe('round 2 audit (dialog)', () => {
     expect(controls.filter(isLoad)).toHaveLength(1);
   });
 });
+
+describe('device test follow-up: the confirm button says what it will delete', () => {
+  it('after the removal preview the save button reads 「确认并保存(将删除 N 条)」; editing again turns it back', async () => {
+    const s = await firstReport();
+    const m = await s.open();
+    const save = () => m.contentEl.find('button', 'save')!;
+    expect(save().text).toBe('保存周报');
+    await click(m, 'del', 1);
+    expect(save().text).toBe('保存周报');          // 还没看过预览
+    await click(m, 'save');                          // 先出预览,不写
+    expect(m.opened).toBe(true);
+    expect(save().text).toBe('确认并保存(将删除 1 条)');
+    const t = rows(m)[0]!.find('input', 'text')!; t.value = '第一条(又改了)'; t.fire('input');
+    expect(save().text).toBe('保存周报');          // 预览作废:按钮也回到普通保存
+    await click(m, 'save');
+    expect(save().text).toBe('确认并保存(将删除 1 条)');
+    await click(m, 'save');
+    expect(m.opened).toBe(false);
+  });
+});
+

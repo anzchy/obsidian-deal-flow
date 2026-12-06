@@ -162,18 +162,46 @@ async function unstage(app: App, r: Removed): Promise<Unstage> {
   return 'conflict';
 }
 
+/** 暂存区下**一层**的批次目录:`STAGE_ROOT/<名字>`,名字非空、不是 `.`/`..`、不含分隔符。暂存根目录本身不算。 */
+function isBatchDir(d: string): boolean {
+  if (!d.startsWith(`${STAGE_ROOT}/`)) return false;
+  const name = d.slice(STAGE_ROOT.length + 1);
+  return name !== '' && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\\');
+}
+
 /**
- * 暂存子目录:只认暂存区下一层的批次目录,而且只在它已经空了时删;**不递归**(不传 force),目录里还有任何东西(包括子目录、
- * 隐藏文件)时删除会失败,失败就保留这个空目录,不报错。
+ * 批次目录在**磁盘上**已经空了才删,**不递归**。不看 Obsidian 的内存文件树:真机上 `vault.delete(文件)` 返回后,
+ * 树里的父目录可能稍晚才去掉这个子项,按树判断会误以为「还有东西」而跳过(真机验收发现留下了空目录)。
+ * 磁盘上还有任何东西(文件、子目录、Obsidian 不索引的隐藏文件)就不删;任何一步出错都留着空目录,不报错。
  */
+async function dropBatchDirIfEmpty(app: App, d: string): Promise<void> {
+  if (!isBatchDir(d)) return;
+  try {
+    const disk = app.vault.adapter;
+    if (!(await disk.exists(d))) return;
+    const inside = await disk.list(d);
+    if (inside.files.length > 0 || inside.folders.length > 0) return;
+    await disk.rmdir(d, false);
+  } catch { /* 删不掉就留着空目录 */ }
+}
+
+/** 本批用过的批次目录:已经空了就删(见 dropBatchDirIfEmpty)。 */
 async function dropEmptyBatchDirs(app: App, removed: readonly Removed[]): Promise<void> {
-  const dirs = new Set(removed.filter(r => safeStaged(r.staged)).map(r => r.staged.replace(/\/[^/]*$/, '')).filter(d => d.startsWith(`${STAGE_ROOT}/`) && !d.slice(STAGE_ROOT.length + 1).includes('/')));
-  for (const d of dirs) {
-    const folder = app.vault.getAbstractFileByPath(d) as { children?: unknown[] } | null;
-    if (!folder || folder instanceof TFile) continue;
-    if ((folder.children?.length ?? 0) > 0 || app.vault.getFiles().some(f => f.path.startsWith(`${d}/`))) continue;
-    try { await app.vault.delete(folder as never); } catch { /* 删不掉就留着空目录 */ }
-  }
+  const dirs = new Set(removed.filter(r => safeStaged(r.staged)).map(r => r.staged.replace(/\/[^/]*$/, '')));
+  for (const d of dirs) await dropBatchDirIfEmpty(app, d);
+}
+
+/**
+ * 自愈:没有保存日志时,把暂存区下已经空了的批次目录清掉(早先版本、或真机上内存树滞后时留下的)。
+ * 有日志(恢复还没做完)时完全不动暂存区。只看一层、只删空目录、不递归;出错就算了。
+ */
+async function sweepEmptyBatchDirs(app: App): Promise<void> {
+  try {
+    if (findJournal(app) || (await app.vault.adapter.exists(JOURNAL_PATH))) return;
+    if (!(await app.vault.adapter.exists(STAGE_ROOT))) return;
+    const { folders } = await app.vault.adapter.list(STAGE_ROOT);
+    for (const d of folders) await dropBatchDirIfEmpty(app, d);
+  } catch { /* 清扫是顺手的事,失败不影响启动与保存 */ }
 }
 
 /**
@@ -259,6 +287,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       try { kept = await settleCommitted(app, parsed.journal); } catch { throw new Error('上次保存已完成,但未能清理暂存区与保存日志,请重启 Obsidian 后再保存。'); }
       if (kept.length > 0) { blockWrites(keptMessage(kept)); throw new WritesPausedError(`本次保存没有开始:${keptMessage(kept)}`); }
       try { await app.vault.delete(leftover); } catch { throw new Error('上次保存已完成,但未能清理保存日志,请重启 Obsidian 后再保存。'); }
+      await sweepEmptyBatchDirs(app);
     } else {
       const readable = parsed !== null && journalPathsSafe(parsed.journal); // 路径越界的日志与读不懂的一样处理:不动、暂停
       blockWrites(readable ? PAUSE_REASON : RECOVERY_PAUSE);
@@ -407,7 +436,7 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
     // 暂停的原因带上具体说明(路径),提示消失之后,之后每一次被拒的写入都会再显示一遍
     const unresolved = (msg: string): Error => { blockWrites(`${msg} ${RECOVERY_PAUSE}`); return new Error(msg); };
     const j = findJournal(app);
-    if (!j) { unblockWrites(); return 0; }
+    if (!j) { unblockWrites(); await sweepEmptyBatchDirs(app); return 0; }
     let parsed: ReturnType<typeof parseJournalText> = null;
     try { parsed = parseJournalText(await app.vault.read(j)); } catch { /* 读不了 = 读不懂 */ }
     if (!parsed) throw unresolved(`保存日志「${j.path}」无法读取。我没有删除它,请检查周报/事件目录是否有未完成的文件。`);
@@ -419,6 +448,7 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
       if (kept.length > 0) throw unresolved(keptMessage(kept));
       try { await app.vault.delete(j); } catch { throw unresolved(`保存日志「${j.path}」已标记为已提交,但没能删除。请手动删除它后重启 Obsidian。`); }
       unblockWrites();
+      await sweepEmptyBatchDirs(app);
       return 0;
     }
     // 动手之前先校验日志里的**全部**路径:有任何一条不在允许范围内,就一条也不还原、不删除(不能先改了合法的、再对非法的报错)
@@ -450,6 +480,7 @@ export function recoverPending(app: App, warn?: (message: string) => void): Prom
     if (both.length > 0) throw unresolved(bothMessage(both)); // 与保存时的回滚一致:这种冲突都保留日志、暂停写入
     try { await app.vault.delete(j); } catch { throw unresolved(`未完成的文件已回滚,但保存日志「${j.path}」没能删除。请手动删除它后重启 Obsidian。`); }
     unblockWrites(); // 日志已经按实际状态处理完:可以继续写入了(先于下面的提示,免得提示抛错时留下暂停)
+    await sweepEmptyBatchDirs(app);
     if (changedSince.length > 0 || putBackChanged.length > 0) {
       const parts: string[] = [];
       if (changedSince.length > 0) parts.push(`这些笔记又被改动过,没有自动还原:${changedSince.join('、')}`);
