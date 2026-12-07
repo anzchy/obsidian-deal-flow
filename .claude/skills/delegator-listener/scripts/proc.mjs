@@ -9,12 +9,16 @@ import { randomBytes } from 'node:crypto';
 export const BREAKER_STALE_MS = 10000;   // 拆锁用的短锁:持有者已死且超过这么久没放,才强制拆
 export const FRESH_LOCK_GRACE_MS = 5000; // 刚建、内容还读不出来的锁视为被持有
 
-// 返回 { stat, start }、null(ps 明确说没有这个进程:退出码 1 且无输出)或 { error }(ps 失败/输出读不懂:判断不了)
+// 返回 { stat, start }、null(ps 明确说没有这个进程:退出码 1、stdout 与 stderr 都为空——本机 macOS 实测的形状)
+// 或 { error }(其余一切:ps 报错、超时、被杀、输出读不懂——判断不了,一律不当成死了)
 export function procInfo(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   let out;
-  try { out = execFileSync('ps', ['-o', 'stat=,lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
-  catch (e) { return e.status === 1 && !String(e.stdout ?? '').trim() ? null : { error: e.code || e.signal || `ps exit ${e.status}` }; }
+  try { out = execFileSync('ps', ['-o', 'stat=,lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
+  catch (e) {
+    const gone = e.status === 1 && !String(e.stdout ?? '').trim() && !String(e.stderr ?? '').trim();
+    return gone ? null : { error: e.code || e.signal || `ps exit ${e.status}: ${String(e.stderr ?? '').trim().slice(0, 120)}` };
+  }
   const m = out.match(/^(\S+)\s+(.*)$/);
   return m ? { stat: m[1], start: m[2].trim() } : { error: 'unreadable ps output' };
 }
@@ -34,17 +38,20 @@ export const pidStatus = (pid) => probe(pid).status;
 // 严格布尔:只有 'alive' 才是 true
 export const pidAlive = (pid) => pidStatus(pid) === 'alive';
 
-let selfStart;
+// 自己的启动时间只缓存**成功**读到的值;ps 失败时这次 start 为 null,下次再读(不把失败缓存下来)。
+// start 为 null 的所有者,只要 pid 还在,别人判为 'unknown'(不接管)——见 ownerStatus。
+let selfStart = null;
 export function selfOwner(role) {
-  if (selfStart === undefined) selfStart = procInfo(process.pid)?.start ?? null;
+  if (!selfStart) { const info = procInfo(process.pid); if (info && !info.error) selfStart = info.start; }
   return { pid: process.pid, start: selfStart, token: randomBytes(8).toString('hex'), role, at: new Date().toISOString() };
 }
 
 // 'alive' | 'dead' | 'foreign' | 'unknown'。启动时间对不上(pid 被复用)算 dead。用同一次 ps 的结果核对启动时间。
 export function ownerStatus(owner) {
-  if (!owner || !Number.isInteger(owner.pid) || !owner.start) return 'dead';
+  if (!owner || !Number.isInteger(owner.pid)) return 'dead';
   const { status, info } = probe(owner.pid);
   if (status !== 'alive') return status;
+  if (!owner.start) return 'unknown'; // 登记时没读到启动时间:pid 还在就无法证明它已死
   return info.start === owner.start ? 'alive' : 'dead';
 }
 export const ownerAlive = (owner) => ownerStatus(owner) === 'alive';
@@ -81,29 +88,47 @@ export function tryLock(path, owner) {
     const cur = readOwner(path);
     if (!cur) { if (ageMs(path) < FRESH_LOCK_GRACE_MS) return 'held'; }
     else if (ownerStatus(cur) !== 'dead') return 'held'; // alive、foreign(EPERM)、unknown(ps 失败)都不接管
-    if (!breakStale(path, cur?.token ?? null, owner)) return 'held';
+    const r = breakStale(path, cur?.token ?? null, owner);
+    if (r === 'held' || r === 'breaker-stuck') return 'held';
+    // 'retry'(陈旧锁已拿走)或 'changed'(锁已被别人换掉,没有动它):回去重试
   }
   return 'held';
 }
 
-// 只有拿到拆锁短锁、且锁里仍是同一个陈旧令牌时才删,避免删掉别人刚建好的新锁。
-// 拆锁短锁本身被占:只有它的持有者确认已死(启动时间核对)且超过 BREAKER_STALE_MS,
-// 并且删之前再读一次、令牌仍是刚才那个,才强制删。
-function breakStale(path, staleToken, owner) {
+// 拆陈旧锁的协议(保守):
+//   1. 先用 link 独占拿到短锁 <lock>.break。拿不到就算被持有——**短锁从不强拆**:它的持有者已死且超过 BREAKER_STALE_MS
+//      时返回 'breaker-stuck'(status 报 lock-breaker-stuck,由人删掉),不自动处理。这样短锁是真正独占的。
+//   2. 持有短锁后**重新读锁**:令牌不再是刚才看到的陈旧令牌,或持有者不再判为 dead → 'changed',**不移开任何东西**。
+//   3. 否则 rename 移开。持有短锁期间,一个令牌仍是陈旧令牌的锁文件只能由短锁持有者移走(别人 link 不进已存在的路径,
+//      已死的持有者也不会释放),所以第 2 步与第 3 步之间它不会被换掉——不会出现「移开别人的锁」。
+// 返回 'retry' | 'changed' | 'held' | 'breaker-stuck'
+export function breakStale(path, staleToken, owner) {
   const breaker = `${path}.break`;
   const me = { ...owner, role: 'breaker' };
   if (!linkOwner(breaker, me)) {
     const holder = readOwner(breaker);
-    if (ageMs(breaker) < BREAKER_STALE_MS) return false;
-    if (holder && ownerStatus(holder) !== 'dead') return false;
-    if (removeIfToken(breaker, holder?.token ?? null, me.token) !== 'removed') return false; // 已被别人换过
-    if (!linkOwner(breaker, me)) return false;
+    const age = ageMs(breaker);
+    if (age !== Infinity && age >= BREAKER_STALE_MS && (!holder || ownerStatus(holder) === 'dead')) {
+      try { process.stderr.write(`[lock] ${breaker} is held by a dead process; not breaking it automatically — remove it by hand after checking\n`); } catch {}
+      return 'breaker-stuck';
+    }
+    return 'held';
   }
   try {
-    removeIfToken(path, staleToken, me.token); // 令牌已变(被别人换过)会原样放回;然后回去重试
-    return true;
+    const cur = readOwner(path);
+    if ((cur?.token ?? null) !== staleToken) return 'changed';
+    if (cur && ownerStatus(cur) !== 'dead') return 'changed';
+    const r = removeIfToken(path, staleToken, me.token);
+    return r === 'removed' || r === 'gone' ? 'retry' : 'changed';
   } finally { removeIfToken(breaker, me.token, me.token); }
 }
+export const breakerStuck = (lockPath) => {
+  const breaker = `${lockPath}.break`;
+  const age = ageMs(breaker);
+  if (age === Infinity || age < BREAKER_STALE_MS) return false; // 没有短锁,或还新
+  const holder = readOwner(breaker);
+  return !holder || ownerStatus(holder) === 'dead';
+};
 
 export function releaseLock(path, owner) {
   if (readOwner(path)?.token === owner.token) removeIfToken(path, owner.token, owner.token);

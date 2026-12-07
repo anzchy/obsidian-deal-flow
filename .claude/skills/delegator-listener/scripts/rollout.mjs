@@ -5,11 +5,11 @@
 // 或「`.` 再接空白/行尾」——兼容旧提示词 `Run ID: acc-x. Read …`;`acc-1..z`、`acc-1.z` 都不算 acc-1)。
 // 给了 sinceMs 时,这条用户消息的 timestamp 必须不早于它(登记时刻),没有 timestamp 的不算。
 // 同一个 ID 在同一文件里出现多次,以最后一次为准(重发后取新一轮的结论)。
-// 结论归属(按本机真实会话文件确认过的字段):回合开始是 event_msg/task_started{turn_id};
-// 用户消息带 internal_chat_message_metadata_passthrough.turn_id;结束是 event_msg/task_complete{turn_id}
-// (或 turn_aborted/task_aborted)。只认 turn_id 与我们那条用户消息所在回合相同的结束事件。
-// 归属无法确认——完成事件不带 turn_id,或我们这一回合的 ID 无从得知——时**不给结论**:state 'unattributed'
-// (报告原样带上,由调度者核对),不再像旧版那样把「下一个结束事件」当成本次结论。
+// 结论归属(按本机真实会话文件确认过的字段):用户消息带 internal_chat_message_metadata_passthrough.turn_id;
+// 结束是 event_msg/task_complete{turn_id}(或 turn_aborted/task_aborted)。我们这一回合的 ID **只取自那条用户消息本身**,
+// 不做任何推断(不取它之前开始的回合,也不认领之后开始的回合)。
+// 结果三种:turn_id 相同的结束事件 → 'complete' / 'aborted';turn_id 不同 → 别的回合,忽略;
+// 归属无法确认——我们的提示词不带 turn_id,或结束事件不带 turn_id——→ 'unattributed'(不给结论,报告原样带上,由调度者核对)。
 // 只读模式(runId 为空,如 --session)不做归属,取第一个结束事件。
 import { readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,11 +36,9 @@ export class RolloutTracker {
     this.partial = '';
     this.promptSeen = !runId;
     this.promptAt = null;      // 我们那条用户消息的 timestamp(ms)
-    this.currentTurn = null;   // 最近一个开始、还没结束的回合
-    this.ourTurn = null;       // 我们那条用户消息所在的回合
-    this.adoptNext = false;    // 提示词所在回合不明:认下一个开始的回合
+    this.ourTurn = null;       // 我们那条用户消息自带的 turn_id(没有就是 null,不推断)
     this.tools = 0;
-    this.result = null; // { state: 'complete'|'aborted', message }
+    this.result = null; // { state: 'complete'|'aborted'|'unattributed', message[, ended] }
   }
   feed(chunk) {
     const lines = (this.partial + chunk).split('\n');
@@ -60,32 +58,24 @@ export class RolloutTracker {
     if (!line.trim()) return;
     let o; try { o = JSON.parse(line); } catch { return; }
     const p = o.payload || {};
-    const ev = o.type === 'event_msg' ? p.type : null;
-    if (ev === 'task_started') {
-      this.currentTurn = p.turn_id ?? null;
-      if (this.adoptNext && this.promptSeen && !this.result) { this.ourTurn = this.currentTurn; this.adoptNext = false; }
-      return;
-    }
     if (this.isOurPrompt(o)) {
       this.promptSeen = true; this.tools = 0; this.result = null;
       this.promptAt = Number.isFinite(Date.parse(o.timestamp)) ? Date.parse(o.timestamp) : null;
-      this.ourTurn = turnOfItem(p) ?? this.currentTurn ?? null;
-      this.adoptNext = this.ourTurn === null;
+      this.ourTurn = turnOfItem(p);
       return;
     }
+    if (!this.promptSeen || this.result) return;
+    const ev = o.type === 'event_msg' ? p.type : null;
     const ended = ev === 'task_complete' || ev === 'turn_aborted' || ev === 'task_aborted';
     const tid = ended ? (p.turn_id ?? null) : turnOfItem(p);
-    if (ended && (!tid || tid === this.currentTurn)) this.currentTurn = null;
-    if (!this.promptSeen || this.result) return;
     if (!ended) {
       if ((p.type === 'function_call' || p.type === 'custom_tool_call') && (!this.ourTurn || !tid || tid === this.ourTurn)) this.tools++;
       return;
     }
-    const message = ev === 'task_complete' ? p.last_agent_message || '' : '';
-    if (!this.field) { this.result = { state: ev === 'task_complete' ? 'complete' : 'aborted', message }; return; }
-    if (this.ourTurn && tid && tid !== this.ourTurn) return; // 别的回合
-    if (!this.ourTurn || !tid) { this.result = { state: 'unattributed', message, ended: ev }; return; }
-    this.result = { state: ev === 'task_complete' ? 'complete' : 'aborted', message };
+    const attributed = !this.field || (this.ourTurn && tid === this.ourTurn);
+    if (!attributed && this.ourTurn && tid) return; // 别的回合
+    const state = !attributed ? 'unattributed' : ev === 'task_complete' ? 'complete' : 'aborted';
+    this.result = { state, message: ev === 'task_complete' ? p.last_agent_message || '' : '', ...(attributed ? {} : { ended: ev }) };
   }
   state() {
     if (this.result) return { ...this.result, tools: this.tools };

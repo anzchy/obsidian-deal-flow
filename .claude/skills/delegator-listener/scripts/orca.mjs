@@ -22,32 +22,63 @@ export function orcaJson(args, timeoutMs = ORCA_CALL_TIMEOUT_MS) {
 }
 
 // ---- 发送结果的分类(验收脚本发任务时用)----
-// 只有**能证明没送达**的才是 'rejected':进程正常退出、退出码非 0、输出是 { ok:false },并且
-//   - 错误码在 NOT_SENT_CODES 里(终端句柄失效/不存在;Orca 的 runtime 身份核对失败,消息里写明 Nothing was sent),或
-//   - error.data 明说 requestSent === false 或 effectsApplied === false(Orca 源码里「请求没发出/没有生效」的标记)。
-// 其余一切(退出码 0 的 ok:false、超时、信号、读不懂、未知错误码、runtime_timeout 之类「可能已被接受」的)都是 'unknown'。
-// terminal_gone 不算:终端可能是在收到提示词之后才退出的。
-// 依据:本机 /Applications/Orca.app 的 orca CLI(terminal send --help 与 out/cli/index.js),2026-12-06 读取。
+// 依据:本机 /Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/cli 的真实源码(2026-12-06 只读):
+//   runtime/connection/terminal-prompt-mutation-recovery.js —— 送达无法证明时**保留原错误码**,只加
+//     data.deliveryOutcome:'unknown' 与 data.retrySafe:false(并删掉 orchestrationRequestId);
+//   runtime/connection/transport.js、client-error-recovery.js、runtime-restarting-error.js —— 只有请求确实没写出去
+//     才设 data.requestSent:false;
+//   terminals/terminal-send.js + terminal-format.js —— 成功时 result.send = { accepted, prompt:{ requestId, stages, observation, provider } },
+//     stages 依次是 input_accepted、turn_started;--wait-submit 超时只返回 input_accepted(不重发)。
+// 判定(优先级从高到低):
+//   1. 任何一层(顶层 / error / error.data)有 deliveryOutcome:'unknown' 或 retrySafe:false → 'unknown'(哪怕错误码是 terminal_handle_stale);
+//   2. 进程正常退出、退出码非 0、输出 { ok:false },且 requestSent:false 或 effectsApplied:false,或错误码在 NOT_SENT_CODES → 'rejected';
+//   3. 其余一切 → 'unknown'。terminal_gone 不算(终端可能是收到提示词之后才退出的)。
 export const NOT_SENT_CODES = new Set(['terminal_handle_stale', 'terminal_not_found', 'runtime_source_unverifiable', 'runtime_source_mismatch']);
-const retryIdOf = (err) => (typeof err?.data?.orchestrationRequestId === 'string' ? err.data.orchestrationRequestId : null);
-function classifyError(err) {
-  const d = err?.data && typeof err.data === 'object' ? err.data : {};
-  const provenNotSent = NOT_SENT_CODES.has(err?.code) || d.requestSent === false || d.effectsApplied === false;
-  return { kind: provenNotSent ? 'rejected' : 'unknown', code: err?.code ?? null, retryRequest: retryIdOf(err) };
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+export function deliveryUnknownMarked(...layers) {
+  return layers.map(obj).some((l) => l.deliveryOutcome === 'unknown' || l.retrySafe === false);
+}
+const retryIdOf = (err) => (typeof obj(obj(err).data).orchestrationRequestId === 'string' ? err.data.orchestrationRequestId : null);
+function classifyError(top, err) {
+  const d = obj(obj(err).data);
+  const base = { code: obj(err).code ?? null, retryRequest: retryIdOf(err) };
+  if (deliveryUnknownMarked(top, err, d)) return { ...base, kind: 'unknown', why: 'orca marked the delivery outcome unknown (retrySafe:false)' };
+  const provenNotSent = d.requestSent === false || d.effectsApplied === false || NOT_SENT_CODES.has(base.code);
+  return { ...base, kind: provenNotSent ? 'rejected' : 'unknown', why: obj(err).message ?? '' };
 }
 // execFileSync 抛出的错误 → { kind:'rejected'|'unknown', code, retryRequest, why }
 export function sendFailure(e) {
   if (e?.code === 'ENOENT' || e?.code === 'EACCES') return { kind: 'rejected', code: e.code, retryRequest: null, why: 'orca could not start' };
   if (e?.signal || e?.code === 'ETIMEDOUT') return { kind: 'unknown', code: e.code ?? e.signal, retryRequest: null, why: 'timed out or killed' };
+  let raw = null; try { raw = JSON.parse(String(e?.stdout ?? '').trim()); } catch {}
   const o = parseOrcaOutput(e?.stdout);
-  if (!Number.isInteger(e?.status) || e.status === 0 || !o || o.ok) return { kind: 'unknown', code: null, retryRequest: null, why: 'unreadable failure' };
-  return { ...classifyError(o.error), why: o.error?.message ?? '' };
+  if (!Number.isInteger(e?.status) || e.status === 0 || !o) return { kind: 'unknown', code: null, retryRequest: null, why: 'unreadable failure' };
+  if (o.ok) return { ...promptReceipt(o.result), kind: 'unknown', why: `exit ${e.status} with ok:true${o.result?.send?.accepted === false ? ' (input refused)' : ''}` };
+  return classifyError(raw, o.error);
 }
-// 退出码 0 时的输出 → null(发出去了)或 { kind:'unknown', … }(ok:false 或读不懂;退出码 0 从不算「确定没发」)
+// 成功回执里的提示词阶段:{ requestId, stages, observation }
+function promptReceipt(result) {
+  const pr = obj(obj(obj(result).send).prompt);
+  const id = typeof pr.requestId === 'string' && pr.requestId !== 'unsupported-old-host' ? pr.requestId : null;
+  return { retryRequest: id, stages: Array.isArray(pr.stages) ? pr.stages : [], observation: pr.observation ?? null, code: null };
+}
+// 退出码 0 时的输出:
+//   null                        —— accepted:true 且阶段里有 turn_started(Codex 的回合确实开始了);
+//   { kind:'accepted', … }      —— accepted:true、只到 input_accepted(--wait-submit 超时):Orca 说「未证实」不是「失败」,继续等;
+//   { kind:'unknown', … }       —— 其余一切(ok:false、标了送达未知、accepted 不是 true、没有阶段、权限/进程被替换的观察结果、读不懂)。
 export function sendOutcome(stdout) {
+  let raw = null; try { raw = JSON.parse(String(stdout ?? '').trim()); } catch {}
   const o = parseOrcaOutput(stdout);
-  if (o?.ok) return null;
-  return { kind: 'unknown', code: o?.error?.code ?? null, retryRequest: o ? retryIdOf(o.error) : null, why: o ? 'ok:false with exit code 0' : 'unreadable output' };
+  if (!o) return { kind: 'unknown', code: null, retryRequest: null, why: 'unreadable output' };
+  if (!o.ok) return { ...classifyError(raw, o.error), kind: 'unknown', why: 'ok:false with exit code 0' };
+  const rec = promptReceipt(o.result);
+  const send = obj(o.result.send);
+  if (deliveryUnknownMarked(raw, o.result, send, send.prompt)) return { ...rec, kind: 'unknown', why: 'orca marked the delivery outcome unknown' };
+  if (send.accepted !== true) return { ...rec, kind: 'unknown', why: 'send.accepted is not true' };
+  if (rec.observation === 'permission' || rec.observation === 'incarnation_replaced') return { ...rec, kind: 'unknown', why: `delivery observation ${rec.observation}` };
+  if (rec.stages.includes('turn_started')) return null;
+  if (rec.stages.includes('input_accepted')) return { ...rec, kind: 'accepted', why: 'input accepted; turn start not observed yet' };
+  return { ...rec, kind: 'unknown', why: 'no recognized delivery stage' };
 }
 
 export const listTerminals = () => {

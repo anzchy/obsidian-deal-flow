@@ -122,12 +122,13 @@ function registerListener(ctx) {
   log(`listener event ${ctx.runId} registered (route ${ctx.route}): ${ctx.dir}`);
 }
 
-// 发送并分类:返回 null(发出去了)或 { kind:'rejected'|'unknown', code, retryRequest, why };结果记进事件目录的 task-send.json
+// 发送并分类:返回 null(回合已开始)或 { kind:'accepted'|'rejected'|'unknown', code, retryRequest, stages, why };
+// 结果(含 orca 的 requestId)记进事件目录的 <what>-send.json
 function trySend(ctx, what, text, wait) {
   let r;
   try { r = sendOutcome(orca(["terminal", "send", "--terminal", ctx.pane, "--text", text, "--enter", "--wait-submit", String(wait), "--json"], SEND_TIMEOUT_MS)); }
   catch (e) { log(`send error: ${String(e.message).split("\n")[0]}`); r = sendFailure(e); }
-  try { atomicWrite(join(ctx.dir, `${what}-send.json`), JSON.stringify({ at: new Date().toISOString(), sent: !r, ...(r || {}) }, null, 2) + "\n"); } catch {}
+  try { atomicWrite(join(ctx.dir, `${what}-send.json`), JSON.stringify({ at: new Date().toISOString(), turn_started: !r, ...(r || {}) }, null, 2) + "\n"); } catch {}
   return r;
 }
 // 任务还没发:取消事件是安全的
@@ -137,7 +138,8 @@ async function clearAndStartWorker(ctx) {
   if (!flag("no-clear")) {
     log("sending /clear");
     const c = trySend(ctx, "clear", "/clear", 8);
-    if (c) cancelAndDie(ctx, `orca send /clear failed (${c.kind}${c.code ? ` ${c.code}` : ""})`);
+    // /clear 不会开始回合:input_accepted(accepted)就算成功
+    if (c && c.kind !== "accepted") cancelAndDie(ctx, `orca send /clear failed (${c.kind}${c.code ? ` ${c.code}` : ""})`);
     await sleep(2500);
   }
   if (ctx.route === "exit-notify") registerWaiter(ctx.dir);
@@ -151,6 +153,13 @@ function sendTask(ctx) {
   if (!r) return;
   if (r.kind === "rejected") cancelAndDie(ctx, `orca proved the task was not delivered (${r.code})`);
   const retry = r.retryRequest ? `\norca 报告的请求 ID:${r.retryRequest}(已记在 ${join(ctx.dir, "task-send.json")};只有确认 Codex 没收到时,才用 orca terminal send … --retry-request ${r.retryRequest} 重放,它不会发两次)` : "";
+  // 输入已被接受、但还没看到回合开始(--wait-submit 超时):Orca 说这是「未证实」不是「失败」——不取消,照常等;
+  // 之后任何提前退出的提示里都带上 requestId
+  if (r.kind === "accepted") {
+    log(`task input accepted; turn start not observed yet (orca request ${r.retryRequest ?? "?"}); waiting for the session`);
+    ctx.reattach += retry;
+    return;
+  }
   die(6, `orca send did not confirm the task (${r.why || r.kind}${r.code ? `, ${r.code}` : ""}); Codex may already have it. 事件 ${ctx.runId} 仍在等待,取回命令:${ctx.retrieve}${retry}`);
 }
 

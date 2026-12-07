@@ -15,7 +15,7 @@ import { performance } from 'node:perf_hooks';
 import { randomBytes } from 'node:crypto';
 import { makePoller, reportBaseline, validCursor } from './poll.mjs';
 import { listTerminals, snapshotOf, identityProblem, checkIdentity, readScreen, classifyInput, sendLine, readStream } from './orca.mjs';
-import { tryLock, releaseLock, readOwner, ownerAlive, ownerStatus, selfOwner, pidAlive, pidStatus, createExclusive } from './proc.mjs';
+import { tryLock, releaseLock, readOwner, ownerAlive, ownerStatus, selfOwner, pidAlive, pidStatus, createExclusive, breakerStuck } from './proc.mjs';
 
 export const LISTEN_SCRIPT = fileURLToPath(import.meta.url);
 export const EVENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -45,9 +45,13 @@ const iso = () => new Date().toISOString();
 const log = (m) => console.error(`[listener ${iso()}] ${m}`);
 
 // ---------- 文件(全部原子写:临时文件 + rename;独占创建用 link)----------
+// 测试用的确定性崩溃注入:DEAL_FLOW_LISTENER_TEST_CRASH_BEFORE_RENAME=<文件名> 时,写完这个文件的临时文件、rename 之前自杀(SIGKILL)。
+// 只读环境变量,不影响正常运行。
+const CRASH_BEFORE_RENAME = process.env.DEAL_FLOW_LISTENER_TEST_CRASH_BEFORE_RENAME || null;
 export function atomicWrite(path, text) {
   const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
   writeFileSync(tmp, text, { mode: 0o600 });
+  if (CRASH_BEFORE_RENAME && basename(path) === CRASH_BEFORE_RENAME) process.kill(process.pid, 'SIGKILL');
   renameSync(tmp, path);
 }
 const writeJson = (p, v) => atomicWrite(p, JSON.stringify(v, null, 2) + '\n');
@@ -77,9 +81,9 @@ export function tighten(dir, { recurse = true } = {}, failures = []) {
   return failures;
 }
 // 收紧并报告:失败写一行 attention.log(事件目录内的失败写进该事件)
-function secure(dir, opts, eventDir = dir) {
+function secure(dir, opts, { isRoot = false } = {}) {
   const failed = tighten(dir, opts);
-  if (failed.length) attention(eventDir, `tighten-failed ${failed.map((f) => `${f.path}:${f.error}`).join(' ')}`);
+  if (failed.length) attention(dir, `tighten-failed ${failed.map((f) => `${f.path}:${f.error}`).join(' ')}`, isRoot ? { root: dir, name: '(root)' } : {});
   return failed;
 }
 
@@ -110,7 +114,8 @@ export function validReceipt(dir) {
   if (!r || typeof r !== 'object' || Array.isArray(r) || !c || r.route !== c.route) return false;
   const date = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
   if (r.route === 'exit-notify') return Number.isInteger(r.waiter_pid) && r.waiter_pid > 0 && date(r.delivered_at);
-  if (r.route === 'orca-terminal') return r.terminal === c.destination?.terminal && r.token === `${TOKEN_PREFIX}${c.event}` && date(r.sent_at);
+  if (r.route === 'orca-terminal') return r.terminal === c.destination?.terminal && r.cwd === c.destination?.cwd
+    && r.token === `${TOKEN_PREFIX}${c.event}` && date(r.sent_at);
   return false;
 }
 export const sendAttempted = (dir) => existsSync(F(dir, 'send-attempt.json'));
@@ -127,9 +132,10 @@ function setStatus(dir, state, extra = {}) {
   writeJson(F(dir, 'status.json'), s);
   return s;
 }
-function attention(dir, reason) {
-  const line = `${iso()} ${basename(dir)} ${reason} dir=${dir}\n`;
-  try { appendAtomic(join(dirname(dir), 'attention.log'), line); } catch {}
+// attention.log 永远在事件根目录下(status 读的位置):事件 → <root>/attention.log;根目录本身 → <root>/attention.log
+function attention(dir, reason, { root = dirname(dir), name = basename(dir) } = {}) {
+  const line = `${iso()} ${name} ${reason} dir=${dir}\n`;
+  try { appendAtomic(join(root, 'attention.log'), line); } catch {}
   log(`attention: ${reason}`);
 }
 
@@ -212,7 +218,7 @@ export function buildConfig(o) {
 export function registerEvent(opts, stateRoot = defaultStateRoot(), prebuilt = null) {
   const config = prebuilt ?? buildConfig(opts);
   mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
-  secure(stateRoot, { recurse: false }, stateRoot);
+  secure(stateRoot, { recurse: false }, { isRoot: true });
   const dir = join(stateRoot, config.event);
   if (existsSync(dir)) { const have = reuse(dir, config); secure(dir); return { dir, config: have, created: false }; }
 
@@ -234,6 +240,11 @@ export function registerEvent(opts, stateRoot = defaultStateRoot(), prebuilt = n
   }
   if (config.poll.kind === 'report') config.poll_baseline = reportBaseline(config.poll.report);
 
+  // 时间下限取在同步的 Orca 查询**之后**、发布之前的这一刻(与调用方给的下限取较晚者):查询期间的会话活动不算
+  const publishAt = Date.now();
+  if (config.poll.kind === 'codex-rollout') config.poll.since_ms = Math.max(config.poll.since_ms ?? 0, publishAt);
+  config.created_ms = Math.max(config.created_ms, publishAt);
+  config.created_at = new Date(config.created_ms).toISOString();
   const staging = join(stateRoot, `${STAGING_PREFIX}${config.event}-${randomBytes(4).toString('hex')}`);
   mkdirSync(staging, { mode: 0o700 });
   writeJson(F(staging, 'config.json'), config);
@@ -556,6 +567,12 @@ export function cancelEvent(dir, reason) {
 export function eventLines(stateRoot, { all = false } = {}) {
   if (!existsSync(stateRoot)) return [];
   const out = [];
+  // 根目录本身权限不是 0700(收紧失败会记进 <root>/attention.log):status 直接报出来,指向那个文件
+  try {
+    const mode = statSync(stateRoot).mode & 0o777;
+    if (mode & 0o077) out.push({ level: 'attention', state: 'root-insecure', event: '(root)', dir: stateRoot,
+      reasons: [`mode-${mode.toString(8)}`, `see-${join(stateRoot, 'attention.log')}`] });
+  } catch {}
   for (const name of readdirSync(stateRoot).sort()) {
     if (name.startsWith('.')) continue; // 暂存目录、归档
     const dir = join(stateRoot, name);
@@ -572,6 +589,7 @@ export function eventLines(stateRoot, { all = false } = {}) {
     const ws = workerState(dir);
     const workerNeeded = ACTIVE_STATES.has(state) && !(state === 'notification-ready' && config.route === 'exit-notify')
       && !(state === 'deferred-user-typing' && st.retrying === false);
+    if (breakerStuck(F(dir, 'worker.lock'))) reasons.push('lock-breaker-stuck');
     if (workerNeeded && ws !== 'alive' && ws !== 'starting') reasons.push(ws === 'foreign' || ws === 'unknown' ? `worker-${ws}` : 'worker-stopped');
     if (config.route === 'exit-notify' && state !== 'delivered' && state !== 'cancelled' && liveWaiters(dir) === 0) reasons.push('no-waiter');
     const level = reasons.length ? 'attention' : (state === 'delivered' || state === 'ready' || state === 'cancelled') ? 'unacked' : 'pending';
@@ -603,7 +621,9 @@ function closedAt(dir) {
   try { const t = Date.parse(readJson(F(dir, 'ack.json')).acked_at); if (Number.isFinite(t)) return t; } catch {}
   // 合法回执已经意味着「不是不确定的发送」(isUncertain = 有发送标记且没有合法回执)
   if (!validReceipt(dir) || readStatus(dir)?.state !== 'delivered') return null;
-  try { const r = readJson(F(dir, 'receipt.json')); const t = Date.parse(r.delivered_at ?? r.sent_at); return Number.isFinite(t) ? t : null; } catch { return null; }
+  // 送达时间按路线取:exit-notify 是 delivered_at(等待者打印完的时刻),orca-terminal 是 sent_at(令牌发出的时刻)
+  const field = { 'exit-notify': 'delivered_at', 'orca-terminal': 'sent_at' };
+  try { const r = readJson(F(dir, 'receipt.json')); const t = Date.parse(r[field[r.route]]); return Number.isFinite(t) ? t : null; } catch { return null; }
 }
 export function prune(stateRoot, days, { dryRun = false } = {}) {
   const cutoff = Date.now() - days * 86400000;

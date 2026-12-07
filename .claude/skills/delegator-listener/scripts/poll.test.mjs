@@ -35,21 +35,20 @@ test('旧提示词原样(Run ID: acc-xxx. Read …):能定位并取到结论', (
   assert.equal(parseRollout(t, 'acc-mq2x9k-ab1').state, 'waiting-prompt', '前缀不算');
 });
 
-test('结论归属:只认我们那条用户消息所在回合(turn_id)的 task_complete;别的回合的 ALL PASS 不算', () => {
+test('结论归属:只认我们那条用户消息自带的 turn_id;别的回合的 ALL PASS 不算;不做任何推断', () => {
   const ours = [J(taskStarted('turn-ours')), J(userPrompt('Run ID: acc-1 | go', { turn: 'turn-ours' }))];
   const other = J(taskComplete('别的回合\nALL PASS', { turn: 'turn-other' }));
   assert.equal(parseRollout([...ours, other].join('\n'), 'acc-1').state, 'running');
   const done = [...ours, other, J(taskComplete('本回合\nHAS FAILURES', { turn: 'turn-ours' }))];
   assert.equal(parseRollout(done.join('\n'), 'acc-1').message, '本回合\nHAS FAILURES');
-  // 用户消息没带 turn_id:取它之前开始的回合
-  const noMeta = [J(taskStarted('t1')), J(userPrompt('Run ID: acc-1 | go', { turn: null })), J(taskComplete('别的\nALL PASS', { turn: 't9' }))];
-  assert.equal(parseRollout(noMeta.join('\n'), 'acc-1').state, 'running');
-  assert.equal(parseRollout([...noMeta, J(taskComplete('t1 的\nALL PASS', { turn: 't1' }))].join('\n'), 'acc-1').message, 't1 的\nALL PASS');
-  // 之前的回合已结束、提示词之后才开始新回合:认那个新回合
-  const later = [J(taskStarted('t0')), J(taskComplete('t0\nALL PASS', { turn: 't0' })), J(userPrompt('Run ID: acc-1 | go', { turn: null })), J(taskStarted('t2')),
-    J(taskComplete('t7\nALL PASS', { turn: 't7' }))];
-  assert.equal(parseRollout(later.join('\n'), 'acc-1').state, 'running');
-  assert.equal(parseRollout([...later, J(taskComplete('t2 的\nHAS FAILURES', { turn: 't2' }))].join('\n'), 'acc-1').message, 't2 的\nHAS FAILURES');
+  // 提示词不带 turn_id:前面开始的回合不认(不推断)→ 无法归属
+  const before = [J(taskStarted('t1')), J(userPrompt('Run ID: acc-1 | go', { turn: null })), J(taskComplete('t1 的\nALL PASS', { turn: 't1' }))];
+  assert.equal(parseRollout(before.join('\n'), 'acc-1').state, 'unattributed');
+  // 第 4 轮复核的复现:没有归属的提示 → 无关回合开始 → 无关回合的 ALL PASS ⇒ 不是 complete
+  const repro = [J(userPrompt('Run ID: acc-1 | go', { turn: null })), J(taskStarted('other')), J(taskComplete('无关回合\nALL PASS', { turn: 'other' }))];
+  const r = parseRollout(repro.join('\n'), 'acc-1');
+  assert.equal(r.state, 'unattributed');
+  assert.notEqual(r.state, 'complete');
 });
 
 test('只有用户消息里的 Run ID 才是起点;助手消息里提到不算', () => {

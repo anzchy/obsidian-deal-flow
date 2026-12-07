@@ -203,10 +203,54 @@ test("发送失败分类:只有能证明没送达的 orca 错误才算没发;其
   assert.equal(sendFailure({ signal: "SIGKILL", status: null }).kind, "unknown");
   assert.equal(sendFailure({ status: 1, stdout: "garbage", stderr: "send failed" }).kind, "unknown");
   assert.equal(sendFailure({ status: 1, stdout: JSON.stringify({ ok: true, result: {} }) }).kind, "unknown");
-  // 退出码 0:正常 → null;ok:false(哪怕是 terminal_handle_stale)或读不懂 → 不知道
-  assert.equal(sendOutcome(JSON.stringify({ ok: true, result: { status: "accepted" } })), null);
+  // 退出码 0:ok:false(哪怕是 terminal_handle_stale)或读不懂 → 不知道
   assert.equal(sendOutcome(JSON.stringify({ ok: false, error: { code: "terminal_handle_stale" } })).kind, "unknown");
   assert.equal(sendOutcome("not json").kind, "unknown");
+});
+
+test("Orca 自己标了「送达未知」(deliveryOutcome:'unknown' / retrySafe:false):优先于错误码白名单与 requestSent:false,一律不知道", () => {
+  // 照真实 Orca 的 attachUnknownTerminalPromptRecovery:保留原错误码,在 data 里加 deliveryOutcome:'unknown'、retrySafe:false
+  const err = (error, top = {}) => ({ status: 1, stdout: JSON.stringify({ ok: false, ...top, error }) });
+  const stale = { code: "terminal_handle_stale", message: "stale (fake)" };
+  assert.equal(sendFailure(err(stale)).kind, "rejected", "没有标记的 stale 仍是确定没发");
+  assert.equal(sendFailure(err({ ...stale, data: { deliveryOutcome: "unknown", retrySafe: false, nextSteps: ["x"] } })).kind, "unknown");
+  assert.equal(sendFailure(err({ ...stale, data: { retrySafe: false } })).kind, "unknown", "只有 retrySafe:false");
+  assert.equal(sendFailure(err({ ...stale, data: { deliveryOutcome: "unknown" } })).kind, "unknown", "只有 deliveryOutcome");
+  assert.equal(sendFailure(err({ ...stale, deliveryOutcome: "unknown" })).kind, "unknown", "标记在 error 对象上");
+  assert.equal(sendFailure(err(stale, { retrySafe: false })).kind, "unknown", "标记在顶层");
+  assert.equal(sendFailure(err({ code: "terminal_not_found", data: { requestSent: false, deliveryOutcome: "unknown" } })).kind, "unknown", "requestSent:false 与标记同时出现:标记优先");
+  assert.equal(sendFailure(err({ code: "x", data: { requestSent: false } })).kind, "rejected", "只有 requestSent:false 才算没发");
+  assert.equal(sendFailure(err({ code: "x", data: { requestSent: false, retrySafe: true } })).kind, "rejected", "retrySafe:true 不是标记");
+  // 退出码 0 的成功回应里带标记也一样
+  const ok = (send, top = {}) => JSON.stringify({ ok: true, result: { ...top, send: { handle: "h", accepted: true, prompt: { requestId: "req-1", stages: ["input_accepted", "turn_started"], ...send } } } });
+  assert.equal(sendOutcome(ok({})), null);
+  assert.equal(sendOutcome(ok({ deliveryOutcome: "unknown" })).kind, "unknown");
+  assert.equal(sendOutcome(ok({}, { retrySafe: false })).kind, "unknown");
+});
+
+test("发送成功的回应要看 result.send 的阶段:turn_started 才算开始;只到 input_accepted 是「已接受」继续等;其余都是不知道", () => {
+  const ok = (send) => JSON.stringify({ ok: true, result: { send } });
+  const prompt = (p) => ({ requestId: "req-demo-3", provider: "codex", observation: "observed", ...p });
+  assert.equal(sendOutcome(ok({ handle: "h", accepted: true, prompt: prompt({ stages: ["input_accepted", "turn_started"] }) })), null);
+  const acc = sendOutcome(ok({ handle: "h", accepted: true, prompt: prompt({ stages: ["input_accepted"] }) }));
+  assert.equal(acc.kind, "accepted");
+  assert.equal(acc.retryRequest, "req-demo-3", "记下 requestId");
+  for (const [name, send] of [
+    ["没有 prompt", { handle: "h", accepted: true }],
+    ["没有阶段", { handle: "h", accepted: true, prompt: prompt({}) }],
+    ["阶段为空", { handle: "h", accepted: true, prompt: prompt({ stages: [] }) }],
+    ["accepted:false", { handle: "h", accepted: false, refusedReason: "busy", prompt: prompt({ stages: ["input_accepted", "turn_started"] }) }],
+    ["没有 accepted", { handle: "h", prompt: prompt({ stages: ["input_accepted", "turn_started"] }) }],
+    ["观察到权限提示", { handle: "h", accepted: true, prompt: prompt({ stages: ["input_accepted", "turn_started"], observation: "permission" }) }],
+    ["进程被替换", { handle: "h", accepted: true, prompt: prompt({ stages: ["input_accepted", "turn_started"], observation: "incarnation_replaced" }) }],
+    ["阶段读不懂", { handle: "h", accepted: true, prompt: prompt({ stages: ["something_else"] }) }],
+  ]) assert.equal(sendOutcome(ok(send))?.kind, "unknown", name);
+  assert.equal(sendOutcome(JSON.stringify({ ok: true, result: {} })).kind, "unknown", "没有 send");
+  assert.equal(sendOutcome(JSON.stringify({ ok: true, result: { status: "accepted" } })).kind, "unknown", "旧的形状不再算成功");
+  // 旧版 Orca 主机:requestId 是占位符,不当成可重放的 ID
+  const old = sendOutcome(ok({ handle: "h", accepted: true, prompt: { requestId: "unsupported-old-host", provider: "old-host", observation: "unsupported", stages: ["input_accepted"] } }));
+  assert.equal(old.kind, "accepted");
+  assert.equal(old.retryRequest, null);
 });
 
 test("任务被 orca 明确拒绝(退出 1 + terminal_handle_stale):退出 6,监听事件被取消,worker 停下", T, async (t) => {
@@ -231,6 +275,22 @@ test("任务发送超时(--wait-submit 等不到,但 Codex 其实收到了):不�
   assert.equal(w.code, 0, w.err);
   assert.match(w.out, /ALL PASS/);
   assert.equal(h.status("acc-t97h").state, "delivered");
+});
+
+test("发送只到 input_accepted(没看到 turn_started):不取消、不退出,照常等结果并以 0 退出;task-send.json 记下 requestId", T, async (t) => {
+  const { h, child, promptSent } = acceptance(t, "acc-t97ia", [], { sendStages: ["input_accepted"], sendRequestId: "req-demo-ia" });
+  await promptSent();
+  await until(() => h.has("acc-t97ia", "task-send.json"), 8000, "task-send.json");
+  const rec = h.json("acc-t97ia", "task-send.json");
+  assert.equal(rec.kind, "accepted");
+  assert.equal(rec.turn_started, false);
+  assert.equal(rec.retryRequest, "req-demo-ia");
+  assert.deepEqual(rec.stages, ["input_accepted"]);
+  h.writeRollout("t97ia", [userPrompt(prompt("acc-t97ia")), toolCall(), taskComplete("后来开始了(虚构)\nALL PASS")]);
+  const { code } = await child.done;
+  assert.equal(code, 0, child.errText);
+  assert.equal(h.has("acc-t97ia", "cancel.json"), false);
+  assert.match(child.errText, /turn start not observed yet \(orca request req-demo-ia\)/);
 });
 
 test("监听器总时限先到、一直没找到会话:退出 6(与原版一致),不是 2", T, async (t) => {
@@ -263,6 +323,8 @@ for (const [name, patch] of [
   ["退出码 0 + ok:false", { rejectExit: 0, rejectCode: "terminal_handle_stale" }],
   ["未知错误码", { rejectCode: "brand_new_code" }],
   ["不确定的传输错误(runtime_timeout,带 retry-request ID)", { rejectCode: "runtime_timeout", rejectData: { orchestrationRequestId: "req-demo-7" } }],
+  ["terminal_handle_stale 但 Orca 标了送达未知(deliveryOutcome:'unknown', retrySafe:false)", { rejectCode: "terminal_handle_stale", rejectData: { deliveryOutcome: "unknown", retrySafe: false, nextSteps: ["check the pane"] } }],
+  ["terminal_not_found + requestSent:false,但顶层标了 retrySafe:false", { rejectCode: "terminal_not_found", rejectData: { requestSent: false }, rejectTop: { retrySafe: false } }],
 ]) {
   test(`任务发送出错但不能证明没送达(${name}):不取消、worker 继续等、退出 6 并给取回命令;记下 orca 的回应;结果之后照样能取回`, T, async (t) => {
     const id = `acc-u${Math.random().toString(36).slice(2, 7)}`;
@@ -272,9 +334,9 @@ for (const [name, patch] of [
     assert.match(child.errText, new RegExp(`事件 ${id} 仍在等待,取回命令:node .*listen-notify\\.mjs wait --event ${id}`));
     assert.equal(h.has(id, "cancel.json"), false, "没有取消");
     const rec = h.json(id, "task-send.json");
-    assert.equal(rec.sent, false);
+    assert.equal(rec.turn_started, false);
     assert.equal(rec.kind, "unknown");
-    if (patch.rejectData) { assert.equal(rec.retryRequest, "req-demo-7"); assert.match(child.errText, /req-demo-7/); }
+    if (patch.rejectData?.orchestrationRequestId) { assert.equal(rec.retryRequest, "req-demo-7"); assert.match(child.errText, /req-demo-7/); }
     h.writeRollout(id, [userPrompt(prompt(id)), taskComplete("其实送到了(虚构)\nALL PASS")]);
     await until(() => h.has(id, "notification.txt"), 10000, "notification");
     const w = h.cli(["wait", "--event", id]);

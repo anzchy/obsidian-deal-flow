@@ -2,9 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, utimesSync, existsSync, readFileSync, mkdirSync, statSync, readdirSync, chmodSync, rmSync } from 'node:fs';
-import { tryLock, procInfo, ownerStatus, selfOwner, removeIfToken, BREAKER_STALE_MS } from './proc.mjs';
+import { tryLock, procInfo, ownerStatus, selfOwner, removeIfToken, breakStale, BREAKER_STALE_MS } from './proc.mjs';
 import { workerState, atomicWrite, registerEvent, ensureWorker, tighten } from './listen-notify.mjs';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { LISTEN, makeEnv, until, sleep, killGroup, claudeScreen, userPrompt, taskComplete, toolCall } from './fixtures/harness.mjs';
@@ -165,10 +166,10 @@ test('拉起 worker 在 spawn.lock 里:别人持有 spawn.lock 时不 spawn;放�
   process.kill(h.workerPid('ev-spawnlock'), 'SIGKILL');
 });
 
-test('锁:拆锁短锁超过 10 秒仍不强拆,除非核对过它的持有者已死;持有者已死才拆并接管', T, (t) => {
+test('锁:拆锁短锁从不强拆——持有者活着算被持有;持有者已死且超过 10 秒报 lock-breaker-stuck,仍不动它', T, (t) => {
   const h = makeEnv(t);
-  const dir = join(h.dir, 'lockdir');
-  mkdirSync(dir);
+  const rep = join(h.dir, 'r.md');
+  const { dir } = registerEvent({ event: 'ev-breaker', task: 'ev-breaker', route: 'none', poll: 'report', report: rep, max_minutes: '1' }, h.root);
   const lock = join(dir, 'worker.lock'), breaker = `${lock}.break`;
   const stale = { pid: 999999, start: 'x', token: 'dead-worker', role: 'worker' };
   const old = (Date.now() - BREAKER_STALE_MS - 5000) / 1000;
@@ -179,12 +180,94 @@ test('锁:拆锁短锁超过 10 秒仍不强拆,除非核对过它的持有者�
   assert.equal(tryLock(lock, selfOwner('worker')), 'held', '短锁的持有者还活着(启动时间相符)');
   assert.equal(JSON.parse(readFileSync(breaker, 'utf8')).token, live.token);
   assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, 'dead-worker');
+  assert.doesNotMatch(h.cli(['status']).out, /lock-breaker-stuck/, '持有者活着不算卡住');
   writeFileSync(breaker, JSON.stringify({ ...live, pid: 999998, token: 'dead-breaker' }));
   utimesSync(breaker, old, old);
+  assert.equal(breakStale(lock, 'dead-worker', selfOwner('worker')), 'breaker-stuck');
+  assert.equal(tryLock(lock, selfOwner('worker')), 'held', '持有者已死也不强拆短锁');
+  assert.equal(JSON.parse(readFileSync(breaker, 'utf8')).token, 'dead-breaker', '短锁原样留着');
+  assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, 'dead-worker', '陈旧锁也没动');
+  const st = h.cli(['status']);
+  assert.equal(st.code, 3, st.out);
+  assert.match(st.out, /ev-breaker.*why=.*lock-breaker-stuck/);
+  // 人删掉短锁后照常接管
+  rmSync(breaker);
   const me = selfOwner('worker');
   assert.equal(tryLock(lock, me), 'acquired');
   assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, me.token);
   assert.equal(existsSync(breaker), false);
+});
+
+test('锁:三方竞态——A 看到陈旧锁 X,拿到短锁前 B 已换成自己的活锁:A 重新核对后什么也不移(锁文件 ctime 不变,不留中间文件)', T, (t) => {
+  const h = makeEnv(t);
+  const dir = join(h.dir, 'lockdir');
+  mkdirSync(dir);
+  const lock = join(dir, 'worker.lock');
+  const b = selfOwner('worker'); // B:活着(本进程,启动时间相符)
+  writeFileSync(lock, JSON.stringify(b));
+  const before = statSync(lock);
+  const a = selfOwner('worker');
+  assert.equal(breakStale(lock, 'X-stale', a), 'changed', '令牌已不是 A 看到的陈旧令牌');
+  // B 的锁里恰好仍是陈旧令牌、但持有者活着(例如 pid 被复用后又判活):也不移
+  const reused = { ...b, token: 'X-stale' };
+  writeFileSync(lock, JSON.stringify(reused));
+  const before2 = statSync(lock);
+  assert.equal(breakStale(lock, 'X-stale', a), 'changed', '持有者不再判为 dead');
+  const after = statSync(lock);
+  assert.equal(after.ctimeMs, before2.ctimeMs, 'rename 会改 ctime;没有被移开过');
+  assert.equal(after.ino, before2.ino);
+  assert.notEqual(before.ino, undefined);
+  assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, 'X-stale');
+  assert.deepEqual(readdirSync(dir).filter((n) => n !== 'worker.lock'), [], '没有 .aside/.stolen/.break 留下');
+  // 真正陈旧(令牌相符、持有者已死)才移开
+  writeFileSync(lock, JSON.stringify({ pid: 999999, start: 'x', token: 'X-stale' }));
+  assert.equal(breakStale(lock, 'X-stale', a), 'retry');
+  assert.equal(existsSync(lock), false);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('ps 失败的各种形状都算判断不了:退出 1 但 stderr 有字不算「进程不在」;自己的启动时间读失败不缓存;没有启动时间的活 pid 不接管', T, (t) => {
+  const h = makeEnv(t);
+  const dir = join(h.dir, 'lockdir');
+  mkdirSync(dir);
+  const bin = join(h.dir, 'ps1bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\necho "ps: sysctl failed (fake)" >&2\nexit 1\n', { mode: 0o755 });
+  const lock = join(dir, 'worker.lock');
+  const live = selfOwner('worker');
+  assert.ok(live.start, '换掉 ps 之前读到了启动时间');
+  writeFileSync(lock, JSON.stringify(live));
+  const path0 = process.env.PATH;
+  process.env.PATH = `${bin}:${path0}`;
+  try {
+    assert.ok(procInfo(process.pid)?.error, '退出 1 + stderr:不是「没有这个进程」');
+    assert.equal(ownerStatus(live), 'unknown');
+    assert.equal(tryLock(lock, selfOwner('worker')), 'held');
+    assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, live.token, '没有被接管');
+  } finally { process.env.PATH = path0; }
+  // 真实 ps:刚退出的(范围内的)pid 是退出 1 + 空输出 → 进程不在;pid 超出范围时 ps 在 stderr 报错 → 判断不了
+  const gone = spawnSync('true').pid;
+  assert.equal(procInfo(gone), null);
+  assert.ok(procInfo(999999)?.error, 'process id too large 不算「进程不在」(probe 先用 kill(0) 的 ESRCH 判死)');
+  assert.equal(ownerStatus({ pid: process.pid, start: null, token: 'nostart' }), 'unknown', '没有启动时间、pid 还在:证明不了已死');
+  assert.equal(ownerStatus({ pid: 999999, start: null, token: 'nostart' }), 'dead');
+});
+
+test('selfOwner:ps 失败时 start 为 null,且不把失败缓存下来(之后 ps 好了就读到)', T, (t) => {
+  const h = makeEnv(t);
+  const bin = join(h.dir, 'ps2bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\necho "ps: broken (fake)" >&2\nexit 2\n', { mode: 0o755 });
+  const probe = (envPath) => spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import { selfOwner } from ${JSON.stringify(new URL('./proc.mjs', import.meta.url).href)};
+     const a = selfOwner('w'); process.env.PATH = ${JSON.stringify(process.env.PATH)}; const b = selfOwner('w');
+     console.log(JSON.stringify([a.start, b.start]));`], { env: { ...process.env, PATH: envPath }, encoding: 'utf8' });
+  const r = probe(`${bin}:${process.env.PATH}`);
+  assert.equal(r.status, 0, r.stderr);
+  const [a, b] = JSON.parse(r.stdout);
+  assert.equal(a, null, 'ps 失败:start 为 null');
+  assert.equal(typeof b, 'string', 'ps 恢复后:读到启动时间(失败没被缓存)');
+  assert.ok(b.length > 0);
 });
 
 test('worker 被杀:status 报 worker-stopped;同样的 start 续跑并完成', T, async (t) => {
@@ -233,6 +316,23 @@ test('收紧权限失败不静默:记进 attention.log;tighten 返回失败清�
   assert.match(readFileSync(join(h.root, 'attention.log'), 'utf8'), /ev-chmodfail tighten-failed .*config\.json:EPERM/);
 });
 
+test('根目录收紧权限失败:记进 <根目录>/attention.log(status 读的位置),不写到根目录的上一级', T, (t) => {
+  const h = makeEnv(t);
+  const args = { event: 'ev-rootchmod', task: 'ev-rootchmod', route: 'none', poll: 'report', report: join(h.dir, 'r.md'), max_minutes: '1' };
+  registerEvent(args, h.root);
+  const real = fs.chmodSync;
+  fs.chmodSync = (p, ...rest) => { if (String(p) === h.root) { const e = new Error('EPERM (injected)'); e.code = 'EPERM'; throw e; } return real(p, ...rest); };
+  syncBuiltinESMExports();
+  try { registerEvent(args, h.root); } finally { fs.chmodSync = real; syncBuiltinESMExports(); }
+  assert.match(readFileSync(join(h.root, 'attention.log'), 'utf8'), /\(root\) tighten-failed .*listeners:EPERM/);
+  assert.equal(existsSync(join(h.dir, 'attention.log')), false, '上一级没有 attention.log');
+  // status 把根目录的问题报出来,并指向这个 attention.log
+  chmodSync(h.root, 0o755);
+  const st = h.cli(['status']);
+  assert.equal(st.code, 3, st.out);
+  assert.match(st.out, /^attention root-insecure \(root\) why=mode-755,see-.*attention\.log/m);
+});
+
 test('原子写:写到一半崩溃(注入:写出一半后抛错),目标文件仍是旧的完整内容,不会是半截', (t) => {
   const h = makeEnv(t);
   const target = join(h.dir, 'status.json');
@@ -245,7 +345,7 @@ test('原子写:写到一半崩溃(注入:写出一半后抛错),目标文件仍
   assert.deepEqual(JSON.parse(readFileSync(target, 'utf8')), { state: 'polling' });
 });
 
-test('worker 在写文件途中被杀(SIGKILL,文件一出现就杀,多轮):事件目录里不会有写了一半的文件;续跑后报告完整', { timeout: 90000 }, async (t) => {
+test('worker 在 rename 之前被杀(确定性注入:临时文件写全后、rename 前 SIGKILL):最终文件不出现、不会是半截;下一个 worker 清掉临时文件并完成', { timeout: 60000 }, async (t) => {
   const h = makeEnv(t);
   const ev = 'acc-midwrite';
   const r0 = h.cli(['start', '--event', ev, '--task', '写到一半被杀(虚构)', '--route', 'none', '--poll', 'codex-rollout', '--sessions-dir', h.sessions,
@@ -253,10 +353,10 @@ test('worker 在写文件途中被杀(SIGKILL,文件一出现就杀,多轮):事�
   assert.equal(r0.code, 0, r0.err);
   await until(() => h.workerPid(ev), 8000, 'first worker');
   process.kill(h.workerPid(ev), 'SIGKILL');
-  const body = '| 步骤 | 结果 |\n' + '很长的证据(虚构)'.repeat(1_500_000) + '\nALL PASS';
+  const body = '| 步骤 | 结果 |\n' + '很长的证据(虚构)'.repeat(200_000) + '\nALL PASS';
   h.writeRollout('midwrite', [userPrompt(`Run ID: ${ev} | go`), taskComplete(body)]);
   const dir = h.eventDir(ev);
-  // 最终文件名一出现,内容就必须完整(原子写:临时文件写全后才 rename 成这个名字)
+  const temps = (f) => readdirSync(dir).filter((n) => n.startsWith(`${f}.tmp-`));
   const intact = () => {
     for (const n of readdirSync(dir)) {
       if (n.includes('.tmp-') || n === 'waiters' || n.endsWith('.log')) continue;
@@ -265,28 +365,61 @@ test('worker 在写文件途中被杀(SIGKILL,文件一出现就杀,多轮):事�
       if (n === 'notification.txt') assert.match(text, /----- 报告 -----/);
     }
   };
-  let killed = 0, leftTemps = 0;
-  const watched = ['poll-result.json', 'notification.txt'];
-  for (let round = 0; round < 6 && !h.has(ev, 'notification.txt'); round++) {
-    const worker = h.spawnNode(LISTEN, ['run', '--event-dir', dir]);
-    const before = new Set(readdirSync(dir));
-    // 紧密轮询(1ms):文件(或它的临时文件)一出现,先检查完整性,再立刻杀掉
-    const end = Date.now() + 30000;
-    while (!readdirSync(dir).some((n) => watched.some((f) => n.startsWith(f)) && !before.has(n)) && worker.exitCode === null && Date.now() < end) await sleep(1);
+  const crashAt = async (file) => {
+    const w = h.spawnNode(LISTEN, ['run', '--event-dir', dir], { DEAL_FLOW_LISTENER_TEST_CRASH_BEFORE_RENAME: file });
+    const r = await w.done;
+    assert.equal(r.sig, 'SIGKILL', `在 ${file} 的 rename 前被杀:${w.errText}`);
+    assert.equal(temps(file).length, 1, `${file} 的临时文件写全了还留着`);
+    assert.equal(readFileSync(join(dir, temps(file)[0]), 'utf8').length > 0, true);
+    assert.equal(existsSync(join(dir, file)), false, `${file} 没有出现(不会是半截)`);
     intact();
-    try { process.kill(worker.pid, 'SIGKILL'); killed++; } catch {}
-    await worker.done;
-    intact();
-    if (readdirSync(dir).some((n) => n.includes('.tmp-'))) leftTemps++;
-  }
-  assert.ok(killed >= 1);
-  assert.ok(leftTemps >= 1, '被杀的 worker 真的留下了临时文件(否则下面「已清掉」的断言没有意义)');
+  };
+  await crashAt('poll-result.json');
+  await crashAt('notification.txt');
+  assert.equal(h.json(ev, 'poll-result.json').message, body, '上一轮已完成的文件是完整的');
   const last = h.spawnNode(LISTEN, ['run', '--event-dir', dir]);
   await last.done;
   intact();
   assert.deepEqual(readdirSync(dir).filter((n) => n.includes('.tmp-')), [], '被杀的 worker 留下的临时文件由下一个 worker 清掉');
   assert.equal(h.json(ev, 'poll-result.json').message, body);
   assert.match(h.text(ev, 'notification.txt'), /Verdict: ALL PASS/);
+});
+
+test('prune(orca-terminal):回执的 cwd 也要和登记的目的地一致;送达时间按路线取 sent_at(不看 delivered_at)', T, async (t) => {
+  const h = makeEnv(t);
+  h.patchOrca({ screens: { [h.terminal.handle]: claudeScreen('❯ ') } });
+  const evs = ['ev-o-old', 'ev-o-cwd', 'ev-o-recent'];
+  for (const ev of evs) {
+    const rep = join(h.dir, `${ev}.md`);
+    assert.equal(h.cli(reportArgs(h, ev, rep, [...orcaRoute(h), '--max-minutes', '1', ...TYPING_FAST])).code, 0);
+    writeFileSync(rep, `结论\nReport-Task: ${ev}\n`);
+  }
+  await until(() => evs.every((ev) => statusIs(h, ev, 'delivered')), 10000, 'all delivered');
+  await until(() => evs.every((ev) => !h.workerPid(ev) || workerState(h.eventDir(ev)) === 'dead'), 8000, 'workers exited');
+  const old = new Date(Date.now() - 40 * 86400000).toISOString();
+  const now = new Date().toISOString();
+  const real = (ev) => h.json(ev, 'receipt.json');
+  writeFileSync(h.file('ev-o-old', 'receipt.json'), JSON.stringify({ ...real('ev-o-old'), sent_at: old }));
+  writeFileSync(h.file('ev-o-cwd', 'receipt.json'), JSON.stringify({ ...real('ev-o-cwd'), sent_at: old, cwd: join(h.dir, 'elsewhere') }));
+  writeFileSync(h.file('ev-o-recent', 'receipt.json'), JSON.stringify({ ...real('ev-o-recent'), sent_at: now, delivered_at: old }));
+  const r = h.cli(['prune', '--older-than', '30']);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(evs.filter((e) => existsSync(h.eventDir(e))), ['ev-o-cwd', 'ev-o-recent']);
+});
+
+test('登记时同步的 Orca 查询很慢:候选会话的时间下限取在查询之后、发布之前(不早于查询结束)', T, async (t) => {
+  const h = makeEnv(t);
+  h.patchOrca({ listDelayMs: 1500 });
+  const t0 = Date.now();
+  const r = h.cli(['start', '--event', 'ev-slowreg', '--task', 'ev-slowreg', '--poll', 'codex-rollout', '--sessions-dir', h.sessions,
+    ...orcaRoute(h), '--max-minutes', '0.05', ...FAST]);
+  assert.equal(r.code, 0, r.err);
+  const c = h.json('ev-slowreg', 'config.json');
+  assert.ok(c.poll.since_ms >= t0 + 1400, `since_ms ${c.poll.since_ms - t0}ms after start`);
+  assert.ok(c.created_ms >= t0 + 1400);
+  assert.equal(c.created_at, new Date(c.created_ms).toISOString());
+  await until(() => h.workerPid('ev-slowreg'), 8000, 'worker');
+  process.kill(h.workerPid('ev-slowreg'), 'SIGKILL');
 });
 
 // ---------- exit-notify ----------
