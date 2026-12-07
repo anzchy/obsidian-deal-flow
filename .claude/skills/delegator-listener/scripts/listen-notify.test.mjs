@@ -260,7 +260,13 @@ test('ps 失败的各种形状都算判断不了:退出 1 但 stderr 有字不�
   // 真实 ps:刚退出的(范围内的)pid 是退出 1 + 空输出 → 进程不在;pid 超出范围时 ps 在 stderr 报错 → 判断不了
   const gone = spawnSync('true').pid;
   assert.equal(procInfo(gone), null);
-  assert.ok(procInfo(999999)?.error, 'process id too large 不算「进程不在」(probe 先用 kill(0) 的 ESRCH 判死)');
+  // 「pid 超出范围 → ps 在 stderr 报错」只在 macOS 成立(pid 上限 99998);Linux 的 pid_max 通常是 4194304,
+  // 999999 在范围内,ps 只是退出 1、无输出。所以这一条只在 macOS 上断言,其它平台明确跳过并说明。
+  if (process.platform === 'darwin') {
+    assert.ok(procInfo(999999)?.error, 'process id too large 不算「进程不在」(probe 先用 kill(0) 的 ESRCH 判死)');
+  } else {
+    t.diagnostic(`跳过「pid 超出范围时 ps 报错」的断言:依赖 macOS 的 pid 上限,当前平台 ${process.platform}`);
+  }
   assert.equal(ownerStatus({ pid: process.pid, start: null, token: 'nostart' }), 'unknown', '没有启动时间、pid 还在:证明不了已死');
   assert.equal(ownerStatus({ pid: 999999, start: null, token: 'nostart' }), 'dead');
 });
@@ -788,7 +794,13 @@ test('status:「sending」(闸门读,尚未发送)不是警报', T, async (t) =>
   const h = makeEnv(t);
   assert.equal(h.cli(reportArgs(h, 'ev-sending', join(h.dir, 'never.md'), ['--route', 'none', '--max-minutes', '1'])).code, 0);
   await until(() => h.workerPid('ev-sending'), 8000, 'worker');
-  writeFileSync(h.file('ev-sending', 'status.json'), JSON.stringify({ event: 'ev-sending', state: 'sending', phase: 'gate' }));
+  // worker 启动时和第一轮轮询各写一次 polling,可能覆盖手写的 sending(CI 上出现过)。
+  // 不靠固定等待:反复写 sending,直到它在三个轮询间隔(间隔 0.05s)之后仍然是 sending
+  await until(async () => {
+    writeFileSync(h.file('ev-sending', 'status.json'), JSON.stringify({ event: 'ev-sending', state: 'sending', phase: 'gate' }));
+    await sleep(150);
+    return statusIs(h, 'ev-sending', 'sending');
+  }, 8000, 'sending 不再被 worker 覆盖');
   const s = h.cli(['status']);
   assert.equal(s.code, 0, s.out);
   assert.match(s.out, /^pending sending ev-sending/m);
