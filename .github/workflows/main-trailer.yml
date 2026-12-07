@@ -1,0 +1,35 @@
+# 合并后的事后检查:推到 main 的提交里,改了 docs/validation/** 或把账簿某行升为 Shipped 的,
+# 提交信息最后一段必须是 Validated-by trailer 块(见 docs/design/pr-rules-ci.md「squash 之后的 trailer」)。
+# 只看本次 push 范围内的新提交,不追溯历史;失败只会让 main 上这次 push 标红,不改历史。
+name: main-trailer
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  main-trailer:
+    name: main-trailer
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout main (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      # 提交号经环境变量传入;提交信息由脚本用 git 自己读,不进命令行
+      - name: Check Validated-by trailers on pushed commits
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: node scripts/ci/check-main-trailer.mjs --before "${BEFORE_SHA}" --after "${AFTER_SHA}"

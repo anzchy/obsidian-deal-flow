@@ -4,7 +4,8 @@
 
 - 脚本:`scripts/ci/check-pr-rules.mjs`(Node,零依赖,不联网)。本地运行:`npm run check:pr`(默认比较 `origin/main...HEAD`)。
 - 测试:`scripts/ci/check-pr-rules.test.mjs`(`node --test`),在临时目录 `git init` 夹具仓库。由 `npm run test:scripts` 运行;`npm run check` 依次跑 `test:scripts` 与 main 上已有的 `test:skills`(`.claude/skills/**` 的测试)。
-- Workflow:`.github/workflows/pr-rules.yml`(job `pr-rules`)、`.github/workflows/check.yml`(job `check`)。
+- 合并后的事后检查:`scripts/ci/check-main-trailer.mjs`(测试 `check-main-trailer.test.mjs`),见下面「squash 之后的 trailer」。
+- Workflow:`.github/workflows/pr-rules.yml`(job `pr-rules`)、`.github/workflows/check.yml`(job `check`)、`.github/workflows/main-trailer.yml`(job `main-trailer`,push 到 main 后运行)。
 
 ## 威胁模型
 
@@ -39,10 +40,13 @@
 | R10 | 除 validation-record 外 | 账簿原文整词 `Shipped` 的次数比 merge-base 多,而表格解析没认出任何升级 → `ledger-shipped-count` | 是升级就走验证记录 PR;是说明文字就改写措辞,或由用户加 `rules-exempt` |
 | R8 | 全部 | 提交信息里看起来像 `Validated-by` 但不是合格 trailer 的行(`Validated by:`、`validated-by:`、写在正文里而不在末尾 trailer 块)→ 失败 | 改成末尾 trailer 块里的 `Validated-by: …` |
 | R9 | 全部 | PR 带标签 `rules-exempt` → 整体通过,输出醒目的「已豁免」;原因必须写进 PR 描述 | — |
+| R11 | validation-record | PR 描述(`--pr-body-file`)非空(`pr-body-empty`);把「占位标题 + 空行 + 描述」交给 `git interpret-trailers --parse --no-divider`,必须解析出非空 `Validated-by`(`pr-body-trailer-missing`);解析出的**最后一个** trailer 必须是 `Validated-by`(`pr-body-trailer-not-last`);不得有值为空或写错形态的 `Validated-by` 行(`pr-body-trailer-malformed`) | 描述最后一段写 `Validated-by: <角色> run=<运行 ID>`,之后什么都不放 |
+| R12 | validation-record | 所有非合并提交的作者邮箱(不区分大小写)只有一个(`multiple-authors`);任何提交信息里都不得有 `Co-authored-by:`(`co-authored-by-in-validation`,AI 工具常默认加上);不依赖描述,本地也检查 | 由同一位作者重新提交;用 `git commit --amend` 去掉 `Co-authored-by` |
+| R13 | 除 validation-record 外 | PR 描述的 trailer 块里不得有 `Validated-by`(键名不区分大小写;`Validated by:`、`Validated_by:` 这类写法 git 不会解析成 trailer,在 main 上也不是真 trailer,所以不算;只在正文中提到也不算)(`pr-body-validated-by-outside-validation`);描述为空只**警告** | 从描述最后一段去掉;空描述补上为什么这样改与关键取舍 |
 
 实现细节:
 - trailer 用 `git interpret-trailers --parse --no-divider` 逐个提交解析(`--no-divider` 与 git 解析提交信息的方式一致:正文里的 `---` 不截断)。不用正则猜 trailer;R8 的「看起来像」检测用宽松正则 `^\s*validated[\s_-]*by\s*[:=]`(不区分大小写),只用来**发现**写错的形态:这类行的数量多于合格 trailer(键名大小写完全是 `Validated-by`)的数量,就判违规。
-- 提交列表用 `git log -z <base>..<head>`(含合并提交,带父提交数;`-z` 分隔,提交信息里的控制字符不会截断 trailer)。合并提交:验证记录 PR 里一律违规(R2);其它 PR 里允许,但仍不得带 `Validated-by`(R5),否则 squash 后它会进入代码 PR 的提交信息。
+- 提交列表用 `git log -z <base>..<head>`(含合并提交,带父提交数;`-z` 分隔,提交信息里的控制字符不会截断 trailer)。合并提交:验证记录 PR 里一律违规(R2);其它 PR 里允许,但仍不得带 `Validated-by`(R5)。现在 squash 正文 = PR 描述,提交信息不再直接进入 main;R5 仍保留:`Validated-by` 是验证者的标志,不该出现在代码 PR 的任何地方,而且合并者若在合并框里换回「各提交拼接」的正文,它就会混进代码提交。
 - base 与 head 先解析成提交号再用;git 命令统一从仓库根目录运行,并用 `-c` 钉死会改变输出的配置(`diff.renames`、`diff.relative`、`core.quotepath`、`trailer.separators`、`core.commentChar` 等),不受本机用户配置影响。
 - 账簿:只有 `docs/feature-ledger.md` 在改动里才解析;对 **merge-base 与 head** 各解析一次。「该提交里没有这个文件」(用 `git ls-tree` 判断)才当作空账簿;其它 git 错误一律失败。先整体检查奇怪结构:出现 `<!--`(HTML 注释)、以 `>` 开头且含 `|` 的行(引用块里的表)、到文件末尾仍未闭合的代码围栏 → 失败。表格识别:表头是含 `|` 的行、下一行是分隔行(每格 `:?-+:?`,至少一个短横线,格数与表头相同),行首行尾的 `|` 可有可无;**表体遇到第一行不含 `|` 的行就结束**(空行、标题、正文都算),这一行交回外层重新判断;表体里再出现分隔行(两张表粘在一起)→ 失败;以 `|` 开头却不属于任何表格的行(被正文或标题从表格切开)→ 失败。代码围栏里的内容不算;围栏只在「同一字符、长度不小于开启长度、后面没有其它文字」的行关闭(`~~~text` 关不掉 `~~~~md` 开的块)。**每张表的每一行格数都必须等于表头**。
   - 表头有 `ID` 与 `状态`:功能表,列位置以表头为准。每行格数必须等于表头;ID 不得重复;**状态格只允许成对的修饰包住整个词**(`` `x` ``、`**x**`、`__x__`、`*x*`、`_x_`、`~~x~~`,可嵌套),去掉后必须正好是 `Shipped`/`Partial`/`Stub`/`Absent`/`Unknown` 之一(大小写不敏感,账簿「状态」一节定义的封闭枚举);`**Shipped**`、`shipped` 按 Shipped 算,`✅ Shipped`、`Shipped（仅表格视图）`、`Ship*ped`、`*Shipped` 直接失败。表头里 `ID` 或 `状态` 出现不止一次也失败。
@@ -63,7 +67,7 @@
 
 ## 已知限制
 
-- **不能强制**:仓库是私有、免费个人计划,没有分支保护与规则集,红色检查挡不住合并。强制靠流程:`AGENTS.md` 写明合并前必须看到 `pr-rules` 与 `check` 通过(`gh pr checks <n>`),调度者不得合并红色 PR。只允许 squash 的仓库设置由调度者在本 PR 合并后用 `gh api` 设置。
+- **不能强制**:仓库是私有、免费个人计划,没有分支保护与规则集,红色检查挡不住合并。强制靠流程:`AGENTS.md` 写明合并前必须看到 `pr-rules` 与 `check` 通过(`gh pr checks <n>`),调度者不得合并红色 PR。仓库设置(只允许 squash、squash 信息 = PR 标题 + PR 描述、合并后删分支)调度者已设好。
 - **workflow 文件本身可以被 PR 改**:`pull_request` 触发时运行的是 PR 里的 workflow 文件,PR 可以改 `pr-rules.yml` 让它跳过检查、换回 head 的脚本或直接 `exit 0`,检查照样是绿色。规则脚本取自 base 只挡住了「改脚本」这一条;改 workflow 只能靠「本 PR 修改了规则本身,需要人工审阅」提示加人工审阅(提示本身也是 workflow 和脚本输出的,被改掉后同样不会出现,所以审阅者看 PR 文件列表里有没有 `.github/workflows/**`)。不改用 `pull_request_target`(它会在有写权限的上下文里跑 PR 代码)。
 - **账簿解析只认 Markdown 管道表**:HTML 表格等其它写法不解析(HTML 注释、引用块里的表直接失败);「ID 消失即失败」挡住了把行挪出管道表的做法;新加的、只用 HTML 写的 `Shipped` 行由原文计数兜底拦下。
 - **新记录只按内容判新旧**:只认普通文件(mode `100644`/`100755`,软链接和子模块不算);但在旧记录末尾加一个空格也算「内容是新的」,脚本查不出记录内容是否真的对应这次升级。
@@ -71,10 +75,67 @@
 - **刻意构造的写法不追**:按上面的威胁模型,奇怪结构看到就失败,兜底再按 `Shipped` 字样计数;如果有人刻意避开这个词(比如用 HTML 实体拼出它)又避开表格解析,检查查不到。这类写法收进已知限制,不再逐一解析。
 - **豁免标签无权限控制**:任何有写权限的人都能加 `rules-exempt`;脚本不判断是谁加的。`AGENTS.md` 写明只有用户可以加。
 - **`Validated-by` 只能查有没有**:查不出是不是真由验证者写的,也查不出 `run=` 指向的运行是否存在。
-- **squash 的提交信息在合并时才组成**:脚本检查的是 PR 里的各个提交,不是合并后 main 上的那个提交。GitHub 对多提交 PR 的默认 squash 信息是「* 各提交标题 + 正文」的列表,只有最后一个提交的 `Validated-by` 落在末尾 trailer 块里,其余都变成正文(用本脚本对 main 上的 #46、#49 跑一遍,会报 `validated-by-malformed`)。合并验证记录 PR 时,由调度者把 `Validated-by` 整理到提交信息末尾的 trailer 块,这一步脚本管不到。
+- **squash 的提交信息在合并时才组成**:见下面「squash 之后的 trailer」。仓库现在把 squash 信息设为「PR 标题 + PR 描述」,`pr-rules` 检查 PR 描述;合并者仍可在合并框里改正文,所以另有 `main-trailer` 事后检查。
 - 本地 hook 不做(可被 `--no-verify` 绕过,AI 会话也不一定装);本地以 `npm run check:pr` 手动运行。
 - 「对应账簿行的状态/限制措辞」:验证记录 PR 可以改账簿,脚本不核对改的是不是与记录对应的那几行。
 
 ## 与 #50 的关系
 
 #50 是本规则之前已存在的混合 PR(代码与验证记录在一起)。它早于本规则,**以 rebase-and-merge 合并,不用本规则追溯**。如果它的 `pr-rules` 检查显示为红,这是预期的,不代表要拆分它;怎么合并由调度者决定。
+
+## squash 之后的 trailer
+
+### 事实
+
+- git 的 trailer 只认提交信息**最后一个段落**里的 `Key: value` 行(`git interpret-trailers --parse`)。
+- GitHub squash 的旧默认正文是「各提交信息拼接」:每个原提交的 `Validated-by` 落在中间段落,不再是 trailer。用本仓库已 squash 的提交实测(`node scripts/ci/check-main-trailer.mjs --commit …`):
+
+| 提交 | PR | 正文里 `Validated-by` 文字行 | 真 trailer | main-trailer 判定 |
+|---|---|---|---|---|
+| `7e809dc` | #45 | 3 | 0 | 失败 |
+| `69540a6` | #46 | 1 | 0 | 失败 |
+| `20c1c72` | #48 | 1 | 1 | 通过 |
+| `911760e` | #49 | 3 | 1 | 通过 |
+| `4a8f4e5` | 单提交验证记录 | 1 | 1 | 通过 |
+| `552bc17` | 单提交验证记录 | 1 | 1 | 通过 |
+
+  `7e809dc`、`69540a6` 是历史遗留,**不追溯**:`main-trailer` 只看每次 push 范围内的新提交,不会因为它们在 main 上报红。
+- 仓库设置(调度者已设好):只允许 squash;squash 信息 = **PR 标题 + PR 描述**;合并后自动删分支。所以 **main 上的提交正文就是 PR 描述**。验证记录 PR 的描述最后一段必须是 `Validated-by:` trailer 块,它才会在 main 上成为真 trailer;代码 PR 的描述要写清为什么这样改与关键取舍。
+
+### pr-rules 检查 PR 描述(R11–R13)
+
+- CI 把 `github.event.pull_request.body` 经环境变量 `PR_BODY` 用 `printf '%s'` 写进 `$RUNNER_TEMP/pr-rules/pr-body.md`,再以 `--pr-body-file` 传给脚本;描述不进命令行(测试用含 `$(…)`、反引号、引号的描述验证不会被执行)。本地不传则跳过描述检查并提示(作者检查 R12 照做)。
+- 判定一律用 git 自己的解析结果(`--parse --no-divider`),输入是「占位标题 + 空行 + 描述」,与 squash 后的提交信息一致:
+  - trailer 之后的任何内容(空行后的说明、`---`、勾选框、落款、单独成段的 `Co-authored-by:`)都会让最后一段不再是含 `Validated-by` 的 trailer 块 → `pr-body-trailer-missing`,提示把后面的内容删掉或挪到前面。
+  - 同一 trailer 块里 `Validated-by` 之后还有别的 trailer(典型是 `Co-authored-by:`)→ `pr-body-trailer-not-last`。git 仍会把它们都当 trailer,但 GitHub 追加 `Co-authored-by` 时的行为未实测,要求 `Validated-by` 放最后更稳。
+  - **描述末尾的纯空白行不算违规**:git 提交时同样会去掉,`--parse` 也忽略它们;GitHub 网页与 `gh pr create --body-file` 常带结尾换行,判它违规只会制造噪音。CRLF 同理(git 把只有 `\r` 的行当空行,有测试)。
+- **作者单一、提交里不带 `Co-authored-by`**(R12):多作者 PR 或提交信息里有 `Co-authored-by:` 时,GitHub squash **可能**在正文末尾追加 `Co-authored-by:`,把 `Validated-by` 挤出最后一段(未实测,见下面「没验证的」)。作者按 `%ae`(邮箱,不区分大小写)比较。
+- 描述只剩 PR 模板的 HTML 注释(`<!-- … -->`)时按空描述处理。用全角冒号写的 `Validated-by：…` 不是 trailer:最后一段没有合格 trailer 时算 `pr-body-trailer-missing`;最后一段合格时只**警告**这一行会作为正文留在 main 上。
+- 代码 PR 描述为空只警告:「squash 后 main 上的提交正文就是 PR 描述:请写清为什么这样改与审计中发现的关键取舍」。
+
+### 向后兼容(引导)
+
+规则脚本取自 base。本改动合并前,base 上的脚本不认 `--pr-body-file`:旧脚本遇到未知参数退出 2,直接传会让**所有** PR 变红。所以 workflow 先探测:
+
+- `help_text=$(node "$script" --help 2>&1) || true`:旧脚本 `--help` 退出 2 并把用法写到 stderr,新脚本 `--help` 退出 0 写 stdout;两者都收进变量,`|| true` 让 `bash -e -o pipefail`(GitHub 默认 shell)不中断。不用 `| grep` 管道:`pipefail` 下管道的结果还取决于脚本的退出码与 `grep -q` 提前退出引起的 SIGPIPE,判断不可靠(变异验证里把探测改成管道写法,测试失败)。
+- 输出里有 `--pr-body-file` 才写描述文件并传参;否则输出 `::warning` 与摘要警告「本次未检查 PR 描述」,照旧检查其它规则。
+- 测试真的执行这一步的 shell(`bash -e -o pipefail`):模拟的旧脚本、仓库历史里真实的旧脚本(`d02865f`,浅克隆时跳过并说明)、新脚本三种情形。本 PR 自己的 `pr-rules` 运行就是引导情形:用 base(旧)脚本,描述检查被跳过并警告。
+
+### main-trailer(合并后的事后检查)
+
+- 触发:`push` 到 `main`;`contents: read`;checkout `fetch-depth: 0`、`persist-credentials: false`;action 按提交 SHA 固定(与 pr-rules 相同);不用 secrets;`github.event.before` 与 `github.sha` 经环境变量传入,提交信息由脚本用 git 读取,不进命令行。
+- 范围:`before..after` 的每个提交(`rev-list --reverse`)。`before` 全零、为空或本地不存在(首次 push、强推后旧提交不在)→ 只看 `after` 一个提交并说明。
+- 判定每个提交(与第一个父提交比,根提交按全部文件):改了 `docs/validation/**`(改名拆成删除 + 新增,新旧路径都算),或账簿某行升为 `Shipped`(复用 `promotionsBetween`;账簿无法解析时按「需要 trailer」处理)→ 完整提交信息用 `git interpret-trailers --parse --no-divider` 必须解析出非空 `Validated-by`,否则失败;都不沾 → 跳过。
+- 失败时:main 上这次 push 标红,输出 `::error` 与摘要。补救**不改历史**(不 force-push、不 revert 重提):在随后的验证记录 PR 描述里或对应 issue 评论里写明「提交 <sha> 缺 `Validated-by`,真实验证来源是 …」。
+- 本改动是代码 PR,合并时 `main-trailer` 对它自己运行一次,判定为跳过。
+
+### 已知限制与没验证的
+
+- **合并者在合并框里仍可改正文**,`gh pr merge --squash --body …` 也能覆盖;免费私有仓库强制不了,所以才有事后检查。`AGENTS.md` 要求用 `gh pr merge --squash` 时核对生成的正文(或显式 `--body-file`)。
+- **事后检查只能报红,挡不住**:提交已经在 main 上。
+- **`Co-authored-by:` 的实际行为未实测**:GitHub 对多作者 squash 追加 `Co-authored-by` 时是否单独成段、在「PR 标题 + PR 描述」设置下是否还追加,都没在本仓库实测;R12 按最坏情况要求作者单一。
+- 「PR 标题 + PR 描述」设置下 GitHub 是否改动描述里的换行(CRLF)、首尾空白,未实测;检查按 git 的解析语义容忍这些差异。
+- 描述检查依赖 base 上的脚本支持 `--pr-body-file`;本改动合并之前开的 PR,在下次触发(`edited`、`synchronize` 等)之前看到的仍是旧结果。这一点在 PR 与 main **无冲突**时成立:有冲突、GitHub 生成不了合并引用时,`pull_request` workflow 根本不会运行(GitHub 行为),要先解决冲突。
+- **合并者 / PR 作者与提交作者邮箱不同时**,GitHub squash 也可能追加 `Co-authored-by:`;R12 只看提交,管不到这种情况。万一因此把 `Validated-by` 挤出最后一段,合并后的 `main-trailer` 会报红,不是假绿。
+- **`gh pr merge --squash`(不传 `--body`)是否遵循「PR 标题 + PR 描述」设置,未实测**。合并时显式 `--body-file` 或核对生成的正文。
+- `main-trailer` 在真实 push 上的运行(含本 PR 合并那一次)要合并后才看得到。
