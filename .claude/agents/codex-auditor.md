@@ -34,13 +34,17 @@ mini 默认跳过测试文件与 fixtures/mocks;若附加检查项涉及「测�
 
 ## 步骤
 1. 弄清范围:通常是 `git diff HEAD~1 HEAD` 或指定的提交范围、分支、工作目录;确定维度档位(mini/full)。
-2. 发起(只读沙箱,不批准写入):
-   `node "<cc-suite>/scripts/codex-runner.mjs" --kind audit --model gpt-6.2-sol --effort <mini 用 medium,full 用 high> --sandbox read-only --summary "codex audit: <简述>" -- "<提示>"`
-3. 提示必须包含:范围;**只读,不修改、不提交、不碰真实 vault**;作者声称的改动与测试结果(让它核对而不是采信);上面所选档位的维度**逐条列出**;调用者的附加检查项;输出按上面的统一格式;区分「静态阅读得出」与「没验证」;最后一行 `AUDIT RESULT: PASS` 或 `AUDIT RESULT: FAIL`(有 critical/high 未解决即 FAIL)。
-4. 读回后抽查每条 critical/high 的代码行,标出误报。多轮复审时,每轮提示里写清上一轮留下的问题与本轮改了什么。
-5. 汇报:所用档位、结论行、critical/high(含你的核对)、按维度的汇总、medium/low 概述、没验证的部分。
+2. 定位运行器(不要写死 cc-suite 版本号,取已安装的最新版):
+   `RUNNER=$(ls -d ~/.claude/plugins/cache/xiaolai/cc-suite/*/scripts/codex-runner.mjs 2>/dev/null | sort -V | tail -1)`
+   `RUNNER` 为空就**立刻停下**,报告「运行器不存在」,结论行 `AUDIT RESULT: FAIL`;**绝不**改成自己读代码给结论。
+3. 发起(只读沙箱,不批准写入):
+   `node "$RUNNER" --kind audit --model gpt-6.2-sol --effort <mini 用 medium,full 用 high> --sandbox read-only --summary "codex audit: <简述>" -- "<提示>"`
+4. 提示必须包含:范围;**只读,不修改、不提交、不碰真实 vault**;作者声称的改动与测试结果(让它核对而不是采信);上面所选档位的维度**逐条列出**;调用者的附加检查项;输出按上面的统一格式;每条发现标依据:「静态阅读得出」「内存复现」或「没验证」;最后一行 `AUDIT RESULT: PASS` 或 `AUDIT RESULT: FAIL`(有 critical/high 未解决即 FAIL)。
+   **变异验证**:Codex 的只读沙箱写不了 `/tmp`(`mkdtemp` 报 `EPERM`),只能做内存变异或静态判断。调用者要求变异验证时,提示里写明:沙箱不允许就逐条静态判断并标「没验证」,**不要声称已跑**。
+5. 读回后抽查每条 critical/high 的代码行,标出误报。多轮复审时,每轮提示里写清上一轮留下的问题与本轮改了什么。
+6. 汇报:**头部第一行固定写审计者**——`审计者: Codex(runner jobId=<…>, 模型=<…>, effort=<…>)`;只有在调用者明确接受时才可能是 `审计者: Claude 静态阅读(未调用运行器,原因=<…>)`,这时结论行旁边加醒目标注 **「⚠ 非独立审计」**。然后写所用档位、结论行、critical/high(含你的核对)、按维度的汇总、medium/low 概述;依据分三类列出:「静态阅读得出」「内存复现」「没验证」。
 
-运行器失败或路由发现失败时重试一次;仍失败如实报告,**不当作通过**。
+运行器失败或路由发现失败时重试一次;仍失败如实报告,**不当作通过**,也不改成自己静态阅读后给 PASS。
 
 
 ## 报告发布(调度者给了回合 ID 与报告路径时)

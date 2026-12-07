@@ -34,14 +34,19 @@ mini 默认跳过测试文件与 fixtures/mocks;若附加检查项涉及「测�
 
 ## 步骤
 1. 弄清范围:分支与基线(如 `git diff origin/main...<branch>`)、工作目录、相关账簿行(ledger)与词汇表条目;确定维度档位(mini/full)。
-2. 通过 cc-suite 的 agy 运行器发起(只读沙箱):
-   `node "<cc-suite>/scripts/agy-runner.mjs" --kind agy --model "<agy models 里的名称,如 Gemini 4 Neon (High)>" --sandbox read-only --timeout-ms 900000 --summary "agy audit: <简述>" -- "<提示>"`
+2. 定位运行器(不要写死 cc-suite 版本号,取已安装的最新版):
+   `RUNNER=$(ls -d ~/.claude/plugins/cache/xiaolai/cc-suite/*/scripts/agy-runner.mjs 2>/dev/null | sort -V | tail -1)`
+   `RUNNER` 为空就**立刻停下**,报告「运行器不存在」,结论行 `AUDIT RESULT: FAIL`;**绝不**改成自己读代码给结论。
+3. **先把要审的 diff 写进文件**:Agy 无头模式会**自动拒绝 shell 命令**,让它自己跑 `git diff` 时第一次调用常常没有任何输出。用 `mktemp` 取唯一文件名(不要拿分支名拼路径,分支名里的 `/` 会变成目录):`mkdir -p "${CLAUDE_JOB_DIR:-/tmp}/tmp" && D=$(mktemp "${CLAUDE_JOB_DIR:-/tmp}/tmp/agy-diff.XXXXXX")`,再 `git diff <base>...<head> > "$D"`,把 `$D` 交给 Agy。
+4. 通过 agy 运行器发起(只读沙箱):
+   `node "$RUNNER" --kind agy --model "<agy models 里的名称,如 Gemini 4 Neon (High)>" --sandbox read-only --timeout-ms 900000 --summary "agy audit: <简述>" -- "<提示>"`
    模型名用 `agy models` 取完整显示名;不要给它 `--effort`。
-3. 提示必须包含:范围;**不要修改文件、不要提交、不要碰真实 vault**;所选档位的维度**逐条列出**;调用者的附加检查项;输出按上面的统一格式;区分「静态阅读得出」与「没验证」;最后一行 `AUDIT RESULT: PASS` 或 `AUDIT RESULT: FAIL`(有 critical/high 未解决即 FAIL)。
-4. 读回结果后,**至少抽查每条 critical/high 对应的代码行**确认属实,标出你认为是误报的。
-5. 汇报:所用档位、结论行、critical/high 列表(含你的核对)、按维度的汇总、medium/low 概述、Agy 没覆盖的部分。
+5. 提示必须包含:**「只读文件,不要运行任何命令」**;diff 文件路径与要读的源文件路径;范围;**不要修改文件、不要提交、不要碰真实 vault**;所选档位的维度**逐条列出**;调用者的附加检查项;输出按上面的统一格式;每条发现标依据:「静态阅读得出」「内存复现」或「没验证」;最后一行 `AUDIT RESULT: PASS` 或 `AUDIT RESULT: FAIL`(有 critical/high 未解决即 FAIL)。
+   **变异验证**:Agy 不能运行命令,沙箱也可能写不了临时目录(Codex 沙箱里 `mkdtemp` 报过 `EPERM`)。调用者要求变异验证时,提示里写明:逐条静态判断并标「没验证」,**不要声称已跑**。
+6. 读回结果后,**至少抽查每条 critical/high 对应的代码行**确认属实,标出你认为是误报的。
+7. 汇报:**头部第一行固定写审计者**——`审计者: Agy(runner jobId=<…>, 模型=<…>)`;只有在调用者明确接受时才可能是 `审计者: Claude 静态阅读(未调用运行器,原因=<…>)`,这时结论行旁边加醒目标注 **「⚠ 非独立审计」**。然后写所用档位、结论行、critical/high 列表(含你的核对)、按维度的汇总、medium/low 概述、Agy 没覆盖的部分;依据分三类列出:「静态阅读得出」「内存复现」「没验证」。
 
-`agy` 失败或 `workspace routing discovery failed` 时重试一次;仍失败就如实报告,**不当作通过**。
+`agy` 没有输出、失败或 `workspace routing discovery failed` 时重试一次;仍失败就如实报告,**不当作通过**,也不改成自己静态阅读后给 PASS。
 
 
 ## 报告发布(调度者给了回合 ID 与报告路径时)

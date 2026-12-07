@@ -1,0 +1,30 @@
+# Cua Driver 能力清单(bounded 模式):只放行 Obsidian,只放行界面验收需要的工具。
+# 默认全部拒绝;越界调用返回 bounded_resource_outside_manifest / permission_denied。
+# 不放行:launch_app、kill_app、clipboard_*、browser_*、文件读写、整屏截图(get_desktop_state)、
+#         drag、bring_to_front、list_apps。
+# desktop.display 必须为 true,否则 list_windows(找窗口 id)本身会被拒;
+# 整屏截图仍由「工具不在 allow.tools 里」挡住。
+version: 3
+expires_after: 6h
+idle_timeout: 60m
+
+allow:
+  tools:
+    - list_windows
+    - get_window_state
+    - set_value
+    - click
+    - double_click
+    - press_key
+    - type_text
+    - hotkey
+    - scroll
+    - get_screen_size
+    - check_permissions
+
+resources:
+  apps:
+    - bundle_id: md.obsidian
+      windows: all
+  desktop:
+    display: true
