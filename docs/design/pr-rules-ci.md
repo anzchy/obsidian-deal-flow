@@ -135,11 +135,11 @@
 
 - **合并者在合并框里仍可改正文**,`gh pr merge --squash --body …` 也能覆盖;免费私有仓库强制不了,所以才有事后检查。`AGENTS.md` 要求用 `gh pr merge --squash` 时核对生成的正文(或显式 `--body-file`)。
 - **事后检查只能报红,挡不住**:提交已经在 main 上。
-- **`Co-authored-by:` 的实际行为未实测**:GitHub 对多作者 squash 追加 `Co-authored-by` 时是否单独成段、在「PR 标题 + PR 描述」设置下是否还追加,都没在本仓库实测;R12 按最坏情况要求作者单一。
+- **`Co-authored-by:` 的实际行为仍未实测**:GitHub 对多作者 squash 追加 `Co-authored-by` 时是否单独成段、在「PR 标题 + PR 描述」设置下是否还追加,都没在本仓库实测;R12 按最坏情况要求作者单一。
 - 「PR 标题 + PR 描述」设置下 GitHub 是否改动描述里的换行(CRLF)、首尾空白,未实测;检查按 git 的解析语义容忍这些差异。
 - 描述检查依赖 base 上的脚本支持 `--pr-body-file`;本改动合并之前开的 PR,在下次触发(`edited`、`synchronize` 等)之前看到的仍是旧结果。这一点在 PR 与 main **无冲突**时成立:有冲突、GitHub 生成不了合并引用时,`pull_request` workflow 根本不会运行(GitHub 行为),要先解决冲突。
 - **合并者 / PR 作者与提交作者邮箱不同时**,GitHub squash 也可能追加 `Co-authored-by:`;R12 只看提交,管不到这种情况。万一因此把 `Validated-by` 挤出最后一段,合并后的 `main-trailer` 会报红,不是假绿。
-- `gh pr merge --squash`(不传 `--body`)遵循「PR 标题 + PR 描述」设置:合并 #58 时实测是,但正文被硬换行到 72 个字符,见「GitHub 对 squash 正文的硬换行」。合并优先用 `npm run merge:pr`。
+- `gh pr merge --squash`(不传 `--body`)遵循「PR 标题 + PR 描述」设置:合并 #58 时实测是,但正文被硬换行到 72 个字符;`npm run merge:pr` 显式传 `--body-file`,实测不被换行,见「GitHub 对 squash 正文的硬换行」。**合并一律走 `npm run merge:pr`**。
 - `main-trailer` 在真实 push 上的运行(含本 PR 合并那一次)要合并后才看得到。
 
 ## GitHub 对 squash 正文的硬换行
@@ -153,12 +153,19 @@
 - 本地模拟:`Validated-by: Codex run t09-e1; Claude disk check`(49 字符)按 72 换行前后都能被 `git interpret-trailers --parse` 解析;一条 112 字符的 `Validated-by` 换行后,第二行没有缩进,解析不出任何 trailer。
 - 旧的 squash 默认正文(「各提交信息拼接」)合并的 `20c1c72`(#48)里,160 字符的 `Validated-by` 行原样留在 main 上、仍是真 trailer(见下面回溯表)。
 
+### 显式 `--body-file` 避免硬换行(已验证,2026-12-07)
+
+- 用 `npm run merge:pr`(`gh pr merge --squash --subject … --body-file …`)合并的五个 PR,PR 描述里超过 72 个字符的行在 `main` 上**都原样保留**:#59(`4944eb2`)20 行、#60(`1febc7e`)12 行、#61(`146c91b`)6 行、#62(`49f5fec`)5 行、#57(`800ba84`)38 行。对照:#58(`338a13f`,不传 `--body`、走仓库设置 `PR_BODY`)描述里 9 行超过 72,`main` 上 0 行,被硬换行到 ≤ 72。
+- 验证记录 PR 经脚本合并后 `Validated-by` 仍是真 trailer:#62(`49f5fec`)用 `git interpret-trailers --parse` 解析出 `Validated-by: Codex acc-mxbh3acb-vksb, t09-e1, cua-t09-lock-2; Claude 读盘`。
+
 ### 推断(未验证)
 
-- GitHub 在「PR 标题 + PR 描述」设置下把 squash 正文按 72 个码点硬换行;标题不折。换行可能只发生在这个设置下,或只在 `gh pr merge` 不传正文时;是 `gh` 还是服务端在换行,也不知道。
+- 不传正文时,squash 正文按 72 个码点硬换行;标题不折。换行发生在 `gh` 还是 GitHub 服务端:**仍未单独验证**;对策(显式 `--body-file`)不依赖这个答案。
 - 72 是 GitHub 的行为,**可能变化**;仓库只把它当 CI 规则(常量 `MAX_TRAILER_LINE`,在 `check-pr-rules.mjs`),不假设永久成立。代码 PR 描述里的普通段落被换行无害(内容不变),只有 trailer 行受害;trailer 块里任何一行被折,整块都可能不再被 git 认作 trailer。
 
 ### 规则(R14,`pr-rules`)
+
+**定位**:合并一律走 `npm run merge:pr`,它显式传 `--body-file`,实测不会被硬换行(见上)。R14 是对**绕过 `merge:pr`**(网页合并、不带 `--body-file` 的 `gh pr merge`)的兜底;`main-trailer` 的事后检查是最后一道。
 
 - 验证记录 PR,描述最后一段(trailer 块)的**每一个原始物理行**(统一 CRLF、去掉行尾空白,行首缩进与冒号后的多余空格都算)超过 72 个码点 → 违规 `pr-body-trailer-too-long`,不只是 `Validated-by`(块里任何一行被折都会让整块失效);另外 git 解析后的 `Validated-by`「键: 值」超过 72 也算。提示缩短到一行 ≤ 72 个字符、细节写到上面的正文段落,例如 `Validated-by: Codex runs t09-e1,lock-2; Claude 读盘`。
 - 验证记录 PR 里 `Validated-by` 后面跟着缩进的续行(git 会把它当作同一个 trailer 的折行)→ 违规 `pr-body-trailer-folded`,提示写成一行。
@@ -186,6 +193,7 @@
    - 描述里有长于 72 的行时,直接写出「这次 `--body-file` 避免了 / 没有避免硬换行」——用来回填下面「没验证的」。
    - `git interpret-trailers --parse` 的结果:描述与 main 上解析出的 `Validated-by` **数量、顺序、值**必须相同。验证记录 PR 在 main 上解析不出非空 `Validated-by` 时醒目警告并给补救:**不改历史**(不 force-push、不 revert 重提),在 issue #56 与 PR 评论里记录「提交 <sha> 的 `Validated-by` 不是真 trailer,真实验证来源是 …」;`main-trailer` 会在这次 push 上报红,属预期。
 9. 退出码:0 已合并且核对无误(或 dry-run 通过);1 拒绝(没有合并);2 用法错误或 gh/git 出错;3 已合并但核对发现问题(标题或内容不同、`Validated-by` 不一致或缺失、合并提交不在 main 上)。仅换行差异不算问题。
+- **真实运行**(2026-12-07):用它合并了 #59、#60、#61、#62、#57,真实 `statusCheckRollup` 字段形状与 `--match-head-commit` 都在真实 PR 上跑通;还拒绝过两次,都符合设计:#62 因 `mergeable = UNKNOWN`(前一个 PR 刚合并、GitHub 重算中),#57 因仍是草稿。
 - 测试(`squash-merge.test.mjs`):假的 `gh`(`scripts/ci/fixtures/fake-gh.mjs`,经 `PATH` 注入)+ 临时裸仓库当 origin;假 `gh` 合并时真的在裸仓库里造 squash 提交,正文可原样、按 72 字符换行、改一个字、在末尾追加一段、颠倒 `Validated-by` 顺序,或把提交放在 main 以外;还能在第 k 次 `pr view` 时改 PR 状态(模拟两次查看之间检查被重跑、有新推送)。覆盖:草稿 / 已关闭 / 冲突 / `UNKNOWN` / base 不是 main / 检查失败 / 检查未完成 / 旧成功 + 新排队 / 缺时间戳 / StatusContext / 缺检查时拒绝且不调用合并、origin 不变;合并前复查发现检查重跑或头提交变化时拒绝;取到的 PR 头与 `headRefOid` 不一致时拒绝;描述校验失败时拒绝;`--dry-run` 不调用合并、不 fetch,本地缺提交时给出 fetch 命令;合并参数(`--subject`、`--body-file` 逐字节原样、`--match-head-commit`,不用 `--auto`/`--admin`);合并后一致 / 仅换行 / 内容不同(含空格数量变化)三种判定(读 origin 上的提交,不只看返回值);长标题;`Validated-by` 数量顺序值;合并提交不在 main 上(本地有或没有这个提交两种);验证记录 PR 合并后 trailer 解析成功 / 失败。每条判定都做过变异验证(改坏 → 测试失败 → 还原)。
 
 ### 回溯检查(只读,不改历史)
@@ -218,8 +226,14 @@
 
 ### 没验证的
 
-- **是 `gh pr merge` 还是 GitHub 服务端在换行;显式 `--body-file` 能否避免换行**:未验证。合并辅助脚本的测试用的是假 `gh`,不能回答这个问题。由调度者在下一个真实 PR 合并时用 `npm run merge:pr` 实测(描述里放一行 > 72 字符的正文),脚本报告里会直接写出「避免了 / 没有避免硬换行」,结果回填到这里。
-- 72 的确切含义(码点、字素簇还是显示宽度;CJK 是否按 1 计)只从一次合并观察;规则按码点计。
-- 合并辅助脚本没有对真实 GitHub 运行过(运行它就会合并真实 PR);`statusCheckRollup` 的真实字段形状按 `gh` 文档与常见输出处理(CheckRun 的 `name/status/conclusion/startedAt/completedAt`、StatusContext 的 `context/state/createdAt`),未在本仓库真实 PR 上核对。
+已验证(2026-12-07,见上面「显式 `--body-file` 避免硬换行」与「真实运行」):
+- 显式 `--body-file` 避免硬换行(#59、#60、#61、#62、#57;对照 #58)。
+- 验证记录 PR 经脚本合并后 `Validated-by` 仍是真 trailer(#62,`49f5fec`)。
+- 真实 `statusCheckRollup` 字段形状、`--match-head-commit`:在上面五个真实合并上跑通;`mergeable = UNKNOWN`(#62)与草稿(#57)两次拒绝符合设计。
+
+仍未验证:
+- 换行发生在 `gh` 还是 GitHub 服务端:没有单独验证;对策不依赖这个答案。
+- 多作者 squash 时 `Co-authored-by` 的行为(见上面「已知限制与没验证的」)。
+- 网页「Squash and merge」按钮是否也会硬换行:预期会,未实测。
+- 72 的确切计法(码点、字素簇还是显示宽度;CJK 是否按 1 计)只从一次合并观察;规则按码点计。
 - GitHub 是否会对 squash 正文做「空格变换行」之外的改动(去掉行尾空格、合并空行等):未知;脚本把这些都判为「内容不同」(退出 3,宁可误报),报告里有第一处差异可人工判断。
-- `gh pr merge --match-head-commit` 在本仓库(无分支保护)上的实际行为未实测。
