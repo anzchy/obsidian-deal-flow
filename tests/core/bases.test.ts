@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   BASE_SPECS,
+  BOARD_BASE_PATH,
+  STALE_BASE_PATH,
   ENGAGEMENT_BASE_PATH,
   EVENT_BASE_PATH,
   PROJECT_BASE_PATH,
@@ -33,7 +35,7 @@ views:
 describe('base version markers and default semantics', () => {
   it('generates every .base with a version marker while keeping existing YAML semantics', () => {
     const writes = ensureBaseFiles(new Map());
-    expect(writes.map(w => w.path).sort()).toEqual([EVENT_BASE_PATH, ENGAGEMENT_BASE_PATH, PROJECT_BASE_PATH].sort());
+    expect(writes.map(w => w.path).sort()).toEqual([EVENT_BASE_PATH, ENGAGEMENT_BASE_PATH, PROJECT_BASE_PATH, BOARD_BASE_PATH, STALE_BASE_PATH].sort());
     for (const w of writes) {
       expect(parseBaseVersion(w.content)).toBeGreaterThanOrEqual(1);
       expect(w.content.startsWith('# deal-flow-base-version: ')).toBe(true);
@@ -70,7 +72,7 @@ describe('findOutdatedBases and user-modification detection', () => {
     expect(updates[0]).toMatchObject({
       path: PROJECT_BASE_PATH,
       currentVersion: 0,
-      latestVersion: 1,
+      latestVersion: 2,
       modified: false,
     });
     expect(updates[0]!.whatsNew).toContain('engagement_summary');
@@ -99,17 +101,21 @@ describe('findOutdatedBases and user-modification detection', () => {
 
   it('suppresses prompts for a dismissed version, but prompts again on the next version', () => {
     const vault = new Map([[PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE]]);
-    expect(findOutdatedBases(vault, { [PROJECT_BASE_PATH]: 1 })).toEqual([]);
-
-    const specV2: BaseSpec = {
-      ...BASE_SPECS[0]!,
-      version: 2,
-      content: '# deal-flow-base-version: 2\n' + OLD_V0_PROJECT_BASE,
-      whatsNew: '新增第 2 版列',
-    };
-    const next = findOutdatedBases(vault, { [PROJECT_BASE_PATH]: 1 }, [specV2]);
+    expect(findOutdatedBases(vault, { [PROJECT_BASE_PATH]: 2 })).toEqual([]);
+    // 只保留过第 1 版的,第 2 版出来后仍会提示
+    const next = findOutdatedBases(vault, { [PROJECT_BASE_PATH]: 1 });
     expect(next).toHaveLength(1);
     expect(next[0]!.latestVersion).toBe(2);
+
+    const specV3: BaseSpec = {
+      ...BASE_SPECS[0]!,
+      version: 3,
+      content: '# deal-flow-base-version: 3\n' + OLD_V0_PROJECT_BASE,
+      whatsNew: '新增第 3 版列',
+    };
+    const later = findOutdatedBases(vault, { [PROJECT_BASE_PATH]: 2 }, [specV3]);
+    expect(later).toHaveLength(1);
+    expect(later[0]!.latestVersion).toBe(3);
   });
 
   it('safely parses dismissedBaseVersions from arbitrary plugin data', () => {
@@ -130,8 +136,9 @@ describe('nextBackupPath and formatBaseDiff', () => {
   it('formats a readable line diff showing added columns', () => {
     const latest = BASE_SPECS.find(s => s.path === PROJECT_BASE_PATH)!.content;
     const diff = formatBaseDiff(OLD_V0_PROJECT_BASE, latest);
-    expect(diff).toContain('+ # deal-flow-base-version: 1');
-    expect(diff).toContain('+       - note.engagement_summary');
+    expect(diff).toContain('+ # deal-flow-base-version: 2');
+    expect(diff).toContain('+       - formula.parallel_status');
+    expect(diff).toContain('+       - note.last_activity');
   });
 });
 
@@ -203,7 +210,10 @@ describe('the version survives Obsidian rewriting the file (real-device B9)', ()
 
   it('a file whose marker was stripped is still version 1 when the plugin recorded it', () => {
     const vault = new Map([[PROJECT_BASE_PATH, REWRITTEN_BY_OBSIDIAN]]);
-    expect(findOutdatedBases(vault, {}, BASE_SPECS, { [PROJECT_BASE_PATH]: 1 })).toEqual([]);
+    const spec = BASE_SPECS.find(s => s.path === PROJECT_BASE_PATH)!;
+    expect(effectiveBaseVersion(spec, REWRITTEN_BY_OBSIDIAN, { [PROJECT_BASE_PATH]: 1 })).toBe(1);
+    // 记录的就是最新版:不提示
+    expect(findOutdatedBases(vault, {}, BASE_SPECS, { [PROJECT_BASE_PATH]: spec.version })).toEqual([]);
   });
 
   it('without a record the same file is treated as version 0 and hand-modified, as before', () => {
@@ -267,5 +277,53 @@ describe('the version survives Obsidian rewriting the file (real-device B9)', ()
     expect(readRecordedBaseVersions(null)).toEqual({});
     expect(readRecordedBaseVersions({ baseVersions: [1] })).toEqual({});
     expect(readRecordedBaseVersions({ baseVersions: { a: 1, b: 'x', c: -2, d: 1.5 } })).toEqual({ a: 1 });
+  });
+});
+
+describe('跟进看板与超期未动的视图模板(VIEW-03、VIEW-04,#12)', () => {
+  const content = (path: string) => BASE_SPECS.find(s => s.path === path)!.content;
+
+  it('the board is a kanban grouped by a formula, never directly by a property (S0 C3a/C3b: property grouping lets a drag rewrite stage)', () => {
+    const board = content(BOARD_BASE_PATH);
+    expect(board).toContain('type: kanban');
+    expect(board).toMatch(/groupBy:\n\s+property: formula\.stage_column/);
+    for (const spec of BASE_SPECS) expect(spec.content).not.toMatch(/groupBy:\n\s+property: (note\.)?[a-z_]+\s*\n/); // 任何视图都不按属性直接分组
+  });
+
+  it('the board shows only engagements without an outcome, with columns in stage order', () => {
+    const board = content(BOARD_BASE_PATH);
+    expect(board).toContain('file.inFolder("跟进")');
+    expect(board).toContain("'note.outcome.isEmpty()'");
+    const cols = [...board.matchAll(/"(\d) (线索|初聊|深入|立项|尽调|投决)"/g)].map(m => `${m[1]} ${m[2]}`);
+    expect(cols).toEqual(['1 线索', '2 初聊', '3 深入', '4 立项', '5 尽调', '6 投决']);
+  });
+
+  it('the stale view compares the plugin-derived stale_from with today, and has no 30-day arithmetic of its own', () => {
+    const stale = content(STALE_BASE_PATH);
+    expect(stale).toContain("'note.outcome.isEmpty()'");
+    expect(stale).toContain("'date(note.stale_from) <= today()'");
+    expect(stale).not.toMatch(/30|31/); // 30 天的口径只在核心(src/core/activity.ts)里
+  });
+
+  it('new views are created for existing vaults without touching the files the user already has', () => {
+    const vault = new Map(BASE_SPECS.filter(s => s.path !== BOARD_BASE_PATH && s.path !== STALE_BASE_PATH).map(s => [s.path, '用户的内容']));
+    expect(ensureBaseFiles(vault).map(w => w.path).sort()).toEqual([BOARD_BASE_PATH, STALE_BASE_PATH].sort());
+  });
+
+  it('a v1 项目.base and 跟进.base are offered the v2 update unmodified (VIEW-12), not silently replaced', () => {
+    for (const path of [PROJECT_BASE_PATH, ENGAGEMENT_BASE_PATH]) {
+      const spec = BASE_SPECS.find(s => s.path === path)!;
+      const v1 = spec.historical[1]![0]!;
+      const [u] = findOutdatedBases(new Map([[path, v1]]));
+      expect(u).toMatchObject({ path, currentVersion: 1, latestVersion: 2, modified: false });
+      expect(ensureBaseFiles(new Map([[path, v1]])).some(w => w.path === path)).toBe(false);
+    }
+  });
+
+  it('the project table shows parallel status (未接触 when none), 最近一次 and which engagement is stale', () => {
+    const proj = content(PROJECT_BASE_PATH);
+    expect(proj).toContain('"未接触"');
+    expect(proj).toContain('- note.last_activity');
+    expect(proj).toContain('note.stale_next');
   });
 });

@@ -1,7 +1,8 @@
 import type { App } from 'obsidian';
 import { BASE_SPECS, ensureBaseFiles, nextBackupPath, PROJECT_BASE_PATH } from '../core/bases';
 import { createDeal, type Deal, type NewDealInput } from '../core/deals';
-import { createEngagement, type Engagement, type NewEngagementInput } from '../core/engagements';
+import { type Engagement, type NewEngagementInput } from '../core/engagements';
+import { activityPlan, createEngagementWithActivity } from '../core/activity';
 import { setFrontmatterKey } from '../core/frontmatter';
 import { ensureFundsFile } from '../core/funds';
 import { listDeals } from '../core/deals';
@@ -57,7 +58,7 @@ export function createEngagementAndOpen(
 ): Promise<{ engagement: Engagement; dealPath: string }> {
   return serialized(async () => {
     const files = await readVaultFiles(app);
-    const { engagement, writes, patches } = createEngagement(files, input, random, today);
+    const { engagement, writes, patches } = createEngagementWithActivity(files, input, random, today);
     const created = await applyWrites(app, [...ensureBaseFiles(files), ...ensureFundsFile(files), ...writes]);
     try {
       for (const p of patches) await modifyNote(app, p.path, c => setFrontmatterKey(c, p.key, p.value));
@@ -209,14 +210,32 @@ async function verifyWritten(app: App, shown: readonly BaselineCandidate[]): Pro
   }
 }
 
+/**
+ * 按事件重建全部项目与跟进上的派生属性(「最近一次」、超期起算日、跟进上的项目链接):VIEW-06「删除事件后能重建」。
+ * 插件自己的保存已经在同一次原子写入里更新它们;这里处理插件之外的改动(在 Obsidian 里删了事件笔记、同步带来的事件等)。
+ * 与周报保存共用同一把锁,走同一套保存日志,全有或全无;值已经对的笔记不写。返回改了几篇、跳过了哪些(无法安全修改的笔记)。
+ */
+export async function rebuildActivity(app: App): Promise<{ updated: number; skipped: string[] }> {
+  return runReportSave(async () => {
+    const { edits, skipped } = activityPlan(await readVaultFiles(app, true));
+    await writeAtomicallyUnlocked(app, [], edits);
+    return { updated: edits.length, skipped };
+  });
+}
+
 /** 保存前的预览:不写任何文件。 */
 export async function previewReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<SavePlan> {
   return buildSave(await readVaultFiles(app, true), input, random, { preview: true }).plan;
 }
 
 export async function openLedger(app: App): Promise<void> {
+  await openBase(app, PROJECT_BASE_PATH);
+}
+
+/** 打开插件管理的某个视图文件(不存在就先按模板建出来;已有的不动)。 */
+export async function openBase(app: App, path: string): Promise<void> {
   await ensureScaffold(app);
-  const base = asFile(app, PROJECT_BASE_PATH);
+  const base = asFile(app, path);
   if (base) await app.workspace.getLeaf(false).openFile(base);
 }
 

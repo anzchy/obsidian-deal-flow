@@ -6,6 +6,8 @@ export type VaultFiles = ReadonlyMap<string, string>;
 export const PROJECT_BASE_PATH = `${FOLDERS.views}/项目.base`;
 export const EVENT_BASE_PATH = `${FOLDERS.views}/事件.base`;
 export const ENGAGEMENT_BASE_PATH = `${FOLDERS.views}/跟进.base`;
+export const BOARD_BASE_PATH = `${FOLDERS.views}/跟进看板.base`;
+export const STALE_BASE_PATH = `${FOLDERS.views}/超期未动.base`;
 
 /**
  * 版本标记采用 `.base` 文件首行的 YAML 注释(`# deal-flow-base-version: <整数>`)。
@@ -46,6 +48,33 @@ views:
       - note.engagement_summary
 `;
 
+// 第 2 版(#12):并行状态(没有跟进显示「未接触」)、最近一次、超期。
+// 「最近一次」「stale_from」「stale_next」是插件按事件写的派生属性(src/core/activity.ts);超期依赖今天,所以只在视图里用 today() 比较,不存成属性。
+const PROJECT_BASE_BODY_V2 = `filters:
+  and:
+    - file.hasTag("deal")
+formulas:
+  parallel_status: 'if(note.engagement_summary.isEmpty(), "未接触", note.engagement_summary)'
+  stale: 'if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), "超期:" + note.stale_next, ""))'
+properties:
+  formula.parallel_status:
+    displayName: 并行状态
+  note.last_activity:
+    displayName: 最近一次
+  formula.stale:
+    displayName: 超期
+views:
+  - type: table
+    name: 项目
+    order:
+      - file.name
+      - note.deal_id
+      - note.aliases
+      - formula.parallel_status
+      - note.last_activity
+      - formula.stale
+`;
+
 const ENGAGEMENT_BASE_BODY = `filters:
   and:
     - file.inFolder("${FOLDERS.engagements}")
@@ -59,6 +88,95 @@ views:
       - note.stage
       - note.outcome
       - note.started
+`;
+
+// 第 2 版(#12):项目页内嵌的跟进表加「最近一次」与「超期」两列,指出这个项目的哪条跟进超期。
+const ENGAGEMENT_BASE_BODY_V2 = `filters:
+  and:
+    - file.inFolder("${FOLDERS.engagements}")
+    - 'deal_id == this.deal_id'
+formulas:
+  stale: 'if(note.outcome.isEmpty() && !note.stale_from.isEmpty() && date(note.stale_from) <= today(), "超期", "")'
+properties:
+  note.last_activity:
+    displayName: 最近一次
+  formula.stale:
+    displayName: 超期
+views:
+  - type: table
+    name: 跟进
+    order:
+      - file.name
+      - note.fund_id
+      - note.stage
+      - note.outcome
+      - note.started
+      - note.last_activity
+      - formula.stale
+`;
+
+// 跟进看板(VIEW-03):一张卡片一条进行中的跟进,按阶段分列。
+// 必须按**公式**分组:S0 真机验证(C3a/C3b)按 stage 属性直接分组时拖动卡片会改写甚至删掉 stage,按公式分组则不能拖动。
+// 列名前加序号,让列按阶段顺序而不是按字母排。阶段只能经「更改跟进阶段」或周报里的决策变化。
+const BOARD_BASE_BODY = `filters:
+  and:
+    - file.inFolder("${FOLDERS.engagements}")
+    - 'note.outcome.isEmpty()'
+formulas:
+  stage_column: 'if(note.stage == "线索", "1 线索", if(note.stage == "初聊", "2 初聊", if(note.stage == "深入", "3 深入", if(note.stage == "立项", "4 立项", if(note.stage == "尽调", "5 尽调", if(note.stage == "投决", "6 投决", "? 阶段无法识别"))))))'
+  stale: 'if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), "超期", ""))'
+properties:
+  note.deal:
+    displayName: 项目
+  note.fund_id:
+    displayName: 基金
+  note.last_activity:
+    displayName: 最近一次
+  formula.stale:
+    displayName: 超期
+views:
+  - type: kanban
+    name: 跟进看板
+    groupBy:
+      property: formula.stage_column
+      direction: ASC
+    order:
+      - note.deal
+      - note.fund_id
+      - note.last_activity
+      - formula.stale
+`;
+
+// 超期未动(VIEW-04):进行中、超期起算日已到的跟进,最久没动的在最前。起算日由插件按归属于该跟进的进展与决策算出(src/core/activity.ts)。
+const STALE_BASE_BODY = `filters:
+  and:
+    - file.inFolder("${FOLDERS.engagements}")
+    - 'note.outcome.isEmpty()'
+    - '!note.stale_from.isEmpty()'
+    - 'date(note.stale_from) <= today()'
+properties:
+  note.deal:
+    displayName: 项目
+  note.fund_id:
+    displayName: 基金
+  note.stage:
+    displayName: 阶段
+  note.last_activity:
+    displayName: 最近一次
+  note.stale_from:
+    displayName: 超期起算日
+views:
+  - type: table
+    name: 超期未动
+    order:
+      - note.deal
+      - note.fund_id
+      - note.stage
+      - note.last_activity
+      - note.stale_from
+    sort:
+      - property: note.stale_from
+        direction: ASC
 `;
 
 // 历史无标记模板(版本 0):#26、#28 生成的时间线最后一列是 note.engagement_id;#36 起改为作者、来源两列。
@@ -106,18 +224,34 @@ export const BASE_SPECS: readonly BaseSpec[] = [
   {
     path: PROJECT_BASE_PATH,
     label: '项目.base',
-    version: 1,
-    content: versionHeader(1) + PROJECT_BASE_BODY,
-    whatsNew: '新增跟进汇总列(note.engagement_summary),并加入模板版本标记',
-    historical: { 0: [PROJECT_BASE_V0_INITIAL, PROJECT_BASE_BODY] },
+    version: 2,
+    content: versionHeader(2) + PROJECT_BASE_BODY_V2,
+    whatsNew: '新增「并行状态」(每条跟进的阶段或结局,没有跟进显示「未接触」)、「最近一次」「超期」三列;第 1 版加入的跟进汇总(engagement_summary)现在显示在「并行状态」里',
+    historical: { 0: [PROJECT_BASE_V0_INITIAL, PROJECT_BASE_BODY], 1: [versionHeader(1) + PROJECT_BASE_BODY] },
   },
   {
     path: ENGAGEMENT_BASE_PATH,
     label: '跟进.base',
+    version: 2,
+    content: versionHeader(2) + ENGAGEMENT_BASE_BODY_V2,
+    whatsNew: '项目页的跟进表新增「最近一次」「超期」两列,指出哪条跟进超期未动',
+    historical: { 0: [ENGAGEMENT_BASE_BODY], 1: [versionHeader(1) + ENGAGEMENT_BASE_BODY] },
+  },
+  {
+    path: BOARD_BASE_PATH,
+    label: '跟进看板.base',
     version: 1,
-    content: versionHeader(1) + ENGAGEMENT_BASE_BODY,
-    whatsNew: '为跟进视图加入模板版本标记',
-    historical: { 0: [ENGAGEMENT_BASE_BODY] },
+    content: versionHeader(1) + BOARD_BASE_BODY,
+    whatsNew: '跟进看板:按阶段分列,一张卡片一条进行中的跟进(按公式分组,不能拖动)',
+    historical: {},
+  },
+  {
+    path: STALE_BASE_PATH,
+    label: '超期未动.base',
+    version: 1,
+    content: versionHeader(1) + STALE_BASE_BODY,
+    whatsNew: '超期未动:距归属于它的最近一条进展或决策超过 30 天的进行中跟进',
+    historical: {},
   },
   {
     path: EVENT_BASE_PATH,

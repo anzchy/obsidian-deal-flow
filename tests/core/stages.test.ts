@@ -158,6 +158,10 @@ const W = '2026-11-30';
 const base = { author: '作者甲', week: W };
 const problems = (v: Map<string, string>, rows: Row[]) => validateRows(v, rows, W);
 
+// 保存时插件还会顺带更新派生属性(「最近一次」、超期起算日,见 tests/core/activity.test.ts);这里只看阶段相关的修改
+const DERIVED = new Set(['deal', 'last_activity', 'stale_from', 'stale_next']);
+const stageOnly = (patches: ReadonlyArray<{ key: string }>) => patches.filter(p => !DERIVED.has(p.key));
+
 describe('WEEK-05: a decision can carry a stage change', () => {
   it('saves the change: event fields, engagement edit, project summary, preview line', () => {
     const v = vault(eng('eng-a', 'd-1', { stage: '初聊' }));
@@ -168,7 +172,8 @@ describe('WEEK-05: a decision can carry a stage change', () => {
     const engEdit = r.edits.find(e => e.path === '跟进/eng-a.md')!;
     expect(engEdit.guards).toEqual([{ key: 'stage', equals: '初聊' }, { key: 'outcome', equals: null }]);
     expect(parseFrontmatter(applyNoteEdit(v.get('跟进/eng-a.md')!, engEdit)).data).toMatchObject({ stage: '深入', outcome: null });
-    expect(r.edits.find(e => e.path === '项目/示例项目甲.md')!.patches).toEqual([{ key: 'engagement_summary', value: ['主基金 · 深入'] }]);
+    expect(stageOnly(r.edits.find(e => e.path === '项目/示例项目甲.md')!.patches)).toEqual([{ key: 'engagement_summary', value: ['主基金 · 深入'] }]);
+    expect(r.edits.find(e => e.path === '项目/示例项目甲.md')!.patches).toContainEqual({ key: 'last_activity', value: '2026-12-03' }); // 决策是一次实际动静
     expect(r.plan.changes).toEqual(['示例项目甲 · 主基金:初聊 → 深入']);
   });
   it('an outcome ends the engagement: no stage afterwards, drop reason kept, summary shows the outcome', () => {
@@ -180,11 +185,12 @@ describe('WEEK-05: a decision can carry a stage change', () => {
     const ev = parseFrontmatter(r.writes.find(w => w.path.startsWith('事件/'))!.content).data;
     expect(ev).toMatchObject({ outcome: '放弃', reason: '团队不稳', stage_to: null });
   });
-  it('rows without a stage change write exactly what they wrote before (no extra keys, no edits, no plan.changes)', () => {
+  it('rows without a stage change write exactly what they wrote before (no extra keys, no stage edits, no plan.changes)', () => {
     const r = buildSave(vault(eng('eng-a', 'd-1')), { ...base, rows: [row({ type: '进展' })] }, rng('11111111'));
     const ev = parseFrontmatter(r.writes.find(w => w.path.startsWith('事件/'))!.content).data;
     expect(Object.keys(ev)).toEqual(['event_id', 'deal_id', 'engagement_id', 'type', 'week', 'day', 'author', 'source']);
-    expect(r.edits).toEqual([]);
+    expect(r.edits.flatMap(e => stageOnly(e.patches))).toEqual([]); // 只有派生属性(最近一次等),没有阶段改动
+    expect(r.edits.every(e => e.guards.length === 0)).toBe(true);
     expect(r.plan).not.toHaveProperty('changes');
   });
   it('rejects a skip, a regress without reason, a drop without reason — each naming its row', () => {
@@ -213,6 +219,7 @@ describe('WEEK-05: a decision can carry a stage change', () => {
     const r = buildSave(v, { ...base, rows: [row({ engagementId: 'eng-b', stage: { toStage: '立项' } })] }, rng('11111111'));
     expect(r.edits.map(e => e.path).sort()).toEqual(['跟进/eng-b.md', '项目/示例项目甲.md']);
     expect(r.edits.find(e => e.path === '项目/示例项目甲.md')!.patches[0]!.value).toEqual(['主基金 · 线索', '专项基金A · 立项']);
+    expect(r.edits.find(e => e.path === '跟进/eng-b.md')!.patches).toContainEqual({ key: 'last_activity', value: '2026-12-03' });
   });
   it('cannot change an engagement that already ended — including 已投, which is still attributable', () => {
     const v = vault(eng('eng-a', 'd-1', { outcome: '已投' }));
@@ -229,7 +236,7 @@ describe('WEEK-05: a decision can carry a stage change', () => {
     const r = buildSave(v, { ...base, rows: [row({ engagementId: 'eng-a', stage: { toStage: '初聊' } }), row({ engagementId: 'eng-b', stage: { outcome: '放弃', reason: '估值过高' } })] }, rng('11111111', '22222222'));
     const proj = r.edits.filter(e => e.path === '项目/示例项目甲.md');
     expect(proj).toHaveLength(1);
-    expect(proj[0]!.patches).toEqual([{ key: 'engagement_summary', value: ['主基金 · 初聊', '专项基金A · 放弃'] }]);
+    expect(stageOnly(proj[0]!.patches)).toEqual([{ key: 'engagement_summary', value: ['主基金 · 初聊', '专项基金A · 放弃'] }]);
   });
   it('an empty stage object (nothing chosen) is not a stage change', () => {
     expect(problems(vault(eng('eng-a', 'd-1')), [row({ type: '进展', stage: { reason: '' } })])[0]).toEqual([]);

@@ -2,9 +2,9 @@ import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
-import { BASE_SPECS, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
+import { BASE_SPECS, BOARD_BASE_PATH, STALE_BASE_PATH, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
-import { loadSavedReport, readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
+import { loadSavedReport, openBase, readManagedBases, rebuildActivity, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
 import { StageChangeModal } from './shell/StageChangeModal';
 import { BaselineModal } from './shell/BaselineModal';
 import { baselineCandidates, findStageViolations, type StageViolation } from './core/stages';
@@ -20,6 +20,7 @@ import { addAliasToDeal, renameDealNote } from './shell/deal-identity';
 import { NewEngagementModal } from './shell/NewEngagementModal';
 import { readStageFiles, readVaultFiles } from './shell/vault-port';
 import { reportErrors } from './shell/report';
+import { WritesPausedError } from './shell/lock';
 
 export default class DealFlowPlugin extends Plugin {
   private dataChain: Promise<unknown> = Promise.resolve();
@@ -201,6 +202,16 @@ export default class DealFlowPlugin extends Plugin {
       }),
     });
     this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openLedger(this.app)) });
+    this.addCommand({ id: 'open-board', name: '打开跟进看板', callback: () => reportErrors(() => openBase(this.app, BOARD_BASE_PATH)) });
+    this.addCommand({ id: 'open-stale', name: '打开超期未动', callback: () => reportErrors(() => openBase(this.app, STALE_BASE_PATH)) });
+    this.addCommand({
+      id: 'rebuild-activity',
+      name: '重建「最近一次」与超期',
+      callback: () => reportErrors(async () => {
+        const r = await rebuildActivity(this.app);
+        new Notice(describeRebuild(r) ?? '「最近一次」与超期起算日都和事件一致,没有要改的。');
+      }),
+    });
 
     this.app.workspace.onLayoutReady(() => {
       void reportErrors(async () => {
@@ -212,6 +223,14 @@ export default class DealFlowPlugin extends Plugin {
           const bad = findStageViolations(await readVaultFiles(this.app, true));
           if (bad.length > 0) new Notice(describeViolations(bad, 3), 15000);
         } catch { /* 只是提示 */ }
+        // 「最近一次」与超期起算日是按事件算出的派生属性:插件自己的保存会一并更新;插件之外的改动(删了事件笔记、同步带来的事件)
+        // 在启动时按事件重建一次(VIEW-06)。失败不阻塞启动,可用命令「重建「最近一次」与超期」重试。
+        try {
+          const msg = describeRebuild(await rebuildActivity(this.app));
+          if (msg !== null) new Notice(msg, 8000);
+        } catch (e) {
+          if (!(e instanceof WritesPausedError)) new Notice(`启动时没能重建「最近一次」与超期:${e instanceof Error ? e.message : String(e)}`, 10000);
+        }
         const files = await readManagedBases(this.app);
         const data = await this.loadData();
         // 让记录跟上磁盘上能确认的事实。Obsidian 的 Bases 编辑器重写文件时会丢掉首行标记(真机验收 B9),
@@ -252,4 +271,12 @@ function describeViolations(v: readonly StageViolation[], max: number): string {
   const more = v.length > max ? [`……还有 ${v.length - max} 条`] : [];
   const tail = v.some(x => x.baselinable) ? '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。其中事件历史解释不了现状的,如果现状本来就对(比如以前手工改过),可以用「把跟进的当前状态记作起点」确认;数据本身有问题的要先改正。' : '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。';
   return [`有 ${v.length} 条跟进的阶段与记录对不上(可能是在 Obsidian 里直接改了属性):`, ...lines, ...more, tail].join('\n');
+}
+
+/** 重建结果的一句话;没有改动、也没有跳过时返回 null(启动时不打扰)。 */
+function describeRebuild(r: { updated: number; skipped: string[] }): string | null {
+  const parts: string[] = [];
+  if (r.updated > 0) parts.push(`已按事件更新 ${r.updated} 篇笔记的「最近一次」与超期起算日。`);
+  if (r.skipped.length > 0) parts.push(`有 ${r.skipped.length} 篇笔记无法安全修改(例如混用了两种换行),没有更新:${r.skipped.slice(0, 3).join('、')}${r.skipped.length > 3 ? ' 等' : ''}。`);
+  return parts.length > 0 ? parts.join('\n') : null;
 }

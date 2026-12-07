@@ -20,6 +20,10 @@ views:
 const tick = () => new Promise(r => setTimeout(r, 15));
 
 const latestContent = (path: string) => BASE_SPECS.find(s => s.path === path)!.content;
+const V = (path: string) => BASE_SPECS.find(s => s.path === path)!.version;
+/** 新 vault 启动后每个视图都按最新版记录 */
+const ALL_RECORDED = Object.fromEntries(BASE_SPECS.map(s => [s.path, s.version]));
+const RECORDED_EXCEPT = (path: string) => Object.fromEntries(BASE_SPECS.filter(s => s.path !== path).map(s => [s.path, s.version]));
 
 const boot = async (initial: Record<string, string> = {}, initialData: unknown = null) => {
   const fake = makeFakeApp(initial);
@@ -37,9 +41,9 @@ describe('base template versioning on startup (#33)', () => {
   it('does not prompt on a fresh vault where scaffold creates latest versions', async () => {
     const { fake } = await boot();
     expect(Modal.instances).toHaveLength(0);
-    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(1);
-    expect(parseBaseVersion(fake.store.get(ENGAGEMENT_BASE_PATH)!)).toBe(1);
-    expect(parseBaseVersion(fake.store.get(EVENT_BASE_PATH)!)).toBe(1);
+    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(V(PROJECT_BASE_PATH));
+    expect(parseBaseVersion(fake.store.get(ENGAGEMENT_BASE_PATH)!)).toBe(V(ENGAGEMENT_BASE_PATH));
+    expect(parseBaseVersion(fake.store.get(EVENT_BASE_PATH)!)).toBe(V(EVENT_BASE_PATH));
   });
 
   it('prompts without modifying a single byte when an old version 0 项目.base exists, supports diff and backup-then-update', async () => {
@@ -63,7 +67,7 @@ describe('base template versioning on startup (#33)', () => {
     actions().find('button', 'diff')!.fire('click');
     const diffEl = modal.contentEl.find('pre', 'deal-flow-diff');
     expect(diffEl).toBeDefined();
-    expect(diffEl!.all().map(l => l.text).join('\n')).toContain('+       - note.engagement_summary');
+    expect(diffEl!.all().map(l => l.text).join('\n')).toContain('+       - formula.parallel_status');
     expect(diffEl!.all().some(l => l.cls.split(' ').includes('add'))).toBe(true); // 新增行单独上色
     expect(fake.store.get(PROJECT_BASE_PATH)).toBe(OLD_V0_PROJECT_BASE);
 
@@ -73,7 +77,7 @@ describe('base template versioning on startup (#33)', () => {
     expect(modal.opened).toBe(false);
     expect(fake.store.get(`${PROJECT_BASE_PATH}.bak`)).toBe(OLD_V0_PROJECT_BASE);
     expect(fake.store.get(PROJECT_BASE_PATH)).toContain('note.engagement_summary');
-    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(1);
+    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(V(PROJECT_BASE_PATH));
     expect(Notice.messages.join('\n')).toContain('项目.base.bak');
   });
 
@@ -86,7 +90,7 @@ describe('base template versioning on startup (#33)', () => {
     expect(backupPath).toBe(`${PROJECT_BASE_PATH}.bak.2`);
     expect(fake.store.get(`${PROJECT_BASE_PATH}.bak`)).toBe('旧备份不要覆盖');
     expect(fake.store.get(`${PROJECT_BASE_PATH}.bak.2`)).toBe(OLD_V0_PROJECT_BASE);
-    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(1);
+    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(V(PROJECT_BASE_PATH));
   });
 
   it('leaves the original .base untouched if creating the backup fails', async () => {
@@ -122,7 +126,7 @@ describe('base template versioning on startup (#33)', () => {
     await tick();
     expect(modal.opened).toBe(false);
     expect(fake.store.get(`${PROJECT_BASE_PATH}.bak`)).toBe(customBase);
-    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(1);
+    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(V(PROJECT_BASE_PATH));
   });
 
   it('remembers "保留我的版本" without overwriting other plugin data and stops prompting for the same version', async () => {
@@ -143,8 +147,8 @@ describe('base template versioning on startup (#33)', () => {
     // 保留记录只含被保留的那个视图;启动时认领的 baseVersions 只含带标记的另外两个(旧的项目.base 没有标记,不能被认领成新版)
     expect(savedData).toEqual({
       author: '作者甲',
-      dismissedBaseVersions: { [PROJECT_BASE_PATH]: 1 },
-      baseVersions: { [ENGAGEMENT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 },
+      dismissedBaseVersions: { [PROJECT_BASE_PATH]: V(PROJECT_BASE_PATH) },
+      baseVersions: RECORDED_EXCEPT(PROJECT_BASE_PATH),
     });
 
     // 模拟重启:同一版本不再提示
@@ -244,7 +248,7 @@ describe('plugin records each view version so Obsidian rewriting the file cannot
   it('records the version of every freshly generated view at startup', async () => {
     const { plugin } = await boot();
     expect(await plugin.loadData()).toMatchObject({
-      baseVersions: { [PROJECT_BASE_PATH]: 1, [ENGAGEMENT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 },
+      baseVersions: ALL_RECORDED,
     });
   });
 
@@ -267,9 +271,9 @@ describe('plugin records each view version so Obsidian rewriting the file cannot
     });
     const modal = Modal.instances[0] as unknown as { contentEl: FakeEl };
     modal.contentEl.find('div', 'deal-flow-actions')!.find('button', 'update')!.fire('click'); await tick();
-    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(1);
+    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(V(PROJECT_BASE_PATH));
     const data = await plugin.loadData();
-    expect(data).toMatchObject({ baseVersions: { [PROJECT_BASE_PATH]: 1 } });
+    expect(data).toMatchObject({ baseVersions: { [PROJECT_BASE_PATH]: V(PROJECT_BASE_PATH) } });
     fake.store.set(PROJECT_BASE_PATH, REWRITTEN_BY_OBSIDIAN);
     Modal.instances.length = 0;
     await boot(Object.fromEntries(fake.store.entries()), data);
@@ -288,13 +292,13 @@ describe('plugin records each view version so Obsidian rewriting the file cannot
     expect(await plugin.loadData()).toEqual({
       author: '作者甲',
       dismissedBaseVersions: { '视图/别的.base': 1 },
-      baseVersions: { [PROJECT_BASE_PATH]: 1, [ENGAGEMENT_BASE_PATH]: 1, [EVENT_BASE_PATH]: 1 },
+      baseVersions: ALL_RECORDED,
     });
   });
 
   it('restoring an old backup clears the stale record, so the next Bases edit does not hide the update prompt (audit M2)', async () => {
     const { fake, plugin } = await boot();               // 新建 vault:三个视图 v1 并已记录
-    expect(await plugin.loadData()).toMatchObject({ baseVersions: { [PROJECT_BASE_PATH]: 1 } });
+    expect(await plugin.loadData()).toMatchObject({ baseVersions: { [PROJECT_BASE_PATH]: V(PROJECT_BASE_PATH) } });
     // 用户把 项目.base 换回原样旧版,然后重启:提示 0 → 1,点「稍后」(什么都不记)
     fake.store.set(PROJECT_BASE_PATH, OLD_V0_PROJECT_BASE);
     Modal.instances.length = 0;

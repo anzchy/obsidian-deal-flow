@@ -78,7 +78,8 @@ describe('saveStageDecision (ENG-02, ENG-03, ENG-04)', () => {
     const { fake, eng } = await seed();
     const before = fake.store.get(eng.path)!;
     await saveStageDecision(fake.app as never, { engagementId: eng.id, change: { toStage: '初聊' }, author: '作者甲', day: '2026-12-03' }, rng());
-    expect(fake.store.get(eng.path)).toBe(before.replace('stage: 线索', 'stage: 初聊'));
+    // 除了阶段,只有派生属性(最近一次、超期起算日)跟着这条决策变了
+    expect(fake.store.get(eng.path)).toBe(before.replace('stage: 线索', 'stage: 初聊').replace('stale_from: 2027-01-01\n', 'stale_from: 2027-01-03\nlast_activity: 2026-12-03\n'));
   });
 
   it('the result passes the consistency check', async () => {
@@ -293,6 +294,10 @@ describe('weekly report with a stage change (WEEK-05)', () => {
     const { plan } = await saveReport(fake.app as never, { author: '作者甲', week: '2026-11-30', rows: [{ dealId: deal.id, type: '进展', text: '见面', day: '2026-12-03' }] }, rng());
     expect(plan).not.toHaveProperty('changes');
     const changed = [...fake.store.keys()].filter(k => before.get(k) !== fake.store.get(k));
-    expect(changed.sort()).toEqual(['事件/ev-20000000.md', '周报/2026-W49-作者甲.md']);
+    // 跟进与项目笔记只多了派生属性(最近一次、超期起算日),阶段与摘要不动
+    expect(changed.sort()).toEqual(['事件/ev-20000000.md', '周报/2026-W49-作者甲.md', '跟进/eng-11111111.md', '项目/示例项目甲.md']);
+    const strip = (t: string) => t.split('\n').filter(l => !/^(last_activity|stale_from|stale_next):/.test(l)).join('\n');
+    for (const p of ['跟进/eng-11111111.md', '项目/示例项目甲.md']) expect(strip(fake.store.get(p)!)).toBe(strip(before.get(p)!));
+    expect(fm(fake, '跟进/eng-11111111.md')).toMatchObject({ last_activity: '2026-12-03', stale_from: '2027-01-03' });
   });
 });
