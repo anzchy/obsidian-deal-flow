@@ -30,16 +30,16 @@ T09 真机验收:Codex 窗格已出 `ALL PASS`(Run `acc-mxbeyr7c-8mf7`),但「�
 - 每个新事件都要显式选**路线**和**完成信号**;同一 ID 换了任务/目的地/轮询参数会被拒绝(退出 2),要换就用新 ID。`--task` 两端的空白会被去掉。
 - 路线:`exit-notify`(`start` 自己留在前台当等待者;用 `run_in_background` 跑)、`none`(只写文件,配合 `wait`)、`orca-terminal`(实验性:`--terminal <handle> --cwd <worktreePath> --experimental`,两项从 `orca terminal list --json` **逐字**复制,窗格身份字段 `handle/tabId/leafId/incarnationId/worktreePath` 与 `connected/writable` 缺一个就不登记)。
 - 完成信号:
-  - `codex-rollout [--run-id <ID>]`:只认 Codex **用户消息**里完整的 `Run ID: <ID>` 字段(后面是空白、`|`、行尾,或「`.` 再接空白/行尾」,兼容旧提示词 `Run ID: acc-x. Read …`;`acc-1..z` 不算 `acc-1`),且这条消息的 `timestamp` 不早于登记;同一 ID 重发取最后一轮;只认**这条消息所在回合**(`turn_id`)的 `task_complete`,别的回合的 `ALL PASS` 不算;多个会话都有这个 ID 时取那条消息最新的(不看文件 mtime),选中的文件与依据写进 `status.json` 的 `source`、`candidates`。
+  - `codex-rollout [--run-id <ID>]`:只认 Codex **用户消息**里完整的 `Run ID: <ID>` 字段(后面是空白、`|`、行尾,或「`.` 再接空白/行尾」,兼容旧提示词 `Run ID: acc-x. Read …`;`acc-1..z` 不算 `acc-1`),且这条消息的 `timestamp` 不早于登记;同一 ID 重发取最后一轮;只认**这条消息所在回合**(这条用户消息自带的 `turn_id`,不从前后的 `task_started` 推断)的 `task_complete`,别的回合的 `ALL PASS` 不算;「登记」的时刻取在登记时的 Orca 查询之后;多个会话都有这个 ID 时取那条消息最新的(不看文件 mtime),选中的文件与依据写进 `status.json` 的 `source`、`candidates`。
   - `report --report <绝对路径>`:报告相对登记时的内容**有变化**(旧报告被 `touch` 不算),整份报告**恰有一行** `Report-Task:` 且 ID 整行等于 `--task`,内容连续两次读到不变。
   - `orca-idle --watch <handle> --marker <行> --experimental`:必须有 marker 和登记时的输出游标;marker 作为独立一行出现在登记之后的新输出里(以 `⎿`/`>` 开头的回显不算),之后连续两次空闲且无新输出。它分不清「最终回报」与「碰巧打印了这一行」,只当辅助信号。
 
 ## 每一轮都要看 `status`
 `LN status` 每个未 ack 的事件一行(已取消的列为 `unacked cancelled`,ack 后消失):`<level> <state> <event> task=… route=… [outcome=…] [input=…] [why=…] dir=…`。
 - `level`:`pending`(还在等)、`unacked`(已送达、已就绪或已取消,等你核对)、`attention`(要你处理)。有 `attention` 时退出码 3。
-- 常见 `why`:`no-waiter`(exit-notify 事件没有活着的等待者 → 后台跑 `LN wait --event <ID>`);`worker-stopped`(重跑同样的 `start` 续跑);`interim-stalled` / `interim-no-session`(Codex 可能在等授权弹窗 → 让用户去批准;worker 仍在等);`deferred`(窗格一直有人在输入,发送被保持);`delivery-failed`(什么也没发:窗格身份变了或 Orca 一直调不通);`delivery-uncertain`(令牌与 Enter **可能已经发出** → **不要重发**;`start`/`wait` 都会拒绝,退出 4;人工核对窗格后用新事件 ID)。
+- 常见 `why`:`lock-breaker-stuck`(拆锁短锁 `worker.lock.break` 的持有者已死且超过 10 秒;监听器**不自动拆**——确认没有进程在用后删掉它,再重跑 `start`);`root-insecure`(状态根目录权限不是 0700,收紧失败的细节在 `<state-root>/attention.log`);`no-waiter`(exit-notify 事件没有活着的等待者 → 后台跑 `LN wait --event <ID>`);`worker-stopped`(重跑同样的 `start` 续跑);`interim-stalled` / `interim-no-session`(Codex 可能在等授权弹窗 → 让用户去批准;worker 仍在等);`deferred`(窗格一直有人在输入,发送被保持);`delivery-failed`(什么也没发:窗格身份变了或 Orca 一直调不通);`delivery-uncertain`(令牌与 Enter **可能已经发出** → **不要重发**;`start`/`wait` 都会拒绝,退出 4;人工核对窗格后用新事件 ID)。
 - `sending` 是送前的闸门读,不是警报。
-- 需要人看的事也会追加到 `<state-root>/attention.log`。
+- 需要人看的事也会追加到 `<state-root>/attention.log`(根目录本身的问题也写在这里)。
 
 ## 收到通知之后
 1. 读事件目录里的 `notification.txt`(长报告只显示前 20000 字符)、`poll-result.json`(完整报告与 verdict)和来源文件。通知不是验收或审计结论。
@@ -47,7 +47,7 @@ T09 真机验收:Codex 窗格已出 `ALL PASS`(Run `acc-mxbeyr7c-8mf7`),但「�
 3. `LN ack --event <ID>`,它从 `status` 里消失。
 
 ## 清理
-`LN prune --older-than <天>`:只删早于那么多天的**已 ack** 事件(按 ack 时间)和**已送达**事件(有合法回执、没有不确定的发送,按送达时间),以及超过一天的登记暂存目录;`attention.log` 只保留期限内的行。取消了但没 ack 的、`delivery-uncertain` 的、还在等的、已就绪未 ack 的一律不删。建议每周 `LN prune --older-than 14`。`--dry-run` 只列出不删。
+`LN prune --older-than <天>`:只删早于那么多天的**已 ack** 事件(按 ack 时间)和**已送达**事件(有合法回执、没有不确定的发送,按送达时间:`exit-notify` 取 `delivered_at`,`orca-terminal` 取 `sent_at`;orca-terminal 回执的终端与 `cwd` 都要与登记一致),以及超过一天的登记暂存目录;`attention.log` 只保留期限内的行。取消了但没 ack 的、`delivery-uncertain` 的、还在等的、已就绪未 ack 的一律不删。建议每周 `LN prune --older-than 14`。`--dry-run` 只列出不删。
 `LN cancel --event <ID>`:还没尝试发送过的事件可以取消(验收脚本只在 orca **明确拒绝**发送时自动取消;发送超时等「不知道发没发」的情况不取消)。取消的事件也要 `LN ack` 才从 `status` 消失。
 
 ## 送达保证与限制
@@ -57,7 +57,7 @@ T09 真机验收:Codex 窗格已出 `ALL PASS`(Run `acc-mxbeyr7c-8mf7`),但「�
 - orca-terminal 输入保持:只有**正向证据**(最后两条横线之间恰好一行空的 `❯`,下边框之后每一行都是**认得的** Claude 状态行——模型/目录行、`Context` 用量条、`⏵⏵` 模式行、`? for shortcuts`——白名单之外的任何一行都算 `unknown`,Orca 草稿为空)才发送,其余一律保持,不清空、不编辑。闸门读到发送之间仍有毫秒级竞态(Orca 没有条件发送)。
 - 只读完成信号、只写自己的事件目录、只往目的地发一行令牌;不替别人做决定,不启动实施或审计,不合并。
 - **输入框白名单的可用性代价**:白名单只收本机见过的 Claude Code 状态行字样(两格缩进;`[Opus|Sonnet|Haiku|Fable 版本] │ 目录 git:(分支)`、10 格的 `Context` 用量条、`⏵⏵ auto mode on …` 及其已知小项、`? for shortcuts`)。Claude Code 改了状态行字样、换了模式名(如 `accept edits`)、或用户自定义了状态行时,正常的空输入框也会一直判为 `unknown`:**永远不发送**,10 分钟后 `status` 报 attention(`held-unknown`),到放弃时限后保留通知、不发。这是有意的(宁可不发,不误发);orca-terminal 本来就是实验性的,看到 `held-unknown` 就用 `wait` 取回,并把新的状态行字样补进 `orca.mjs` 的 `STATUS_LINES`。
-- 回合归属:`codex-rollout` 的完成事件缺 `turn_id`、或本回合 ID 无从得知时,结果是 `outcome: unattributed`(不给 verdict,报告原样带上),`status` 报 attention `turn-unattributed`,由调度者对照会话文件核对。
-- 锁:`ps` 失败(进程在但读不到启动时间)算 `unknown`,与别的用户的进程(EPERM)一样不接管,`status` 报 `worker-unknown`/`worker-foreign`。删锁先 `rename` 到自己独有的名字再核对令牌,令牌不对就放回;放回时原处已有新锁(极少见的竞态)会留下 `*.stolen-*` 文件供人工查看。
+- 回合归属:`codex-rollout` 的完成事件缺 `turn_id`、或那条用户消息没带 `turn_id` 时(不做推断),结果是 `outcome: unattributed`(不给 verdict,报告原样带上),`status` 报 attention `turn-unattributed`,由调度者对照会话文件核对。
+- 锁:`ps` 的任何失败(非零退出且 stdout/stderr 有字、超时、读不懂;只有「退出 1、输出全空」才算进程不在)和锁里没有启动时间的活 pid 都算 `unknown`,与别的用户的进程(EPERM)一样不接管,`status` 报 `worker-unknown`/`worker-foreign`。拆陈旧锁是保守的:先独占拿短锁,拿到后重新核对令牌与持有者,有任何变化就什么也不动;短锁从不强拆(见 `lock-breaker-stuck`)。删锁先 `rename` 到自己独有的名字再核对令牌,令牌不对就放回;放回时原处已有新锁(极少见的竞态)会留下 `*.stolen-*` 文件供人工查看。
 - 测试说明:EPERM 的用例用 pid 1(root 的进程)模拟别的用户的进程,以 root 身份跑测试时**跳过**。
 - 事件根目录默认 `~/.deal-flow/listeners/`,`--state-root` 覆盖。离线试跑:`npm run test:skills`。

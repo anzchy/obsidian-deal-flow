@@ -219,6 +219,12 @@ test('锁:三方竞态——A 看到陈旧锁 X,拿到短锁前 B 已换成自�
   assert.notEqual(before.ino, undefined);
   assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, 'X-stale');
   assert.deepEqual(readdirSync(dir).filter((n) => n !== 'worker.lock'), [], '没有 .aside/.stolen/.break 留下');
+  // 锁已换成另一个(也已死的)令牌:不是 A 看到的那把,A 不碰它(交给下一次 tryLock 重新判断)
+  writeFileSync(lock, JSON.stringify({ pid: 999999, start: 'x', token: 'Y-other' }));
+  const before3 = statSync(lock);
+  assert.equal(breakStale(lock, 'X-stale', a), 'changed');
+  assert.equal(statSync(lock).ctimeMs, before3.ctimeMs, '令牌不符:没有被挪动过');
+  assert.deepEqual(readdirSync(dir).filter((n) => n !== 'worker.lock'), []);
   // 真正陈旧(令牌相符、持有者已死)才移开
   writeFileSync(lock, JSON.stringify({ pid: 999999, start: 'x', token: 'X-stale' }));
   assert.equal(breakStale(lock, 'X-stale', a), 'retry');
