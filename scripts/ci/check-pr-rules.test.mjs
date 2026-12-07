@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checkPrRules, parseLedger } from './check-pr-rules.mjs';
+import { checkPrRules, parseLedger, promotionsBetween } from './check-pr-rules.mjs';
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'check-pr-rules.mjs');
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -211,7 +211,7 @@ test('code PR: an empty Validated-by trailer is still a Validated-by trailer', (
   const cwd = makeRepo();
   write(cwd, 'src/a.ts', 'export const a = 7;\n');
   commit(cwd, 'feat: 改\n\nValidated-by:\n');
-  assert.deepEqual(rules(run(cwd)), ['validated-by-in-code']);
+  assert.deepEqual(rules(run(cwd)), ['validated-by-outside-validation']);
 });
 
 test('validation-record PR: non-.md file under docs/validation is rejected', () => {
@@ -224,18 +224,19 @@ test('validation-record PR: non-.md file under docs/validation is rejected', () 
   assert.equal(r.violations[0].file, 'docs/validation/shot.png');
 });
 
-test('merge commits inside the PR are not required to carry Validated-by', () => {
+test('validation-record PR containing a merge commit is rejected (rebase instead)', () => {
   const cwd = makeRepo();
   write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n');
   commit(cwd, `docs: 记录${VAL}`);
   git(cwd, 'checkout', '-q', 'main');
-  write(cwd, 'docs/validation/OTHER.md', '# main 上的\n');
-  commit(cwd, `docs: main${VAL}`);
+  write(cwd, 'src/a.ts', 'export const a = 42;\n');
+  commit(cwd, 'feat: main 上的代码,没有 trailer\n');
   git(cwd, 'checkout', '-q', 'pr');
   git(cwd, 'merge', '-q', '--no-ff', '--no-edit', 'main');
   const r = run(cwd);
   assert.equal(r.category, 'validation-record');
-  assert.deepEqual(r.violations, []);
+  assert.equal(r.merges, 1);
+  assert.deepEqual(rules(r), ['merge-in-validation']);
 });
 
 // ---------- 代码 PR ----------
@@ -246,7 +247,7 @@ test('code PR: a commit carrying Validated-by is rejected', () => {
   commit(cwd, `feat: 改${VAL}`);
   const r = run(cwd);
   assert.equal(r.category, 'code');
-  assert.deepEqual(rules(r), ['validated-by-in-code']);
+  assert.deepEqual(rules(r), ['validated-by-outside-validation']);
 });
 
 // ---------- 写错的 Validated-by ----------
@@ -313,7 +314,7 @@ test('a new row added directly as Shipped counts as a promotion', () => {
 test('Partial→Shipped in a ledger-only PR (no docs/validation change) is rejected', () => {
   const cwd = makeRepo();
   write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped'));
-  commit(cwd, `docs: 只改账簿${VAL}`);
+  commit(cwd, 'docs: 只改账簿\n');
   const r = run(cwd);
   assert.equal(r.category, 'ledger-only');
   assert.deepEqual(rules(r), ['shipped-outside-validation']);
@@ -370,20 +371,20 @@ test('ledger with no ID table at all fails closed', () => {
 test('parseLedger: an ID table without 状态 and without status values (like 「不做」) is skipped', () => {
   const text = `${LEDGER()}\n### 不做\n\n| ID | 能力 | 决定 | 来源 |\n|---|---|---|---|\n| — | 示例甲 | 不做 | 示例 |\n| — | 示例乙 | 不做 | 示例 |\n`;
   const m = parseLedger(text);
-  assert.equal(m.size, 3);
-  assert.equal(m.get('DEMO-03'), 'Stub');
+  assert.equal(m.status.size, 3);
+  assert.equal(m.status.get('DEMO-03'), 'Stub');
 });
 
 test('parseLedger: the repository ledger itself parses (CI would otherwise fail every ledger PR)', () => {
   const root = resolve(dirname(SCRIPT), '..', '..');
   const m = parseLedger(readFileSync(join(root, 'docs/feature-ledger.md'), 'utf8'));
-  assert.ok(m.size > 20);
-  for (const [id, s] of m) assert.match(s, /^(Shipped|Partial|Stub|Absent|Unknown)$/, id);
+  assert.ok(m.status.size > 20);
+  for (const [id, s] of m.status) assert.match(s, /^(Shipped|Partial|Stub|Absent|Unknown)$/, id);
 });
 
 test('parseLedger: escaped pipes stay inside a cell; duplicate IDs fail', () => {
   const ok = parseLedger('| ID | 状态 | 说明 |\n|---|---|---|\n| X-01 | `Partial` | a \\| b |\n');
-  assert.equal(ok.get('X-01'), 'Partial');
+  assert.equal(ok.status.get('X-01'), 'Partial');
   assert.throws(() => parseLedger('| ID | 状态 |\n|---|---|\n| X-01 | Partial |\n| X-01 | Shipped |\n'), /重复/);
 });
 
@@ -445,4 +446,291 @@ test('many commits (300) are checked within a few seconds', () => {
   assert.equal(r.commits, 301);
   assert.deepEqual(r.violations, []);
   assert.ok(ms < 15000, `took ${ms}ms`);
+});
+
+// =====================================================================
+// 第 1 轮审计(FIX-ci-r1)的反例:每条都是「绕过规则而检查仍通过」的写法
+// =====================================================================
+
+// ---------- H1 合并提交 ----------
+
+test('H1: validation-record PR whose only commit is a merge carrying the record and a Shipped promotion is rejected', () => {
+  const cwd = makeRepo();
+  git(cwd, 'checkout', '-q', 'main');
+  write(cwd, 'README.md', '# main 前进了\n');
+  commit(cwd, 'docs: main 前进\n');
+  git(cwd, 'checkout', '-q', 'pr');
+  git(cwd, 'merge', '-q', '--no-ff', '--no-commit', 'main');
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 藏在合并提交里的记录\n');
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped'));
+  commit(cwd, "Merge branch 'main' into pr\n");
+  const r = run(cwd);
+  assert.equal(r.category, 'validation-record');
+  assert.equal(r.commits, 1);
+  assert.equal(r.ok, false);
+  assert.ok(rules(r).includes('merge-in-validation'));
+  assert.ok(rules(r).includes('validated-by-missing'));
+});
+
+test('H1: a merge commit carrying Validated-by in a code PR is rejected', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd, 'feat: 改\n');
+  git(cwd, 'checkout', '-q', 'main');
+  write(cwd, 'README.md', '# main 前进了\n');
+  commit(cwd, 'docs: main 前进\n');
+  git(cwd, 'checkout', '-q', 'pr');
+  git(cwd, 'merge', '-q', '--no-ff', '--no-commit', 'main');
+  commit(cwd, `Merge branch 'main' into pr${VAL}`);
+  assert.deepEqual(rules(run(cwd)), ['validated-by-outside-validation']);
+});
+
+// ---------- H2 表头 / ID 消失 ----------
+
+for (const [name, hdr] of [['Id', '| Id | 能力 | 状态 |'], ['编号', '| 编号 | 能力 | 状态 |']]) {
+  test(`H2: renaming the ID header to 「${name}」 fails closed (the table is not silently skipped)`, () => {
+    const cwd = makeRepo();
+    write(cwd, 'src/a.ts', 'export const a = 2;\n');
+    write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped').replace('| ID | 能力 | 状态 |', hdr));
+    commit(cwd, 'feat: 改表头\n');
+    assert.deepEqual(rules(run(cwd)), ['ledger-unparseable']);
+  });
+}
+
+test('H2: renaming both ID and 状态 headers still fails (IDs from base disappear)', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  write(cwd, 'docs/feature-ledger.md', LEDGER('✅ 已上线', '进行中').replace('| ID | 能力 | 状态 |', '| 编号 | 能力 | 阶段 |'));
+  commit(cwd, 'feat: 改表头\n');
+  const r = run(cwd);
+  assert.deepEqual(rules(r), ['ledger-unparseable']);
+  assert.match(r.violations[0].message, /DEMO-01/);
+});
+
+test('H2: deleting a ledger row fails closed; moving it to an ID-only 「不做」 table is fine', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  const without = LEDGER().replace(/\| DEMO-02 \|[^\n]*\n/, '');
+  write(cwd, 'docs/feature-ledger.md', without);
+  commit(cwd, 'feat: 删一行\n');
+  assert.deepEqual(rules(run(cwd)), ['ledger-unparseable']);
+  write(cwd, 'docs/feature-ledger.md', `${without}\n### 不做\n\n| ID | 能力 | 决定 | 来源 |\n|---|---|---|---|\n| DEMO-02 | 示例看板 | 不做 | 示例 |\n`);
+  commit(cwd, 'feat: 挪到不做\n');
+  assert.deepEqual(run(cwd).violations, []);
+});
+
+test('H2: a table with a 状态 column but no ID column fails; the status enum table is allowed', () => {
+  assert.throws(() => parseLedger(`${LEDGER()}\n| 名称 | 状态 |\n|---|---|\n| 甲 | Shipped |\n`), /没有「ID」列/);
+  assert.throws(() => parseLedger(`${LEDGER()}\n| 名称 | 阶段 |\n|---|---|\n| 甲 | Shipped |\n`), /没有「ID」列/);
+  assert.equal(parseLedger(LEDGER()).status.size, 3); // LEDGER() 开头就有「状态 | 含义」表
+});
+
+// ---------- H3 GFM 表格形态 ----------
+
+test('H3: a delimiter row with fewer than 3 dashes is still a table (promotion detected)', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped').replace('|---|---|---|---|---|---|\n| DEMO-01', '|--|--|--|-|-|-|\n| DEMO-01'));
+  commit(cwd, 'feat: 短分隔行\n');
+  assert.deepEqual(rules(run(cwd)), ['shipped-outside-validation']);
+});
+
+test('H3: data rows without a leading pipe are still parsed (promotion detected)', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Partial', 'Shipped').replace('| DEMO-01 |', 'DEMO-01 |').replace('| DEMO-02 |', 'DEMO-02 |'));
+  commit(cwd, 'feat: 没有行首竖线\n');
+  const r = run(cwd);
+  assert.deepEqual(rules(r), ['shipped-outside-validation']);
+  assert.match(r.violations[0].message, /DEMO-02/);
+});
+
+test('H3: a non-table line inside a table fails closed instead of truncating it', () => {
+  assert.throws(() => parseLedger(LEDGER().replace('| DEMO-02 |', '这行不是表格行\n| DEMO-02 |')), /格/);
+});
+
+// ---------- H4 状态单元格修饰 ----------
+
+for (const [name, cell, rule] of [
+  ['bold', '**Shipped**', 'shipped-outside-validation'],
+  ['lower case', 'shipped', 'shipped-outside-validation'],
+  ['code + spaces', '` Shipped `', 'shipped-outside-validation'],
+  ['emoji prefix', '✅ Shipped', 'ledger-unparseable'],
+  ['suffix', 'Shipped（仅表格视图）', 'ledger-unparseable'],
+]) {
+  test(`H4: status cell written as ${name} cannot sneak a Shipped into a code PR`, () => {
+    const cwd = makeRepo();
+    write(cwd, 'src/a.ts', 'export const a = 2;\n');
+    write(cwd, 'docs/feature-ledger.md', LEDGER(cell));
+    commit(cwd, 'feat: 换个写法升级\n');
+    assert.deepEqual(rules(run(cwd)), [rule]);
+  });
+}
+
+// ---------- H5 改规则本身 ----------
+
+test('H5: a PR touching scripts/ci or .github/workflows gets a human-review notice in output and step summary', () => {
+  const cwd = makeRepo();
+  write(cwd, 'scripts/ci/check-pr-rules.mjs', '// 改了\n');
+  commit(cwd, 'chore: 改规则\n');
+  const r = run(cwd);
+  assert.deepEqual(r.violations, []);
+  assert.equal(r.notices.length, 1);
+  const summary = join(cwd, '.git', 'SUMMARY.md');
+  const out = cli(cwd, ['--base', 'main', '--head', 'HEAD'], { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summary });
+  assert.equal(out.status, 0);
+  assert.match(out.stdout, /::warning title=pr-rules%3A 修改了规则本身::/);
+  assert.match(readFileSync(summary, 'utf8'), /需要人工审阅/);
+});
+
+test('H5: pr-rules workflow runs the script taken from the base branch, falling back to head with a warning', () => {
+  const root = resolve(dirname(SCRIPT), '..', '..');
+  const wf = readFileSync(join(root, '.github/workflows/pr-rules.yml'), 'utf8');
+  assert.match(wf, /git show "origin\/\$\{BASE_REF\}:scripts\/ci\/check-pr-rules\.mjs"/);
+  assert.match(wf, /node "\$RUNNER_TEMP\/pr-rules\/check-pr-rules\.mjs"/);
+  assert.match(wf, /::warning/);
+  assert.doesNotMatch(wf, /pull_request_target/);
+  assert.match(wf, /--labels-json/);
+});
+
+// ---------- H6 改名 / 复制旧记录不算证据 ----------
+
+test('H6: renaming an old record and promoting to Shipped is rejected', () => {
+  const cwd = makeRepo();
+  renameSync(join(cwd, 'docs/validation/OLD-2026-01-01.md'), join(cwd, 'docs/validation/DEMO-2026-02-02.md'));
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped'));
+  commit(cwd, `docs: 改名凑记录${VAL}`);
+  const r = run(cwd);
+  assert.equal(r.category, 'validation-record');
+  assert.deepEqual(rules(r), ['shipped-outside-validation']);
+});
+
+test('H6: copying an old record under a new name and promoting is rejected', () => {
+  const cwd = makeRepo();
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 旧记录\n');
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped'));
+  commit(cwd, `docs: 复制凑记录${VAL}`);
+  assert.deepEqual(rules(run(cwd)), ['shipped-outside-validation']);
+});
+
+test('H6: renaming a record and changing its content counts as evidence', () => {
+  const cwd = makeRepo();
+  renameSync(join(cwd, 'docs/validation/OLD-2026-01-01.md'), join(cwd, 'docs/validation/DEMO-2026-02-02.md'));
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 旧记录\n\n补测:DEMO-01 在真机通过。\n');
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped'));
+  commit(cwd, `docs: 补测${VAL}`);
+  assert.deepEqual(run(cwd).violations, []);
+});
+
+// ---------- H7 Validated-by 只属于验证记录 PR ----------
+
+test('H7: ledger-only PR with a Validated-by trailer is rejected', () => {
+  const cwd = makeRepo();
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Stub'));
+  commit(cwd, `docs: 只改账簿${VAL}`);
+  const r = run(cwd);
+  assert.equal(r.category, 'ledger-only');
+  assert.deepEqual(rules(r), ['validated-by-outside-validation']);
+});
+
+test('H7: empty PR whose empty commit carries Validated-by is rejected', () => {
+  const cwd = makeRepo();
+  commit(cwd, `chore: 空提交${VAL}`);
+  const r = run(cwd);
+  assert.equal(r.category, 'ledger-only');
+  assert.deepEqual(rules(r), ['validated-by-outside-validation']);
+});
+
+// ---------- M8–M12 ----------
+
+test('M8: a git error reading the base ledger fails closed instead of meaning "no ledger"', () => {
+  const cwd = makeRepo();
+  const blob = git(cwd, 'rev-parse', 'main:docs/feature-ledger.md').trim();
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Stub'));
+  commit(cwd, 'docs: 降级\n');
+  rmSync(join(cwd, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  assert.deepEqual(rules(run(cwd)), ['ledger-unparseable']);
+});
+
+test('M8: a PR that adds the ledger for the first time is parsed against an empty base', () => {
+  const cwd = makeRepo();
+  git(cwd, 'checkout', '-q', 'main');
+  git(cwd, 'rm', '-q', 'docs/feature-ledger.md');
+  commit(cwd, 'chore: 去掉账簿\n');
+  git(cwd, 'checkout', '-q', '-B', 'pr');
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped'));
+  commit(cwd, 'feat: 加回账簿\n');
+  assert.deepEqual(rules(run(cwd)), ['shipped-outside-validation']);
+});
+
+test('M9: a commit message containing \\x1e keeps its trailer', () => {
+  const cwd = makeRepo();
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n');
+  commit(cwd, `docs: 记录\n\n正文里有控制字符\x1e之后还有内容${VAL}`);
+  assert.deepEqual(run(cwd).violations, []);
+});
+
+test('M10: --labels-json takes a label literally named "foo,rules-exempt" as one label', () => {
+  const cwd = makeRepo();
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n');
+  write(cwd, 'src/a.ts', 'export const a = 3;\n');
+  commit(cwd, 'feat: 混着交\n');
+  assert.equal(cli(cwd, ['--base', 'main', '--head', 'HEAD', '--labels-json', '["foo,rules-exempt"]']).status, 1);
+  assert.equal(cli(cwd, ['--base', 'main', '--head', 'HEAD', '--labels-json', '["foo","rules-exempt"]']).status, 0);
+  assert.equal(cli(cwd, ['--base', 'main', '--head', 'HEAD', '--labels-json', '{"a":1}']).status, 2);
+});
+
+test('M11: user git config (diff.relative, trailer.separators) and running from a subdirectory do not change the verdict', () => {
+  const cwd = makeRepo();
+  git(cwd, 'config', 'diff.relative', 'true');
+  git(cwd, 'config', 'trailer.separators', ':=');
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n');
+  write(cwd, 'src/a.ts', 'export const a = 3;\n');
+  commit(cwd, 'feat: 混着交\n\nValidated-by= device-tester\n');
+  const r = checkPrRules({ cwd: join(cwd, 'src'), base: 'main', head: 'HEAD' });
+  assert.equal(r.category, 'mixed');
+  assert.ok(rules(r).includes('validated-by-malformed'));
+});
+
+test('M12: three-dot diff — commits that main gained after branching are not counted as PR changes', () => {
+  const cwd = makeRepo();
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n');
+  commit(cwd, `docs: 记录${VAL}`);
+  git(cwd, 'checkout', '-q', 'main');
+  write(cwd, 'src/a.ts', 'export const a = 77;\n');
+  commit(cwd, 'feat: main 上没有 trailer 的代码提交\n');
+  git(cwd, 'checkout', '-q', 'pr');
+  const r = run(cwd);
+  assert.equal(r.category, 'validation-record');
+  assert.equal(r.commits, 1);
+  assert.deepEqual(r.violations, []);
+});
+
+test('M12: a trailer after a "---" line in the body is still found (--no-divider)', () => {
+  const cwd = makeRepo();
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n');
+  commit(cwd, `docs: 记录\n\n步骤\n---\n结果${VAL}`);
+  assert.deepEqual(run(cwd).violations, []);
+});
+
+test('promotionsBetween: deleting the whole ledger fails closed', () => {
+  assert.throws(() => promotionsBetween(LEDGER(), null), /删除/);
+});
+
+test('parseLedger: a document with no feature table fails closed', () => {
+  assert.throws(() => parseLedger('# 空账簿\n\n| 状态 | 含义 |\n|---|---|\n| `Shipped` | 示例 |\n'), /功能表/);
+});
+
+test('H2: a 状态 column without an ID column fails even when its values are not enum words', () => {
+  assert.throws(() => parseLedger(`${LEDGER()}\n| 名称 | 状态 |\n|---|---|\n| 甲 | 进行中 |\n`), /「状态」列但没有「ID」列/);
+});
+
+test('M11: running from a subdirectory still reads the ledger from the repository root', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped'));
+  commit(cwd, 'feat: 顺手升级\n');
+  const r = checkPrRules({ cwd: join(cwd, 'src'), base: 'main', head: 'HEAD' });
+  assert.deepEqual(rules(r), ['shipped-outside-validation']);
 });

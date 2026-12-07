@@ -1,5 +1,6 @@
 # PR 规则:代码 PR 与验证记录 PR 分开(见 docs/design/pr-rules-ci.md)。
 # 免费私有仓库没有分支保护,这个检查挡不住合并;合并前必须看到它通过(AGENTS.md)。
+# 规则脚本取自 base 分支,PR 改脚本不能给自己放行;本 workflow 文件自身仍可被 PR 改动(已知限制)。
 name: pr-rules
 
 on:
@@ -29,10 +30,25 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version: '22'
+
+      - name: Take the rules script from the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pr-rules"
+          if git cat-file -e "origin/${BASE_REF}:scripts/ci/check-pr-rules.mjs" 2>/dev/null; then
+            git show "origin/${BASE_REF}:scripts/ci/check-pr-rules.mjs" > "$RUNNER_TEMP/pr-rules/check-pr-rules.mjs"
+            echo "规则脚本取自 origin/${BASE_REF}。"
+          else
+            cp scripts/ci/check-pr-rules.mjs "$RUNNER_TEMP/pr-rules/check-pr-rules.mjs"
+            msg="base 分支 origin/${BASE_REF} 上还没有规则脚本,本次用 PR 自己的脚本(引导情形),需要人工审阅脚本本身。"
+            echo "::warning title=pr-rules: 用的是 PR 自己的脚本::${msg}"
+            printf '> [!WARNING]\n> %s\n\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Check PR rules
         env:
           BASE_REF: ${{ github.base_ref }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: node scripts/ci/check-pr-rules.mjs --base "origin/${BASE_REF}" --head HEAD --labels "${PR_LABELS}"
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: node "$RUNNER_TEMP/pr-rules/check-pr-rules.mjs" --base "origin/${BASE_REF}" --head HEAD --labels-json "${PR_LABELS_JSON}"

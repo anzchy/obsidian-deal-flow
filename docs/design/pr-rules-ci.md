@@ -6,7 +6,7 @@
 - 测试:`scripts/ci/check-pr-rules.test.mjs`(`node --test`),在临时目录 `git init` 夹具仓库。由新增的 `npm run test:scripts` 运行,`npm run check` 包含它(任务书提到的 `test:skills` 在本仓库不存在,所以新开这个入口)。
 - Workflow:`.github/workflows/pr-rules.yml`(job `pr-rules`)、`.github/workflows/check.yml`(job `check`)。
 
-## 分类(按 `git diff --name-status -z <base>...<head>` 的改动路径;重命名与复制的新旧两个路径都算)
+## 分类(按 `git diff --raw -z --no-abbrev <base>...<head>`,即 merge-base 到 head 的改动路径;重命名的新旧两个路径都算)
 
 | 分类 | 条件 | 结果 |
 |---|---|---|
@@ -20,32 +20,42 @@
 | # | 适用 | 规则 | 违规时提示 |
 |---|---|---|---|
 | R1 | mixed | 不允许 | 代码 PR 先 squash 合并;验证记录 PR 随后开,记录里引用代码 PR 的 squash 提交号 |
-| R2 | validation-record | 每个提交(不含合并提交)带非空的 `Validated-by:` trailer | 用 `git commit --amend --trailer "Validated-by: <角色> run=<运行 ID>"` 补上 |
+| R2 | validation-record | 不得含合并提交(合并提交带进来的内容查不到是谁写的);至少有一个提交;每个提交带非空的 `Validated-by:` trailer | 合并改成 `git rebase origin/main`;缺 trailer 用 `git commit --amend --trailer "Validated-by: <角色> run=<运行 ID>"` 补上 |
 | R3 | validation-record | `docs/validation/**` 下的改动文件都是 `.md` | 截图等放外部或改成 Markdown 描述 |
 | R4 | mixed | 出现 `src/`、`tests/`、`scripts/`、`.claude/`、`.github/` 时给更明确的信息 | 这些属于代码 PR |
-| R5 | code | 任何提交都不带 `Validated-by` trailer | 那是验证者的标志;去掉,或把记录挪到验证记录 PR |
-| R6 | 全部 | 账簿任一行的状态变成 `Shipped`(之前不是)→ 只能在 `validation-record` PR,且同一 PR 新增或修改了 `docs/validation/**` | 升级 `Shipped` 走验证记录 PR |
-| R7 | 全部 | 账簿改了但无法解析(有 `ID` 列、没有 `状态` 列、却有某格是状态值的表;功能表里列数与表头不同的行;ID 重复;找不到任何功能表)→ 失败(fail-closed) | 修好表格 |
+| R5 | 除 validation-record 外的全部(code、ledger-only、空 PR、mixed) | 任何提交(含合并提交)都不带 `Validated-by` trailer | 那是验证者的标志;去掉,或把记录挪到验证记录 PR |
+| R6 | 全部 | 账簿任一行的状态变成 `Shipped`(之前不是)→ 只能在 `validation-record` PR,且同一 PR 里至少有一份**内容是新的**记录:head 中该文件的 blob 在 merge-base 的 `docs/validation/` 里从没出现过。纯改名、复制旧记录、删除都不算 | 升级 `Shipped` 走验证记录 PR,附新的真机记录 |
+| R7 | 全部 | 账簿改了但无法可靠解析 → 失败(fail-closed),见下面「账簿」 | 修好表格 |
 | R8 | 全部 | 提交信息里看起来像 `Validated-by` 但不是合格 trailer 的行(`Validated by:`、`validated-by:`、写在正文里而不在末尾 trailer 块)→ 失败 | 改成末尾 trailer 块里的 `Validated-by: …` |
 | R9 | 全部 | PR 带标签 `rules-exempt` → 整体通过,输出醒目的「已豁免」;原因必须写进 PR 描述 | — |
 
 实现细节:
 - trailer 用 `git interpret-trailers --parse --no-divider` 逐个提交解析(`--no-divider` 与 git 解析提交信息的方式一致:正文里的 `---` 不截断)。不用正则猜 trailer;R8 的「看起来像」检测用宽松正则 `^\s*validated[\s_-]*by\s*[:=]`(不区分大小写),只用来**发现**写错的形态:这类行的数量多于合格 trailer(键名大小写完全是 `Validated-by`)的数量,就判违规。
-- 提交列表用 `git log --no-merges <base>..<head>`:在 CI 里 checkout 的是 PR 头提交,但如果 PR 分支合并过 main,合并提交不是实施者或验证者写的内容,不参与 R2/R5。
-- 账簿:只有 `docs/feature-ledger.md` 在改动里才解析;对 base 与 head 各解析一次(`git show <ref>:docs/feature-ledger.md`,不存在当作空)。表头同时有 `ID` 与 `状态` 列的 Markdown 表是功能表,列位置以表头为准;没有 `ID` 列的表(状态枚举表、写法表)跳过;有 `ID` 列而没有 `状态` 列的表(真实账簿里的「不做」表:`ID | 能力 | 决定 | 来源`)只要没有任何一格是状态值(`Shipped`/`Partial`/`Stub`/`Absent`/`Unknown` 开头)就跳过,否则当作状态列丢了而失败。任务书原话是「表头找不到 ID 或状态列就失败」,照字面做会让每个改账簿的 PR 都失败,所以收窄成这样;有一条测试直接解析仓库里的真实账簿,防止账簿格式变化后 CI 全红。状态值去掉反引号与空白后以 `Shipped` 开头即视为 `Shipped`(`Shipped（仅表格视图）` 这种错误写法也按 Shipped 处理,宁严勿松)。
-- 输出:人类可读列表;环境变量 `GITHUB_ACTIONS=true` 时同时输出 `::error file=…::` / `::warning::` 注解。退出码 0 通过、1 有违规、2 用法错误(参数不对、ref 不存在)。
+- 提交列表用 `git log -z <base>..<head>`(含合并提交,带父提交数;`-z` 分隔,提交信息里的控制字符不会截断 trailer)。合并提交:验证记录 PR 里一律违规(R2);其它 PR 里允许,但仍不得带 `Validated-by`(R5),否则 squash 后它会进入代码 PR 的提交信息。
+- base 与 head 先解析成提交号再用;git 命令统一从仓库根目录运行,并用 `-c` 钉死会改变输出的配置(`diff.renames`、`diff.relative`、`core.quotepath`、`trailer.separators`、`core.commentChar` 等),不受本机用户配置影响。
+- 账簿:只有 `docs/feature-ledger.md` 在改动里才解析;对 **merge-base 与 head** 各解析一次。「该提交里没有这个文件」(用 `git ls-tree` 判断)才当作空账簿;其它 git 错误一律失败。表格按 GFM 识别:分隔行每格 `:?-+:?`(至少一个短横线),行首行尾的 `|` 可有可无,表格到空行为止;代码块里的内容不算。
+  - 表头有 `ID` 与 `状态`:功能表,列位置以表头为准。每行格数必须等于表头;ID 不得重复;**状态格去掉 Markdown 修饰(`` ` `` `*` `_` `~`)与空白后,必须正好是 `Shipped`/`Partial`/`Stub`/`Absent`/`Unknown` 之一**(大小写不敏感,账簿「状态」一节定义的封闭枚举),`**Shipped**`、`shipped` 按 Shipped 算,`✅ Shipped`、`Shipped（仅表格视图）` 直接失败。
+  - 表头有 `ID` 无 `状态`(真实账簿的「不做」表 `ID | 能力 | 决定 | 来源`):只记下 ID(`—` 除外),任何一格是状态值就失败。
+  - 表头无 `ID`:状态枚举表(表头正好是 `状态 | 含义`)跳过;其它表有 `状态` 列、或有任何一格是状态值,就失败(防止把 `ID` 表头改成 `Id`/`编号` 让整张表被跳过)。
+  - **merge-base 账簿里的任何 ID 在 head 账簿里不见了 → 失败**(ID 不删除;不做的移到「不做」表并保留 ID)。整个账簿文件被删除也失败。
+  - 一张功能表都没有、有未闭合的代码块 → 失败。有一条测试直接解析仓库里的真实账簿,防止账簿格式变化后 CI 全红。
+- 输出:人类可读列表;环境变量 `GITHUB_ACTIONS=true` 时同时输出 `::error file=…::` / `::warning::` 注解;有 `GITHUB_STEP_SUMMARY` 时把结果写进 job 摘要。PR 改了 `scripts/ci/**` 或 `.github/workflows/**` 时,输出并在摘要里标出「本 PR 修改了规则本身,需要人工审阅」(不判失败)。退出码 0 通过、1 有违规、2 用法错误或检查出错(参数不对、ref 不存在、git 出错)。
+- 标签:CI 用 `--labels-json`(`toJson(github.event.pull_request.labels.*.name)`),名为 `foo,rules-exempt` 的标签不会被拆开;本地可用 `--labels a,b`。
 
 ## Workflow
 
-- `pr-rules.yml`:`pull_request`(opened、synchronize、reopened、edited、labeled、unlabeled);`permissions: contents: read`;不用 `pull_request_target`;checkout PR 头提交(`ref: github.event.pull_request.head.sha`,`fetch-depth: 0`),不用 GitHub 合成的合并提交;`--base origin/<base_ref> --head HEAD`;标签与 base_ref 都经环境变量传入 `run:`,不直接插值。
-- `check.yml`:`pull_request` 与对 `main` 的 `push`;`npm ci` → `npm run check` → `node scripts/sync-agents.mjs --check`。
-- Node 版本:仓库原来没有 `engines` 与 `.nvmrc`;新增 `.nvmrc` 写 `22`(本机开发用 22.x,依赖里最严的要求是 vite 的 `^20.19.0 || >=22.12.0`)。两个 workflow 都用 `node-version-file: .nvmrc`,`check` 用 setup-node 的 npm 缓存。
+- `pr-rules.yml`:`pull_request`(opened、synchronize、reopened、edited、labeled、unlabeled);`permissions: contents: read`;不用 `pull_request_target`;checkout PR 头提交(`ref: github.event.pull_request.head.sha`,`fetch-depth: 0`),不用 GitHub 合成的合并提交;**规则脚本取自 base 分支**:`git show origin/<base_ref>:scripts/ci/check-pr-rules.mjs` 写到 `$RUNNER_TEMP` 再运行(脚本零依赖),PR 改脚本不能给自己放行;base 上还没有脚本时(本规则自己的引导 PR)用 head 的脚本,并输出 `::warning` 与摘要警告。`--base origin/<base_ref> --head HEAD`;标签与 base_ref 都经环境变量传入 `run:`,不直接插值。Node 版本在 workflow 里写死 `22`,不读 PR 里的 `.nvmrc`。
+- `check.yml`:`pull_request` 与对 `main` 的 `push`;`npm ci` → `npm run check` → `node scripts/sync-agents.mjs --check`。`cancel-in-progress` 只对 PR 生效,对 main 的 push 每次都跑完。
+- Node 版本:仓库原来没有 `engines` 与 `.nvmrc`;新增 `.nvmrc` 写 `22`(本机开发用 22.x,依赖里最严的要求是 vite 的 `^20.19.0 || >=22.12.0`)。`check` 用 `node-version-file: .nvmrc` 与 setup-node 的 npm 缓存;`pr-rules` 写死 `22`(见上)。
 - 第三方 action 按提交 SHA 固定,注释写版本号:`actions/checkout` v7.0.1、`actions/setup-node` v7.2.0(SHA 用 `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` 取得,两个都是指向提交的轻量标签)。不用 `secrets`。
 - 测试的平台依赖:现有 vitest 测试只用 `os.tmpdir()`,没有依赖 macOS 的部分,CI 里不跳过任何测试。
 
 ## 已知限制
 
 - **不能强制**:仓库是私有、免费个人计划,没有分支保护与规则集,红色检查挡不住合并。强制靠流程:`AGENTS.md` 写明合并前必须看到 `pr-rules` 与 `check` 通过(`gh pr checks <n>`),调度者不得合并红色 PR。只允许 squash 的仓库设置由调度者在本 PR 合并后用 `gh api` 设置。
+- **workflow 文件本身可以被 PR 改**:`pull_request` 触发时运行的是 PR 里的 workflow 文件,PR 可以改 `pr-rules.yml` 让它跳过检查、换回 head 的脚本或直接 `exit 0`,检查照样是绿色。规则脚本取自 base 只挡住了「改脚本」这一条;改 workflow 只能靠「本 PR 修改了规则本身,需要人工审阅」提示加人工审阅(提示本身也是 workflow 和脚本输出的,被改掉后同样不会出现,所以审阅者看 PR 文件列表里有没有 `.github/workflows/**`)。不改用 `pull_request_target`(它会在有写权限的上下文里跑 PR 代码)。
+- **账簿解析只认 Markdown 管道表**:HTML 表格、注释里的行等其它写法不解析;「ID 消失即失败」挡住了把行挪出管道表的做法,但新加的、只用 HTML 写的行查不到。
+- **新记录只按内容判新旧**:在旧记录末尾加一个空格也算「内容是新的」;脚本查不出记录内容是否真的对应这次升级。
 - **豁免标签无权限控制**:任何有写权限的人都能加 `rules-exempt`;脚本不判断是谁加的。`AGENTS.md` 写明只有用户可以加。
 - **`Validated-by` 只能查有没有**:查不出是不是真由验证者写的,也查不出 `run=` 指向的运行是否存在。
 - **squash 的提交信息在合并时才组成**:脚本检查的是 PR 里的各个提交,不是合并后 main 上的那个提交。GitHub 对多提交 PR 的默认 squash 信息是「* 各提交标题 + 正文」的列表,只有最后一个提交的 `Validated-by` 落在末尾 trailer 块里,其余都变成正文(用本脚本对 main 上的 #46、#49 跑一遍,会报 `validated-by-malformed`)。合并验证记录 PR 时,由调度者把 `Validated-by` 整理到提交信息末尾的 trailer 块,这一步脚本管不到。

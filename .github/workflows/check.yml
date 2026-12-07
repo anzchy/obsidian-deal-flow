@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: check-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # 只取消同一 PR 上过时的运行;对 main 的 push 每次都跑完
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
