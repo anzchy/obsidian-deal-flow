@@ -1380,11 +1380,11 @@ test('w1: length counts characters, not bytes (CJK values up to 72 characters pa
   assert.deepEqual(rules(runBody(cwd, `说明。\n\n${line}核\n`)), ['pr-body-trailer-too-long']);
 });
 
-test('w1: a folded (multi-line) Validated-by trailer is measured unfolded, as git parses it', () => {
+test('w1: a folded (multi-line) Validated-by trailer is refused as folded and measured unfolded, as git parses it', () => {
   const cwd = makeRepo();
   validationPr(cwd);
   const r = runBody(cwd, '说明。\n\nValidated-by: Codex Computer Use runs fx-run-aaaa (A)\n and fx-run-bbbb (B) + Claude disk check\n');
-  assert.deepEqual(rules(r), ['pr-body-trailer-too-long']);
+  assert.deepEqual(rules(r), ['pr-body-trailer-folded', 'pr-body-trailer-too-long']);
 });
 
 test('w1: only the too-long Validated-by line is reported when there are several', () => {
@@ -1396,14 +1396,14 @@ test('w1: only the too-long Validated-by line is reported when there are several
   assert.doesNotMatch(r.violations[0].message, /用户手动核对/);
 });
 
-test('w1: other trailers longer than 72 characters only warn (validation-record and code PRs)', () => {
+test('w1/M1: in a validation PR any long trailer in the last block fails; in a code PR it only warns', () => {
   const longOther = 'Refs: #12 示例 issue 的一段很长很长的说明,用来让这一行超过七十二个字符,看看会不会只给警告而不判失败,再加几个字,还要再长一些才够七十二个字符';
   assert.ok([...longOther].length > 72);
   const cwd = makeRepo();
   validationPr(cwd);
   const r = runBody(cwd, `说明。\n\n${longOther}\nValidated-by: device-tester run=fixture-001\n`);
-  assert.deepEqual(r.violations, []);
-  assert.match(r.notices.map((n) => n.message).join(' '), /Refs/);
+  assert.deepEqual(rules(r), ['pr-body-trailer-too-long']);
+  assert.match(r.violations[0].message, /Refs/);
   const cwd2 = makeRepo();
   write(cwd2, 'src/a.ts', 'export const a = 2;\n');
   commit(cwd2, 'feat: 改示例\n');
@@ -1435,4 +1435,56 @@ test('w1: keeping the real PR template comment above a valid validation descript
   validationPr(cwd);
   const r = runBody(cwd, `${template}\n${GOOD_BODY}`);
   assert.deepEqual(r.violations, []);
+});
+
+// ---------- M1:按原始物理行计长;验证记录 PR 的整个 trailer 块;续行 ----------
+
+test('M1: extra spaces after the colon count (the raw line is measured, not git\'s normalised "key: value")', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const value = 'device-tester run=' + 'x'.repeat(40);
+  const normal = `Validated-by: ${value}`;
+  assert.ok([...normal].length <= 72);
+  const padded = `Validated-by:${' '.repeat(80 - [...normal].length)} ${value}`;
+  assert.ok([...padded].length > 72);
+  assert.deepEqual(runBody(cwd, `说明。\n\n${normal}\n`).violations, []);
+  assert.deepEqual(rules(runBody(cwd, `说明。\n\n${padded}\n`)), ['pr-body-trailer-too-long']);
+});
+
+test('M1: a Validated-by continued on an indented next line is refused with "write it on one line"', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, '说明。\n\nValidated-by: device-tester run=fixture-001\n  and 用户手动核对\n');
+  assert.ok(rules(r).includes('pr-body-trailer-folded'), JSON.stringify(rules(r)));
+  assert.match(r.violations.find((v) => v.rule === 'pr-body-trailer-folded').message, /一行/);
+});
+
+test('M1: an indented long line in the trailer block is measured with its indentation', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const line = 'Refs: ' + 'y'.repeat(60);
+  assert.ok([...line].length <= 72);
+  assert.deepEqual(runBody(cwd, `说明。\n\n${line}\nValidated-by: device-tester run=fixture-001\n`).violations, []);
+  // 续行缩进后超过 72:按原始行判
+  const r = runBody(cwd, `说明。\n\nRefs: #12\n${' '.repeat(20)}${'y'.repeat(60)}\nValidated-by: device-tester run=fixture-001\n`);
+  assert.ok(rules(r).includes('pr-body-trailer-too-long'), JSON.stringify(rules(r)));
+});
+
+test('L: emoji count as one code point each (72 code points pass although UTF-16 length is larger)', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const head = 'Validated-by: device-tester ';
+  const line = head + '🎉'.repeat(72 - [...head].length);
+  assert.equal([...line].length, 72);
+  assert.ok(line.length > 72);
+  assert.deepEqual(runBody(cwd, `说明。\n\n${line}\n`).violations, []);
+  assert.deepEqual(rules(runBody(cwd, `说明。\n\n${line}🎉\n`)), ['pr-body-trailer-too-long']);
+});
+
+test('L: a code PR with a long Validated-by gets only the outside-validation violation', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd, 'feat: 改示例\n');
+  const r = runBody(cwd, `为什么这样改。\n\n${LONG_VAL}\n`);
+  assert.deepEqual(rules(r), ['pr-body-validated-by-outside-validation']);
 });

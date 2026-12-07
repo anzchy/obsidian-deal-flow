@@ -26,7 +26,7 @@ Obsidian 插件:把投资例会/周报与项目台账连成一条时间线(Base 
 - 代码 PR 的描述写清为什么这样改与审计中发现的关键取舍(它就是 main 上的提交正文)。
 - 并发任务都从 `main` 切出,不堆叠分支。
 - **GitHub 把 squash 正文硬换行到 72 个字符**(合并 #58 时实测):`Validated-by:` 必须**一行且 ≤ 72 个字符**,否则被拆开、在 main 上不再是 trailer(`pr-rules` 判 `pr-body-trailer-too-long`);细节写进上面的正文段落。
-- 合并优先用 `npm run merge:pr -- <n>`(由调度者在**用户同意后**执行;先 `-- <n> --dry-run`):它做前置检查与 `pr-rules` 描述校验,用 `--subject`/`--body-file` 原样传描述,合并后核对 main 上的标题、正文与 trailer。脚本没有自动合并模式。
+- 合并优先用 `npm run merge:pr -- <n>`(由调度者在**用户同意后**执行;先 `-- <n> --dry-run`):它做前置检查(只合并到 main;检查有未完成的运行就拒绝)与 `pr-rules` 描述校验,合并前再复查一次,用 `--subject`/`--body-file` 原样传描述,合并后核对 main 上的标题、正文与 `Validated-by`。`--dry-run` 不 `git fetch`。脚本没有自动合并模式。
 - 不用脚本时,`gh pr merge --squash` 要核对生成的正文(或显式 `--body-file`),别在合并框里改掉 trailer 块。
 - 本地检查:`npm run check:pr`(默认比较 `origin/main...HEAD`;`-- --base <ref> --head <ref>` 可指定)。
 - **合并前必须看到 `pr-rules` 与 `check` 两个检查通过**(`gh pr checks <n>`)。免费私有仓库没有分支保护,这是流程要求:调度者不得合并红色的 PR。

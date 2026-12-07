@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { compareMessage, preflight } from './squash-merge.mjs';
+import { compareBody, splitMessage, preflight } from './squash-merge.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = resolve(HERE, 'squash-merge.mjs');
@@ -116,6 +116,7 @@ const refusals = [
   ['a failing pr-rules check', { statusCheckRollup: [{ ...SUCCESS[0], conclusion: 'FAILURE' }, SUCCESS[1]] }, /pr-rules/],
   ['a pending check', { statusCheckRollup: [SUCCESS[0], { ...SUCCESS[1], status: 'IN_PROGRESS', conclusion: '' }] }, /check/],
   ['a missing check', { statusCheckRollup: [SUCCESS[0]] }, /check/],
+  ['a PR into a branch other than main', { baseRefName: 'release' }, /main/],
 ];
 for (const [name, pr, msg] of refusals) {
   test(`refuses ${name}: no merge call, origin main unchanged`, () => {
@@ -129,20 +130,100 @@ for (const [name, pr, msg] of refusals) {
   });
 }
 
+const OK_PR = { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', baseRefName: 'main' };
+const pf = (statusCheckRollup, extra = {}) => preflight({ ...OK_PR, statusCheckRollup, ...extra });
+
 test('preflight: the latest run of a check wins (an older failed run is superseded by a newer success)', () => {
   const rollup = [
     { ...SUCCESS[0], conclusion: 'FAILURE', startedAt: '2026-02-02T09:00:00Z' },
     { ...SUCCESS[0], startedAt: '2026-02-02T11:00:00Z' },
     SUCCESS[1],
   ];
-  assert.deepEqual(preflight({ state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', statusCheckRollup: rollup }), []);
+  assert.deepEqual(pf(rollup), []);
   const reversed = [{ ...SUCCESS[0], conclusion: 'FAILURE', startedAt: '2026-02-02T12:00:00Z' }, ...rollup];
-  assert.equal(preflight({ state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', statusCheckRollup: reversed }).length, 1);
+  assert.equal(pf(reversed).length, 1);
 });
 
-test('preflight: a commit status (StatusContext) named like a required check is also recognised', () => {
-  const rollup = [{ __typename: 'StatusContext', context: 'pr-rules', state: 'SUCCESS' }, SUCCESS[1]];
-  assert.deepEqual(preflight({ state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', statusCheckRollup: rollup }), []);
+test('H1: an old SUCCESS plus a newer QUEUED run (startedAt null) is refused, not taken as the old success', () => {
+  const rollup = [
+    SUCCESS[0],
+    { __typename: 'CheckRun', name: 'pr-rules', status: 'QUEUED', conclusion: null, startedAt: null, completedAt: null },
+    SUCCESS[1],
+  ];
+  const p = pf(rollup);
+  assert.equal(p.length, 1);
+  assert.match(p[0], /pr-rules.*未完成/);
+  assert.equal(pf([rollup[1], rollup[0], rollup[2]]).length, 1, 'order in the rollup does not matter');
+});
+
+test('H1: completed runs whose order cannot be told (missing timestamps) are refused', () => {
+  const noTime = (c) => ({ ...c, startedAt: null, completedAt: null });
+  const p = pf([noTime(SUCCESS[0]), noTime({ ...SUCCESS[0], conclusion: 'FAILURE' }), SUCCESS[1]]);
+  assert.equal(p.length, 1);
+  assert.match(p[0], /pr-rules/);
+  // 一次有时间的成功 + 一次没时间的失败:判定不了谁新,拒绝(不能把有时间的那次当最新)
+  assert.equal(pf([SUCCESS[0], noTime({ ...SUCCESS[0], conclusion: 'FAILURE' }), SUCCESS[1]]).length, 1);
+  // 只有一次运行时不需要排序
+  assert.deepEqual(pf([noTime(SUCCESS[0]), SUCCESS[1]]), []);
+});
+
+test('H1: time comes from completedAt / startedAt / createdAt, whichever is present', () => {
+  const rollup = [
+    { ...SUCCESS[0], startedAt: null, completedAt: '2026-02-02T09:00:00Z' },
+    { ...SUCCESS[0], conclusion: 'FAILURE', startedAt: null, completedAt: '2026-02-02T12:00:00Z' },
+    SUCCESS[1],
+  ];
+  assert.equal(pf(rollup).length, 1);
+});
+
+test('H1: commit statuses (StatusContext): SUCCESS passes; PENDING/EXPECTED refuse; createdAt orders them', () => {
+  const sc = (state, createdAt = '2026-02-02T10:00:00Z') => ({ __typename: 'StatusContext', context: 'pr-rules', state, createdAt });
+  assert.deepEqual(pf([sc('SUCCESS'), SUCCESS[1]]), []);
+  for (const st of ['PENDING', 'EXPECTED']) {
+    const p = pf([sc('SUCCESS', '2026-02-02T09:00:00Z'), sc(st), SUCCESS[1]]);
+    assert.equal(p.length, 1, st);
+    assert.match(p[0], /未完成/);
+  }
+  assert.equal(pf([sc('SUCCESS', '2026-02-02T09:00:00Z'), sc('FAILURE', '2026-02-02T11:00:00Z'), SUCCESS[1]]).length, 1);
+  assert.deepEqual(pf([sc('FAILURE', '2026-02-02T09:00:00Z'), sc('SUCCESS', '2026-02-02T11:00:00Z'), SUCCESS[1]]), []);
+});
+
+test('M2: only PRs whose base is main may be merged', () => {
+  const p = pf(SUCCESS, { baseRefName: 'release' });
+  assert.equal(p.length, 1);
+  assert.match(p[0], /main/);
+});
+
+test('H1: checks are re-read right before merging; a re-run started in between refuses the merge', () => {
+  const s = setup();
+  const state = JSON.parse(readFileSync(s.statePath, 'utf8'));
+  // 第一次 view 之后、合并之前,pr-rules 被重新触发(编辑描述会这样)
+  state.patchOnView = { at: 2, patch: { statusCheckRollup: [SUCCESS[0], { ...SUCCESS[0], status: 'QUEUED', conclusion: null, startedAt: null }, SUCCESS[1]] } };
+  writeFileSync(s.statePath, JSON.stringify(state));
+  const before = originMain(s);
+  const r = runScript(s, ['7']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /合并前复查/);
+  assert.deepEqual(mergeCalls(s), []);
+  assert.equal(originMain(s), before);
+});
+
+test('H1: a new push between the first look and the merge (headRefOid changed) refuses the merge', () => {
+  const s = setup();
+  const state = JSON.parse(readFileSync(s.statePath, 'utf8'));
+  state.patchOnView = { at: 2, patch: { headRefOid: 'f'.repeat(40) } };
+  writeFileSync(s.statePath, JSON.stringify(state));
+  const r = runScript(s, ['7']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(mergeCalls(s), []);
+});
+
+test('L: the fetched PR head differs from headRefOid reported by GitHub → refused', () => {
+  const s = setup({ pr: { headRefOid: 'e'.repeat(40) } });
+  const r = runScript(s, ['7']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /不一致/);
+  assert.deepEqual(mergeCalls(s), []);
 });
 
 test('refuses when the description fails pr-rules (validation PR whose Validated-by line is over 72 characters)', () => {
@@ -176,6 +257,31 @@ test('--dry-run runs the checks but never calls gh pr merge', () => {
   assert.equal(originMain(s), before);
 });
 
+test('M4: --dry-run does not git fetch (the refs a real run fetches stay absent)', () => {
+  const s = setup({ kind: 'validation' });
+  // origin 的 main 往前走一步:dry-run 若 fetch,本地 origin/main 会跟着变
+  const tip = git(s.origin, 'rev-parse', 'refs/heads/main');
+  const tree = git(s.origin, 'rev-parse', `${tip}^{tree}`);
+  const ahead = execFileSync('git', ['commit-tree', tree, '-p', tip, '-m', 'chore: 远端新提交'], { cwd: s.origin, encoding: 'utf8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 'F', GIT_AUTHOR_EMAIL: 'f@example.invalid', GIT_COMMITTER_NAME: 'F', GIT_COMMITTER_EMAIL: 'f@example.invalid' } }).trim();
+  git(s.origin, 'update-ref', 'refs/heads/main', ahead);
+  const localBefore = git(s.work, 'rev-parse', 'refs/remotes/origin/main');
+  const r = runScript(s, ['7', '--dry-run']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(git(s.work, 'rev-parse', 'refs/remotes/origin/main'), localBefore);
+  assert.notEqual(localBefore, ahead);
+  assert.throws(() => git(s.work, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/pr/7'));
+  assert.match(r.stdout, /没有 fetch|不 fetch/);
+});
+
+test('M4: --dry-run without the PR head locally says how to fetch it and does not pass', () => {
+  const s = setup({ pr: { headRefOid: 'e'.repeat(40) } });
+  const r = runScript(s, ['7', '--dry-run']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /git fetch origin/);
+  assert.deepEqual(mergeCalls(s), []);
+});
+
 test('usage errors exit 2 without calling gh', () => {
   const s = setup();
   for (const args of [[], ['abc'], ['7', '--auto'], ['7', '8']]) {
@@ -197,9 +303,12 @@ test('merges with --squash, --subject "<title> (#n)", --body-file holding the de
   assert.ok(!call.includes('--auto') && !call.includes('--admin'));
   assert.equal(call[call.indexOf('--subject') + 1], 'chore: 示例改动 (#7)');
   assert.equal(call[call.indexOf('--match-head-commit') + 1], state.pr.headRefOid);
+  // --body-file 的字节与 PR 描述完全相同(假 gh 合并时记下了文件内容)
+  const after = JSON.parse(readFileSync(s.statePath, 'utf8'));
+  assert.equal(Buffer.from(after.bodyFileBase64, 'base64').toString('utf8'), CODE_BODY);
   // 合并真的落到了 origin 的 main(读盘,不是只看返回值)
-  const msg = git(s.origin, 'log', '-1', '--format=%B', 'refs/heads/main');
-  assert.equal(msg, `chore: 示例改动 (#7)\n\n${CODE_BODY}`.trim());
+  const msg = execFileSync('git', ['log', '-1', '--format=%B', 'refs/heads/main'], { cwd: s.origin, encoding: 'utf8' });
+  assert.equal(msg, `chore: 示例改动 (#7)\n\n${CODE_BODY}\n`);
   assert.match(r.stdout, /一致/);
   // 临时的正文文件用完即删
   assert.ok(!existsSync(call[call.indexOf('--body-file') + 1]));
@@ -259,15 +368,77 @@ test('after merge: validation PR whose Validated-by got lost on main → loud wa
 
 // ---------- 纯函数 ----------
 
-test('compareMessage: identical / whitespace-only (72-wrap) / different', () => {
-  const exp = `标题 (#7)\n\n${'word '.repeat(30).trim()}\n`;
-  assert.equal(compareMessage(exp, exp).verdict, 'identical');
-  assert.equal(compareMessage(exp, exp.replace(/\n/g, '\r\n') + '\n\n').verdict, 'identical');
-  const wrapped = compareMessage(exp, `标题 (#7)\n\n${'word '.repeat(14).trim()}\n${'word '.repeat(14).trim()}\nword word\n`);
-  assert.equal(wrapped.verdict, 'whitespace-only');
+test('compareBody: identical / wrap-only (spaces turned into line breaks) / different', () => {
+  const exp = `${'word '.repeat(30).trim()}\n`;
+  assert.equal(compareBody(exp, exp).verdict, 'identical');
+  assert.equal(compareBody(exp, exp.replace(/\n/g, '\r\n') + '\n\n').verdict, 'identical');
+  const wrapped = compareBody(exp, `${'word '.repeat(14).trim()}\n${'word '.repeat(14).trim()}\nword word\n`);
+  assert.equal(wrapped.verdict, 'wrap-only');
   assert.equal(wrapped.looksLike72Wrap, true);
-  assert.equal(wrapped.firstDiff.line, 3);
-  const diff = compareMessage(exp, exp.replace('word', 'ward'));
+  assert.equal(wrapped.firstDiff.line, 1);
+  const diff = compareBody(exp, exp.replace('word', 'ward'));
   assert.equal(diff.verdict, 'different');
-  assert.equal(diff.firstDiff.line, 3);
+  assert.equal(diff.firstDiff.line, 1);
+});
+
+test('M3: changes in the number of spaces or indentation are content differences, not "wrap only"', () => {
+  assert.equal(compareBody('A B\n', 'A  B\n').verdict, 'different');
+  assert.equal(compareBody('A  B\n', 'A B\n').verdict, 'different');
+  assert.equal(compareBody('A B\n', 'A\n B\n').verdict, 'different');
+  assert.equal(compareBody('A\nB\n', 'A B\n').verdict, 'different', 'a line break turned into a space is not GitHub wrapping');
+  assert.equal(compareBody('A B\n', 'A\nB\n').verdict, 'wrap-only');
+  assert.equal(compareBody('A B\n', 'A B C\n').verdict, 'different', 'extra text at the end');
+  assert.equal(compareBody('A B C\n', 'A\nB\n').verdict, 'different', 'missing text at the end');
+});
+
+test('M3: splitMessage separates the subject (CRLF normalised) from the body', () => {
+  assert.deepEqual(splitMessage('标题 (#7)\r\n\r\n正文一\r\n正文二\r\n'), { subject: '标题 (#7)', body: '正文一\n正文二' });
+  assert.deepEqual(splitMessage('标题 (#7)\n'), { subject: '标题 (#7)', body: '' });
+});
+
+test('M3: a long title is compared on its own; the 72-wrap heuristic only looks at the body', () => {
+  const title = `chore: ${'很长的标题'.repeat(20)}`;
+  const s = setup({ pr: { title }, mergeMode: 'wrap' });
+  const r = runScript(s, ['7']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /标题:一致/);
+  assert.match(r.stdout, /符合 GitHub 按 72/);
+  assert.match(r.stdout, /--body-file 没有避免硬换行/);
+});
+
+test('M3: Validated-by trailers must match the description in count, order and value after the merge', () => {
+  const body = '说明:示例。\n\nValidated-by: device-tester run=fixture-001\nValidated-by: 用户手动核对\n';
+  const s = setup({ kind: 'validation', body });
+  const state = JSON.parse(readFileSync(s.statePath, 'utf8'));
+  state.mergeMode = 'swap-trailers';
+  writeFileSync(s.statePath, JSON.stringify(state));
+  const r = runScript(s, ['7']);
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.match(r.stdout, /Validated-by 与描述不一致/);
+});
+
+test('M2: after the merge the commit must be reachable from origin/main', () => {
+  const s = setup();
+  const state = JSON.parse(readFileSync(s.statePath, 'utf8'));
+  state.mergeMode = 'off-main';
+  writeFileSync(s.statePath, JSON.stringify(state));
+  const r = runScript(s, ['7']);
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.match(r.stdout, /不在 origin\/main 上/);
+});
+
+test('M2: a merge commit that exists locally but is not on origin/main is still reported', () => {
+  const s = setup();
+  const state = JSON.parse(readFileSync(s.statePath, 'utf8'));
+  state.mergeMode = 'off-main';
+  state.mirrorTo = s.work; // 假 gh 合并后把那个提交也取进本地仓库,只有「是否在 main 上」能判出来
+  writeFileSync(s.statePath, JSON.stringify(state));
+  const r = runScript(s, ['7']);
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.match(r.stdout, /不在 origin\/main 上/);
+});
+
+test('compareBody: emoji (surrogate pairs) before a wrapped space still count as wrap-only', () => {
+  assert.equal(compareBody('🎉🎉 A B\n', '🎉🎉 A\nB\n').verdict, 'wrap-only');
+  assert.equal(compareBody('🎉🎉 A B\n', '🎉🎊 A\nB\n').verdict, 'different');
 });
