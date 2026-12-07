@@ -37,7 +37,7 @@ mini 默认跳过测试文件与 fixtures/mocks;若附加检查项涉及「测�
 2. 定位运行器(不要写死 cc-suite 版本号,取已安装的最新版):
    `RUNNER=$(ls -d ~/.claude/plugins/cache/xiaolai/cc-suite/*/scripts/agy-runner.mjs 2>/dev/null | sort -V | tail -1)`
    `RUNNER` 为空就**立刻停下**,报告「运行器不存在」,结论行 `AUDIT RESULT: FAIL`;**绝不**改成自己读代码给结论。
-3. **先把要审的 diff 写进文件**:Agy 无头模式会**自动拒绝 shell 命令**,让它自己跑 `git diff` 时第一次调用常常没有任何输出。用唯一的文件名,如 `D=${CLAUDE_JOB_DIR:-/tmp}/agy-audit-<分支>-$(date +%s).diff`,`git diff <base>...<head> > "$D"`(`$CLAUDE_JOB_DIR` 有就写在它的 `tmp/` 下),把路径交给 Agy。
+3. **先把要审的 diff 写进文件**:Agy 无头模式会**自动拒绝 shell 命令**,让它自己跑 `git diff` 时第一次调用常常没有任何输出。用 `mktemp` 取唯一文件名(不要拿分支名拼路径,分支名里的 `/` 会变成目录):`mkdir -p "${CLAUDE_JOB_DIR:-/tmp}/tmp" && D=$(mktemp "${CLAUDE_JOB_DIR:-/tmp}/tmp/agy-diff.XXXXXX")`,再 `git diff <base>...<head> > "$D"`,把 `$D` 交给 Agy。
 4. 通过 agy 运行器发起(只读沙箱):
    `node "$RUNNER" --kind agy --model "<agy models 里的名称,如 Gemini 4 Neon (High)>" --sandbox read-only --timeout-ms 900000 --summary "agy audit: <简述>" -- "<提示>"`
    模型名用 `agy models` 取完整显示名;不要给它 `--effort`。

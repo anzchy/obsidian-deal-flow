@@ -36,7 +36,7 @@ description: Run a real-device acceptance test by driving a fixed Codex pane (Or
 
 ## 下拉框与键盘输入(Cua)
 Computer Use 驱动不了 Obsidian 的原生下拉框;Codex 改用 Cua Driver 的 MCP 工具(`list_windows`、`get_window_state`、`set_value`、`click`、`press_key`、`type_text`、`hotkey`),权限由受限守护进程限定在 Obsidian。说明、配置片段、踩过的坑、怎么撤销见 `cua/README.md`。
-- **验收前** `node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start`(预检权限、默认 socket 没有无限制守护进程、只开着临时 vault `vault` 一个 Obsidian 窗口,再起受限守护进程并确认 bounded);**验收后** `… stop`。
+- **验收前** `node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start`(先预检权限、清单、默认 socket 上没有守护进程 → 起受限守护进程并确认 bounded → 经受限 socket 确认只开着临时 vault `vault` 一个 Obsidian 窗口 → 再查一次默认 socket;任何一步不过或状态判断不了,就把两个 socket 都停掉并失败。冷启动时窗口检查在起守护进程**之后**,所以开 Codex 前先开好窗口);**验收后** `… stop`。
 - Codex 验收窗格启动命令:`codex -c features.memories=false --sandbox read-only --ask-for-approval on-request -C <spike vault 目录>`。MCP 只在启动时加载,改配置后重启。
 - `set_value` 总是报「没选中」但值已改:清单里要求**读回**(`get_window_state`)。
 - 仍然**不要**给 Codex 配置无限制的 Cua(MCP 必须带 `--embedded` 与受限 socket)。
@@ -51,4 +51,4 @@ Computer Use 驱动不了 Obsidian 的原生下拉框;Codex 改用 Cua Driver �
 - 只适用于 Orca 管理的 Codex 窗格(herdr 管不到 Orca 窗格;herdr 自己的窗格另有 `herdr agent wait`)。
 - `/clear` 是否生效通过"出现新会话文件且只含本次提示"判断。
 - 超时/停滞只能发现,不能替用户点授权。
-- `cua-bounded.mjs` 只用假的 `cua-driver` 测过,真机全流程没跑过(见 `cua/README.md`「没验证」)。
+- `cua-bounded.mjs` 只用假的 `cua-driver` 测过,真机全流程没跑过;`call --socket` 在守护进程刚好消失时会不会拉起守护进程没验证;新的 Agent 规程(审计者、device-tester 走 Cua)还没在真实审计或验收里用过(见 `cua/README.md`「没验证」)。

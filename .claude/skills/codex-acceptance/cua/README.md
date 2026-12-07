@@ -13,8 +13,8 @@ Codex 验收窗格
 
 ## 文件
 - `obsidian-bounded.yaml`:能力清单(版本 3)。`expires_after: 6h`、`idle_timeout: 60m`:过期后调用返回 `authorization context expired`,`stop` 再 `start`。`desktop.display: true` 是因为不开它 `list_windows` 本身会被拒;整屏截图仍由「工具不在 `allow.tools` 里」挡住。
-- `cua-bounded.mjs`:`check`(只读预检)/`start`/`stop`/`status`。只调用 `cua-driver` 的 `status`、`stop`、`serve`、`permissions status`、`call list_windows`。退出码 0 通过、1 不通过、2 用法错误。
-- `CUA_DRIVER_BIN` 只给测试用(输出会标 `driver: custom`),正式使用不要设置。
+- `cua-bounded.mjs`:`check`(只读预检)/`start`/`stop`/`status`。只调用 `cua-driver` 的 `status`、`stop`、`serve`、`permissions status`、`call list_windows`。退出码 0 通过、1 不通过或状态无法确认、2 用法错误。守护进程状态查询超时、出错、输出认不出都按失败处理;失败时不回显 `cua-driver` 的输出(可能含窗口标题)。
+- `CUA_DRIVER_BIN` 只给测试用:设了就必须显式给非默认的 `--state-dir`,输出会标 `driver: custom`;正式使用不要设置。
 
 ## 用法
 ```bash
@@ -40,7 +40,7 @@ enabled_tools = ["list_windows", "get_window_state", "set_value", "click", "doub
 **不要**给 Codex 配置无限制的 Cua(不带 `--embedded`、不带受限 socket、或 `serve` 不带 `--permission-mode bounded`)。
 
 ## 使用前提
-- 只开着临时 vault `vault` 一个 Obsidian 窗口。沙箱**按应用划分,不按 vault 划分**,分不清临时 vault 与真实库;`start` 会检查,只报窗口数量,不输出其它窗口标题。
+- 只开着临时 vault `vault` 一个 Obsidian 窗口。沙箱**按应用划分,不按 vault 划分**,分不清临时 vault 与真实库;`start` 起守护进程后检查:恰好 1 个窗口、标题以 ` - vault - Obsidian[ 版本]` 结尾、不含真实库名;不过就把守护进程停掉。只报窗口数量,不输出标题。
 - 辅助功能与屏幕录制已授予 Cua Driver(`cua-driver permissions status`;没有就 `cua-driver permissions grant`)。
 
 ## 踩过的坑
@@ -59,5 +59,8 @@ enabled_tools = ["list_windows", "get_window_state", "set_value", "click", "doub
 ## 没验证
 - `cua-bounded.mjs` 只用假的 `cua-driver` 测过;对真实 `cua-driver` 的 `start`/`stop`/`status` 全流程没在真机跑过。
 - 真实 `call list_windows` 的输出形状没取到样本(本机受限守护进程授权已过期);脚本兼容数组、`{windows:[…]}`、`structuredContent.windows` 三种,真实形状不在其中时 R5 会失败(不会误放行)。
-- 守护进程报告的清单哈希与文件 sha256 不同(本机实测),算法未知;脚本不比较两者,只在守护进程哈希与启动记录不同时报警。
-- `call list_windows --socket <受限 socket>` 在守护进程刚好消失时是否会拉起守护进程:没验证;脚本只在刚确认受限守护进程是 bounded 之后调用,并在 `start` 结束前再查一次默认 socket。
+- 真实 Obsidian 窗口标题的版本号后缀(按 `… - vault - Obsidian 1.15.1` 写的结尾锚定)。
+- 真实 `cua-driver stop` 是否异步停止;脚本按异步处理,最多轮询 5 秒。
+- 守护进程报告的清单哈希与文件 sha256 不同(本机实测),算法未知;脚本不比较两者,分别与启动记录比较。
+- `call list_windows --socket <受限 socket>` 在守护进程刚好消失时会不会拉起守护进程:没验证;脚本只在刚确认受限守护进程是 bounded 之后调用,调用后再查一次默认 socket。
+- 新的 Agent 规程(审计者运行器定位、Agy 先写 diff 文件、审计者头部、device-tester 走 Cua)还没在真实审计或验收里用过。
