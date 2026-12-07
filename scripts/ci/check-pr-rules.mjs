@@ -402,7 +402,7 @@ function longTrailerNotice(trailers) {
   if (long.length === 0) return [];
   return [{ title: '过长的 trailer',
     message: `PR 描述最后一段的 trailer ${long.map((t) => `「${t.key}: ${t.value}」(${trailerLineLength(t)} 个字符)`).join('、')} 超过 ${MAX_TRAILER_LINE} 个字符。` +
-      `GitHub 会把 squash 正文硬换行到 ${MAX_TRAILER_LINE} 个字符,这一行会被拆开,在 main 上不再是 trailer。不影响合并;需要它是 trailer 就缩短,细节写进上面的正文。` }];
+      `#58 通过 gh pr merge --squash 且未显式传正文时观察到 squash 正文被硬换行到 ≤ ${MAX_TRAILER_LINE} 个字符;这样合并时这一行会被拆开,在 main 上不再是 trailer。不影响合并;需要它是 trailer 就缩短,细节写进上面的正文。` }];
 }
 
 function validationBodyViolations(cwd, body) {
@@ -452,7 +452,7 @@ function validationBodyViolations(cwd, body) {
   if (long.length) {
     v.push({ rule: 'pr-body-trailer-too-long',
       message: `验证记录 PR 描述最后一段(trailer 块)里的 ${long.map((l) => `「${l.trim()}」(${codePoints(l)} 个字符)`).join('、')} 超过 ${MAX_TRAILER_LINE} 个字符。` +
-        `GitHub 会把 squash 正文硬换行到 ${MAX_TRAILER_LINE} 个字符,这一行会被拆成两行,整个 trailer 块在 main 上可能就不再是 trailer。` +
+        `#58 通过 gh pr merge --squash 且未显式传正文时观察到 squash 正文被硬换行到 ≤ ${MAX_TRAILER_LINE} 个字符;这样合并时这一行会被拆成两行,整个 trailer 块在 main 上可能就不再是 trailer,因此 R14 保留长度限制。` +
         `缩短到 ${MAX_TRAILER_LINE} 个字符以内、保持一行,细节(运行 ID 全称、核对了什么)写到上面的正文段落,例如「${TRAILER}: Codex runs t09-e1,lock-2; Claude 读盘」。` });
   }
   const notices = [];

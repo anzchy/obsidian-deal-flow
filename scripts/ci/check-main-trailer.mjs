@@ -80,9 +80,9 @@ const USAGE = '用法:node scripts/ci/check-main-trailer.mjs --before <sha> --af
 const escData = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 const escProp = (s) => escData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
 
-const REMEDY = `不要改写 main 的历史(不 force-push、不 revert 重提)。补救:在随后的验证记录 PR 描述里(或对应 issue 的评论里)` +
-  `写明「提交 <sha> 缺 ${TRAILER} trailer,真实验证来源是 <角色> run=<运行 ID>」;以后合并验证记录 PR 时,` +
-  `PR 描述最后一段必须是 ${TRAILER} trailer 块,用 gh pr merge --squash 时核对生成的正文(或显式 --body-file)。`;
+const REMEDY = `不要改写 main 的历史(不 force-push、不 revert 重提)。补救:在随后的验证记录 PR 描述里(或 issue #56、该 PR 的评论里)` +
+  `写明「提交 <sha> 缺 ${TRAILER} trailer,真实验证来源是 <角色> run=<运行 ID>」。以后合并验证记录 PR 时,` +
+  `PR 描述最后一段必须是 ${TRAILER} trailer 块;合并只走 npm run merge:pr(先 --dry-run,用户同意后由调度者执行)。`;
 
 function parseArgs(argv) {
   const opts = { before: '', after: null, commits: [] };
