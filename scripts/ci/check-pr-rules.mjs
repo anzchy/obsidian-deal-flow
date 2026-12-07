@@ -377,6 +377,34 @@ const isBlankBody = (body) => body.replace(/<!--[\s\S]*?-->/g, '').trim() === ''
 const FULLWIDTH = /^\s*validated[\s_-]*by\s*：/i;
 const lastLine = (body) => body.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
 
+// GitHub 把「PR 标题 + PR 描述」的 squash 正文硬换行到每行不超过 72 个字符(2026-12 合并 #58 时实测,断点在空格处)。
+// 长于 72 的 trailer 行被拆成两行、第二行没有缩进,git 就不再把它认作 trailer。这是 GitHub 的行为,可能变化,
+// 所以只作为 CI 规则,不假设永久成立(见设计稿「GitHub 对 squash 正文的硬换行」)。
+export const MAX_TRAILER_LINE = 72;
+// 按字符(Unicode 码点)计,不按字节。trailerLineLength 量 git 解析后的「键: 值」(折行的 trailer 按展开后的一行算);
+// 验证记录 PR 另按描述里的原始物理行量(冒号后的多余空格、行首缩进都算),见 lastBlockLines。
+const codePoints = (s) => [...s].length;
+export const trailerLineLength = (t) => codePoints(`${t.key}: ${t.value}`);
+const tooLong = (trailers) => trailers.filter((t) => trailerLineLength(t) > MAX_TRAILER_LINE);
+
+/** 描述最后一段(git 的 trailer 块所在)的原始行:统一 CRLF,去掉末尾空白行,取最后一个空白行之后的各行(去掉行尾空白)。 */
+function lastBlockLines(body) {
+  const lines = body.replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/\s+$/, ''));
+  while (lines.length && lines[lines.length - 1] === '') lines.pop();
+  let start = lines.length;
+  while (start > 0 && lines[start - 1] !== '') start--;
+  return lines.slice(start);
+}
+const isValidatedByLine = (l) => /^validated-by\s*:/i.test(l);
+
+function longTrailerNotice(trailers) {
+  const long = tooLong(trailers.filter((t) => !isValidatedByKey(t.key)));
+  if (long.length === 0) return [];
+  return [{ title: '过长的 trailer',
+    message: `PR 描述最后一段的 trailer ${long.map((t) => `「${t.key}: ${t.value}」(${trailerLineLength(t)} 个字符)`).join('、')} 超过 ${MAX_TRAILER_LINE} 个字符。` +
+      `GitHub 会把 squash 正文硬换行到 ${MAX_TRAILER_LINE} 个字符,这一行会被拆开,在 main 上不再是 trailer。不影响合并;需要它是 trailer 就缩短,细节写进上面的正文。` }];
+}
+
 function validationBodyViolations(cwd, body) {
   if (isBlankBody(body)) {
     return { notices: [], violations: [{ rule: 'pr-body-empty',
@@ -410,13 +438,40 @@ function validationBodyViolations(cwd, body) {
       message: `验证记录 PR 描述里有值为空、或看起来像 ${TRAILER} 但不是最后一段合格 trailer 的行:${lookalikes.map((l) => l.trim()).join(' / ')}。` +
         `删掉它们,只在最后一段写「${TRAILER}: <值>」。` });
   }
-  return { violations: v, notices: wide.length ? [{ title: '全角冒号的 Validated-by',
-    message: `PR 描述里有用全角冒号写的 ${wide.map((l) => `「${l.trim()}」`).join('、')}:它不是 trailer,只会作为正文留在 main 上。最后一段的 trailer 合格;这一行建议删掉或改成半角冒号移到最后一段。` }] : [] };
+  // 验证记录 PR 的整个 trailer 块:任何一行被 GitHub 折行,整块就可能不再被 git 认作 trailer,所以每一行都按原始物理行量
+  const block = lastBlockLines(body);
+  const folded = block.filter((l, i) => /^\s/.test(l) && i > 0 && isValidatedByLine(block.slice(0, i).reverse().find((p) => !/^\s/.test(p)) ?? ''));
+  if (folded.length) {
+    v.push({ rule: 'pr-body-trailer-folded',
+      message: `验证记录 PR 描述里的 ${TRAILER} 折成了多行(续行:${folded.map((l) => `「${l.trim()}」`).join('、')})。` +
+        `把它写成一行且不超过 ${MAX_TRAILER_LINE} 个字符;细节写到上面的正文段落。` });
+  }
+  const longRaw = block.filter((l) => codePoints(l) > MAX_TRAILER_LINE);
+  const longParsed = tooLong(filled).map((t) => `${t.key}: ${t.value}`).filter((s) => !longRaw.includes(s));
+  const long = [...longRaw, ...longParsed];
+  if (long.length) {
+    v.push({ rule: 'pr-body-trailer-too-long',
+      message: `验证记录 PR 描述最后一段(trailer 块)里的 ${long.map((l) => `「${l.trim()}」(${codePoints(l)} 个字符)`).join('、')} 超过 ${MAX_TRAILER_LINE} 个字符。` +
+        `GitHub 会把 squash 正文硬换行到 ${MAX_TRAILER_LINE} 个字符,这一行会被拆成两行,整个 trailer 块在 main 上可能就不再是 trailer。` +
+        `缩短到 ${MAX_TRAILER_LINE} 个字符以内、保持一行,细节(运行 ID 全称、核对了什么)写到上面的正文段落,例如「${TRAILER}: Codex runs t09-e1,lock-2; Claude 读盘」。` });
+  }
+  const notices = [];
+  if (wide.length) {
+    notices.push({ title: '全角冒号的 Validated-by',
+      message: `PR 描述里有用全角冒号写的 ${wide.map((l) => `「${l.trim()}」`).join('、')}:它不是 trailer,只会作为正文留在 main 上。最后一段的 trailer 合格;这一行建议删掉或改成半角冒号移到最后一段。` });
+  }
+  return { violations: v, notices };
 }
 
-function otherBodyViolations(cwd, category, body) {
-  if (isBlankBody(body)) return [];
-  const bad = parseTrailers(cwd, squashMessage(body)).filter((t) => isValidatedByKey(t.key));
+/** 非验证记录 PR:描述里不得有 Validated-by trailer;其它过长的 trailer 只警告。 */
+function otherBodyChecks(cwd, category, body) {
+  if (isBlankBody(body)) return { violations: [], notices: [] };
+  const trailers = parseTrailers(cwd, squashMessage(body));
+  return { violations: otherBodyViolations(category, trailers), notices: longTrailerNotice(trailers) };
+}
+
+function otherBodyViolations(category, trailers) {
+  const bad = trailers.filter((t) => isValidatedByKey(t.key));
   if (bad.length === 0) return [];
   return [{ rule: 'pr-body-validated-by-outside-validation',
     message: `PR 描述的最后一段带 ${bad.map((t) => `「${t.key}: ${t.value}」`).join('、')} trailer,但这不是验证记录 PR(分类:${category})。` +
@@ -479,7 +534,9 @@ export function checkPrRules({ cwd = process.cwd(), base = 'origin/main', head =
       violations.push(...b.violations);
       notices.push(...b.notices);
     } else {
-      violations.push(...otherBodyViolations(top, category, prBody));
+      const b = otherBodyChecks(top, category, prBody);
+      violations.push(...b.violations);
+      notices.push(...b.notices);
       if (isBlankBody(prBody)) notices.push(EMPTY_BODY_NOTICE);
     }
   }
