@@ -985,3 +985,28 @@ test('r3-2: a same-length fence line with an info string does not close the bloc
   const m = parseLedger(`${LEDGER()}\n\`\`\`\n\`\`\`js\n| ID | 状态 |\n|---|---|\n| ZZ-01 | Shipped |\n\`\`\`\n`);
   assert.equal(m.status.has('ZZ-01'), false);
 });
+
+// =====================================================================
+// 第 4 轮(FIX-ci-r4):CRLF 与换行混用
+// =====================================================================
+
+const crlf = (t) => t.replace(/\r?\n/g, '\r\n');
+const FENCED_TABLE = '```\n| ID | 状态 |\n|---|---|\n| QQ-01 | Shipped |\n```\n';
+
+test('r4: mixed line endings — a fence opened with LF and closed with CRLF closes, the table after it is parsed', () => {
+  const text = `${LEDGER()}\n\`\`\`\n示例\n\`\`\`\r\n\n## 新功能\n| ID | 状态 |\n|---|---|\n| ZZ-01 | Shipped |\n`;
+  assert.equal(parseLedger(text).status.get('ZZ-01'), 'Shipped');
+  // 端到端:代码 PR 里这样写,升级必须被认出
+  assert.deepEqual(rules(codePrWithLedger(text)), ['shipped-outside-validation']);
+});
+
+test('r4: a pure CRLF ledger with a closed fence parses; the fenced table is ignored, the rest is read', () => {
+  const m = parseLedger(crlf(`${LEDGER('Shipped')}\n${FENCED_TABLE}`));
+  assert.equal(m.status.get('DEMO-01'), 'Shipped');
+  assert.equal(m.status.has('QQ-01'), false);
+  assert.equal(m.status.size, 3);
+});
+
+test('r4: a pure CRLF ledger with an unclosed fence fails closed', () => {
+  assert.throws(() => parseLedger(crlf(`${LEDGER()}\n\`\`\`\n示例\n`)), /未闭合/);
+});

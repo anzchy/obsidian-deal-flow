@@ -122,7 +122,7 @@ function inspectCommit(cwd, c) {
 
 // ---------- 账簿 ----------
 
-// GFM 表格:分隔行每格是 :?-+:?(至少一个短横线),行首行尾的 | 可有可无;表格到空行为止。
+// 表格行:分隔行每格是 :?-+:?(至少一个短横线),行首行尾的 | 可有可无;表体在第一行不含 | 的行结束(见 readTables)。
 function splitRow(line) {
   let s = line.trim();
   if (s.startsWith('|')) s = s.slice(1);
@@ -217,7 +217,8 @@ function checkNonIdTable(t) {
  * - 无「ID」:见 checkNonIdTable。
  */
 export function parseLedger(text) {
-  const lines = text.split('\n');
+  // 按 LF 或 CRLF 拆行(账簿可能换行混用);行尾不留 \r,否则围栏正则匹配不到
+  const lines = text.split(/\r?\n/);
   // 威胁模型:防的是实施者无意或偷懒绕过,不是恶意构造。不解析奇怪结构,看到就失败。
   if (text.includes('<!--')) throw new Error('账簿里有 HTML 注释(<!--),不解析注释,请去掉');
   const quoted = lines.findIndex((l) => /^\s*>/.test(l) && l.includes('|'));
