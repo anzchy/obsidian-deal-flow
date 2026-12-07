@@ -370,27 +370,31 @@ function ledgerViolations(cwd, mergeBase, head, category, files) {
 
 /** 模拟 squash 后的提交信息。GitHub 的描述常带 CRLF:git 的 trailer 解析把只有 \r 的行当空行,值末尾的 \r 在 trim 时去掉(有测试)。 */
 export const squashMessage = (body) => `PR 标题(占位)\n\n${body}`;
-const isLookalikeKey = (k) => /^validated[\s_-]*by$/i.test(k);
+// git 只把「字母数字与连字符 + 冒号」认作 trailer 键:Validated by / Validated_by 不会被解析出来,只需不区分大小写
+const isValidatedByKey = (k) => k.toLowerCase() === TRAILER.toLowerCase();
+// 只剩模板里的 HTML 注释(或什么都没有)就算空描述
+const isBlankBody = (body) => body.replace(/<!--[\s\S]*?-->/g, '').trim() === '';
+const FULLWIDTH = /^\s*validated[\s_-]*by\s*：/i;
 const lastLine = (body) => body.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
 
 function validationBodyViolations(cwd, body) {
-  if (body.trim() === '') {
-    return [{ rule: 'pr-body-empty',
+  if (isBlankBody(body)) {
+    return { notices: [], violations: [{ rule: 'pr-body-empty',
       message: `验证记录 PR 的描述为空。squash 后 main 上的提交正文就是 PR 描述,它的最后一段必须是 trailer 块,例如:\n` +
-        `「记录见 docs/validation/<名>-<日期>.md。」+ 空行 +「${TRAILER}: <角色> run=<运行 ID>」。用 gh pr edit <n> --body-file <文件> 补上。` }];
+        `「记录见 docs/validation/<名>-<日期>.md。」+ 空行 +「${TRAILER}: <角色> run=<运行 ID>」。用 gh pr edit <n> --body-file <文件> 补上。` }] };
   }
   const trailers = parseTrailers(cwd, squashMessage(body));
   const exact = trailers.filter((t) => t.key === TRAILER);
   const filled = exact.filter((t) => t.value !== '');
-  const lookalikes = body.split(/\r?\n/).filter((l) => LOOKALIKE.test(l));
+  const lookalikes = body.split(/\r?\n/).filter((l) => LOOKALIKE.test(l) || FULLWIDTH.test(l));
   if (filled.length === 0) {
     const hint = lookalikes.length
       ? `描述里有 ${lookalikes.map((l) => `「${l.trim()}」`).join('、')},但它不是最后一段里合格的 trailer:` +
         `它后面还有内容(描述最后一行是「${lastLine(body)}」),或写法不对。把 trailer 之后的内容(空行后的说明、---、勾选框、落款、Co-authored-by 等)删掉或移到 trailer 块之前,` +
-        `写法必须是「${TRAILER}: <值>」。`
+        `写法必须是「${TRAILER}: <值>」(大小写一致、半角冒号)。`
       : `描述里没有 ${TRAILER}。在描述末尾加一个空行,再写「${TRAILER}: <角色> run=<运行 ID>」,之后不要再有任何内容。`;
-    return [{ rule: 'pr-body-trailer-missing',
-      message: `验证记录 PR 的描述最后一段没有非空的 ${TRAILER} trailer(用 git interpret-trailers --parse 解析)。squash 后它不会成为 main 上的真 trailer。${hint}` }];
+    return { notices: [], violations: [{ rule: 'pr-body-trailer-missing',
+      message: `验证记录 PR 的描述最后一段没有非空的 ${TRAILER} trailer(用 git interpret-trailers --parse 解析)。squash 后它不会成为 main 上的真 trailer。${hint}` }] };
   }
   const v = [];
   const last = trailers[trailers.length - 1];
@@ -399,21 +403,24 @@ function validationBodyViolations(cwd, body) {
       message: `验证记录 PR 描述的 trailer 块里,${TRAILER} 之后还有「${last.key}: ${last.value}」。把 ${TRAILER} 放在描述的最后一行;` +
         'Co-authored-by 之类的 trailer 删掉(验证记录 PR 应只有一位作者)或移到它前面。' });
   }
-  if (exact.length > filled.length || lookalikes.length > exact.length) {
+  const wide = lookalikes.filter((l) => FULLWIDTH.test(l));
+  const narrow = lookalikes.filter((l) => !FULLWIDTH.test(l));
+  if (exact.length > filled.length || narrow.length > exact.length) {
     v.push({ rule: 'pr-body-trailer-malformed',
       message: `验证记录 PR 描述里有值为空、或看起来像 ${TRAILER} 但不是最后一段合格 trailer 的行:${lookalikes.map((l) => l.trim()).join(' / ')}。` +
         `删掉它们,只在最后一段写「${TRAILER}: <值>」。` });
   }
-  return v;
+  return { violations: v, notices: wide.length ? [{ title: '全角冒号的 Validated-by',
+    message: `PR 描述里有用全角冒号写的 ${wide.map((l) => `「${l.trim()}」`).join('、')}:它不是 trailer,只会作为正文留在 main 上。最后一段的 trailer 合格;这一行建议删掉或改成半角冒号移到最后一段。` }] : [] };
 }
 
 function otherBodyViolations(cwd, category, body) {
-  if (body.trim() === '') return { violations: [], notices: [] };
-  const bad = parseTrailers(cwd, squashMessage(body)).filter((t) => isLookalikeKey(t.key));
-  if (bad.length === 0) return { violations: [], notices: [] };
-  return { notices: [], violations: [{ rule: 'pr-body-validated-by-outside-validation',
+  if (isBlankBody(body)) return [];
+  const bad = parseTrailers(cwd, squashMessage(body)).filter((t) => isValidatedByKey(t.key));
+  if (bad.length === 0) return [];
+  return [{ rule: 'pr-body-validated-by-outside-validation',
     message: `PR 描述的最后一段带 ${bad.map((t) => `「${t.key}: ${t.value}」`).join('、')} trailer,但这不是验证记录 PR(分类:${category})。` +
-      `squash 后它会成为 main 上代码提交的 ${TRAILER}。${TRAILER} 是验证者的标志,只能出现在验证记录 PR 里:从描述里去掉它(只是举例说明的话,别放在最后一段)。` }] };
+      `squash 后它会成为 main 上代码提交的 ${TRAILER}。${TRAILER} 是验证者的标志,只能出现在验证记录 PR 里:从描述里去掉它(只是举例说明的话,别放在最后一段)。` }];
 }
 
 const EMPTY_BODY_NOTICE = { title: 'PR 描述为空',
@@ -424,7 +431,14 @@ function authorViolations(commits) {
   if (authors.length <= 1) return [];
   return [{ rule: 'multiple-authors',
     message: `验证记录 PR 的提交来自多位作者(${authors.join('、')})。squash 时 GitHub 会在提交信息末尾追加 Co-authored-by,` +
-      `把 ${TRAILER} 挤出最后一段,它就不再是 trailer。由同一位作者重新提交(例如 git rebase origin/main 后 git commit --amend --reset-author)。` }];
+      `可能把 ${TRAILER} 挤出最后一段(未实测,见设计稿「没验证的」),它就不再是 trailer。由同一位作者重新提交(例如 git rebase origin/main 后 git commit --amend --reset-author)。` }];
+}
+
+const CO_AUTHORED = /^\s*co-authored-by\s*:/im;
+function coAuthorViolations(commits) {
+  return commits.filter((c) => CO_AUTHORED.test(c.message)).map((c) => ({ rule: 'co-authored-by-in-validation', commit: c.sha,
+    message: `验证记录 PR 的提交 ${short(c.sha)}「${c.subject}」带 Co-authored-by(AI 工具常默认加上)。squash 时 GitHub 会把它追加到正文末尾,` +
+      `可能把 ${TRAILER} 挤出最后一段(未实测,见设计稿「没验证的」)。去掉它:git commit --amend 改提交信息(多个提交用 git rebase origin/main 逐个改)。` }));
 }
 
 function resolveCommit(cwd, ref) {
@@ -450,7 +464,7 @@ export function checkPrRules({ cwd = process.cwd(), base = 'origin/main', head =
     ...(category === 'validation-record' ? validationRecordViolations(files, commits) : []),
     ...trailerViolations(category, commits),
     ...(paths.includes(LEDGER) ? ledgerViolations(top, mergeBase, headSha, category, files) : []),
-    ...(category === 'validation-record' ? authorViolations(commits) : []),
+    ...(category === 'validation-record' ? [...authorViolations(commits), ...coAuthorViolations(commits)] : []),
   ];
   const notices = [];
   const ruleFiles = paths.filter((p) => RULE_PATHS.some((d) => p.startsWith(d)));
@@ -460,10 +474,13 @@ export function checkPrRules({ cwd = process.cwd(), base = 'origin/main', head =
   }
   const bodyChecked = prBody !== null;
   if (bodyChecked) {
-    if (category === 'validation-record') violations.push(...validationBodyViolations(top, prBody));
-    else {
-      violations.push(...otherBodyViolations(top, category, prBody).violations);
-      if (prBody.trim() === '') notices.push(EMPTY_BODY_NOTICE);
+    if (category === 'validation-record') {
+      const b = validationBodyViolations(top, prBody);
+      violations.push(...b.violations);
+      notices.push(...b.notices);
+    } else {
+      violations.push(...otherBodyViolations(top, category, prBody));
+      if (isBlankBody(prBody)) notices.push(EMPTY_BODY_NOTICE);
     }
   }
   const exempt = labels.includes(EXEMPT_LABEL);

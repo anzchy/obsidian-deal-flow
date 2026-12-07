@@ -93,7 +93,8 @@ function parseArgs(argv) {
       if (v === undefined || v.startsWith('--')) throw new UsageError(`${a} 需要一个值`);
       return v;
     };
-    if (a === '--before') { const v = argv[++i]; if (v === undefined) throw new UsageError('--before 需要一个值'); opts.before = v; }
+    // --before 可以是空串(首次 push 时 github.event.before 可能为空),但不能是下一个参数
+    if (a === '--before') { const v = argv[++i]; if (v === undefined || v.startsWith('--')) throw new UsageError('--before 需要一个值'); opts.before = v; }
     else if (a === '--after') opts.after = val();
     else if (a === '--commit') opts.commits.push(val());
     else if (a === '--help' || a === '-h') opts.help = true;

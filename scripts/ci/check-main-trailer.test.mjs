@@ -198,7 +198,14 @@ test('main-trailer workflow: push to main, read-only, pinned actions, commit dat
 test('main: real history — old multi-commit squashes fail, single-commit records and real trailers pass', (t) => {
   const expected = { '7e809dc': 'fail', '69540a6': 'fail', '20c1c72': 'pass', '911760e': 'pass', '4a8f4e5': 'pass', '552bc17': 'pass' };
   try { for (const c of Object.keys(expected)) git(ROOT, 'cat-file', '-e', `${c}^{commit}`); }
-  catch { t.diagnostic('真实历史提交不在本地(浅克隆),跳过'); return; }
+  catch { t.skip('真实历史提交不在本地(浅克隆):跳过真实历史试跑'); return; }
   const r = checkMainTrailers({ cwd: ROOT, commits: Object.keys(expected) });
   assert.deepEqual(Object.fromEntries(r.commits.map((c) => [c.sha.slice(0, 7), c.verdict])), expected);
+});
+
+test('main CLI: --before followed by another flag is a usage error', () => {
+  const { cwd, base } = makeRepo();
+  const r = spawnSync(process.execPath, [SCRIPT, '--before', '--after', base], { cwd, encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--before 需要一个值/);
 });

@@ -1233,7 +1233,7 @@ test('t2: the real pre-trailer base script (d02865f) is detected as old, if that
   const root = resolve(dirname(SCRIPT), '..', '..');
   let old;
   try { old = execFileSync('git', ['show', 'd02865f:scripts/ci/check-pr-rules.mjs'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
-  catch { t.diagnostic('d02865f 不在本地历史里(浅克隆),跳过;假旧脚本的用例仍覆盖这一行为'); return; }
+  catch { t.skip('d02865f 不在本地历史里(浅克隆):跳过真实旧脚本用例;假旧脚本的用例仍覆盖这一行为'); return; }
   const cwd = makeRepo();
   write(cwd, 'src/a.ts', 'export const a = 2;\n');
   commit(cwd, 'feat: 改示例\n');
@@ -1270,4 +1270,77 @@ test('t2: pr-rules workflow passes the PR body via env, keeps edited/labeled tri
   assert.match(wf, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
   // 唯一出现 pull_request.body 的地方是 env
   assert.equal(wf.split('pull_request.body').length - 1, 1);
+});
+
+// ---------- r1 收尾 ----------
+
+test('r1: validation-record PR whose commit message carries Co-authored-by fails', () => {
+  const cwd = makeRepo();
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n');
+  commit(cwd, 'docs: 记录\n\nValidated-by: device-tester run=fixture-001\nCo-authored-by: 示例助手 <assistant@example.invalid>\n');
+  const r = runBody(cwd, GOOD_BODY);
+  assert.deepEqual(rules(r), ['co-authored-by-in-validation']);
+  assert.match(r.violations[0].message, /可能/);
+  // 不传描述时也检查(只看提交)
+  assert.deepEqual(rules(run(cwd)), ['co-authored-by-in-validation']);
+});
+
+test('r1: Co-authored-by in a code PR commit is fine', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd, 'feat: 改示例\n\nCo-authored-by: 示例助手 <assistant@example.invalid>\n');
+  assert.deepEqual(run(cwd).violations, []);
+});
+
+test('r1: Validated-by directly under prose without a blank line is not a trailer (a last-line regex would accept it)', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, '示例看板真机验证,记录见 docs/validation/DEMO-2026-02-02.md。\nValidated-by: device-tester run=fixture-001\n');
+  assert.deepEqual(rules(r), ['pr-body-trailer-missing']);
+});
+
+test('r1: lower-case validated-by is not accepted as the Validated-by trailer', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  assert.deepEqual(rules(runBody(cwd, '说明。\n\nvalidated-by: device-tester run=fixture-001\n')), ['pr-body-trailer-missing']);
+});
+
+test('r1: a full-width colon is not a trailer; next to a good trailer it only warns', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  assert.deepEqual(rules(runBody(cwd, '说明。\n\nValidated-by：device-tester run=fixture-001\n')), ['pr-body-trailer-missing']);
+  const r = runBody(cwd, '说明。\nValidated-by：误写的一行\n\nValidated-by: device-tester run=fixture-001\n');
+  assert.deepEqual(r.violations, []);
+  assert.equal(r.notices.length, 1);
+  assert.match(r.notices[0].message, /全角冒号/);
+});
+
+test('r1: a value containing colons and parentheses is fine', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, '说明。\n\nValidated-by: Codex run=acc-001 (Computer Use: 示例 vault; 读盘核对)\n');
+  assert.deepEqual(r.violations, []);
+});
+
+test('r1: a description holding only the PR template comment counts as empty', () => {
+  const root = resolve(dirname(SCRIPT), '..', '..');
+  const template = readFileSync(join(root, '.github/pull_request_template.md'), 'utf8');
+  const cwd = makeRepo();
+  validationPr(cwd);
+  assert.deepEqual(rules(runBody(cwd, template)), ['pr-body-empty']);
+  const cwd2 = makeRepo();
+  write(cwd2, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd2, 'feat: 改示例\n');
+  const r = runBody(cwd2, `${template}\n`);
+  assert.deepEqual(r.violations, []);
+  assert.match(r.notices.map((n) => n.message).join(' '), /为什么这样改/);
+});
+
+test('r1: Validated by / Validated_by in a code PR description are not trailers to git, so they are not flagged', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd, 'feat: 改示例\n');
+  for (const line of ['Validated by: 示例', 'Validated_by: 示例']) {
+    assert.deepEqual(runBody(cwd, `为什么这样改。\n\n${line}\n`).violations, [], line);
+  }
 });

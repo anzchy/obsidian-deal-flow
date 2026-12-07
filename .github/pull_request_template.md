@@ -4,4 +4,3 @@
 描述的最后一段必须是 trailer 块,例如「Validated-by: <角色> run=<运行 ID>」,之后不能再有任何内容。
 见 docs/design/pr-rules-ci.md「squash 之后的 trailer」。
 -->
-
