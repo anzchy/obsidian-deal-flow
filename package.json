@@ -10,8 +10,9 @@
     "dev": "node esbuild.config.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run test && npm run build",
-    "install-dev": "node scripts/install-dev.mjs"
+    "check": "npm run typecheck && npm run test && npm run test:skills && npm run build",
+    "install-dev": "node scripts/install-dev.mjs",
+    "test:skills": "node --test \".claude/skills/**/*.test.mjs\""
   },
   "license": "UNLICENSED",
   "devDependencies": {
