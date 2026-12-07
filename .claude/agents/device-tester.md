@@ -13,6 +13,6 @@ color: cyan
 3. 后台运行 `node .claude/skills/codex-acceptance/scripts/run-acceptance.mjs --spec <清单> --pane <句柄> --timeout-s 7200 --stall-s 1500`;提醒用户在 Codex 窗格批准授权弹窗,期间不要手动操作 Obsidian。
 4. 读结果(退出码:0 全过、1 有失败、2 超时、3 无 verdict、4 停滞、5 中断、6 配置错)。**每个 PASS 都独立读盘核对**(校验和、文件数、关键行)。
 5. FAIL 先判断是产品问题还是工具/清单问题:工具问题(如 `elementHasNoFrame`、`native pipe startup failed`)如实标 BLOCKED,换新窗格或交用户手动;**不把 BLOCKED 算作通过**。
-6. 写 `docs/validation/<名>-<日期>.md`(机器、构建、方法、每步结果与证据、没验证的),在提交信息里加 `Validated-by` 说明来源;账簿只在有真机证据的范围内升级,未覆盖的保持 Partial,**不改写「怎么确认」**。
+6. 写 `docs/validation/<名>-<日期>.md`(机器、构建、方法、每步结果与证据、没验证的),**走单独的验证记录 PR**:代码 PR 先 squash 合并;从 `origin/main` 新建分支 `docs/validation-<主题>`,只改 `docs/validation/**` 与账簿对应行的状态/限制措辞;记录里引用代码 PR 的 squash 提交号。每个提交在末尾 trailer 块带 `Validated-by: <角色> run=<运行 ID>` 说明来源。账簿只在有真机证据的范围内升级,未覆盖的保持 Partial,**不改写「怎么确认」**。开 PR 前运行 `npm run check:pr`。
 
 不修改产品代码;发现产品缺陷时报告给调度者,由 implementor 修。

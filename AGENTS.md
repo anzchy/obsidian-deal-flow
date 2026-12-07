@@ -21,6 +21,10 @@ Obsidian 插件:把投资例会/周报与项目台账连成一条时间线(Base 
 - 插件源码不得出现网络 API(`tests/meta.test.ts` 会检查);AI 整理是 v1.1 的受限例外,见 ADR-0004。
 - **交付流程(用户规定)**:每次写完代码 → 运行 `npm run check` → 交给 Agy 审计(`/cc-suite:agy`,只读)→ 修完所有 critical/high 发现 → 才请用户做真机测试。有 critical/high 未修时不得请用户测试。
 - 改变用户可见行为的提交,同时改账簿对应行;状态升级为 `Shipped` 需要真机记录,实现者不能自己出记录。
+- **PR 两类,一律 squash**:**代码 PR**(代码/文档/脚本,不含 `docs/validation/**`,提交不带 `Validated-by`);**验证记录 PR**(只含 `docs/validation/**` 与账簿对应行,分支 `docs/validation-<主题>`,每个提交带 `Validated-by` trailer,squash 时把它留在提交信息末尾的 trailer 块)。`Shipped` 只能在验证记录 PR 里出现。设计见 `docs/design/pr-rules-ci.md`。
+- 本地检查:`npm run check:pr`(默认比较 `origin/main...HEAD`;`-- --base <ref> --head <ref>` 可指定)。
+- **合并前必须看到 `pr-rules` 与 `check` 两个检查通过**(`gh pr checks <n>`)。免费私有仓库没有分支保护,这是流程要求:调度者不得合并红色的 PR。
+- `rules-exempt` 标签让 `pr-rules` 放行,**只有用户可以加**,原因写进 PR 描述。
 
 ## Agent 角色(三家共用)
 
