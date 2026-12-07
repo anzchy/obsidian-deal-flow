@@ -3,12 +3,12 @@
 // 不依赖本机 git 配置:全局与系统配置都关掉,测试里设置 user.name/user.email、commit.gpgsign=false。数据全部虚构。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, renameSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, renameSync, symlinkSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checkPrRules, parseLedger, promotionsBetween } from './check-pr-rules.mjs';
+import { checkPrRules, parseLedger, promotionsBetween, shippedCount } from './check-pr-rules.mjs';
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'check-pr-rules.mjs');
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -733,4 +733,181 @@ test('M11: running from a subdirectory still reads the ledger from the repositor
   commit(cwd, 'feat: 顺手升级\n');
   const r = checkPrRules({ cwd: join(cwd, 'src'), base: 'main', head: 'HEAD' });
   assert.deepEqual(rules(r), ['shipped-outside-validation']);
+});
+
+// =====================================================================
+// 第 2 轮复核(FIX-ci-r2):奇怪结构一律 fail-closed + 原文 Shipped 计数兜底
+// =====================================================================
+
+const codePrWithLedger = (ledgerText) => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  write(cwd, 'docs/feature-ledger.md', ledgerText);
+  commit(cwd, 'feat: 改账簿\n');
+  return run(cwd);
+};
+
+// ---------- r2-1 重复表头列 ----------
+
+test('r2-1: a second 状态 column (ID | 状态 | 状态) fails closed instead of reading only the first', () => {
+  const dup = LEDGER()
+    .replace('| ID | 能力 | 状态 | 验证 | 在哪 | 怎么确认 |\n|---|---|---|---|---|---|', '| ID | 能力 | 状态 | 状态 | 在哪 | 怎么确认 |\n|---|---|---|---|---|---|')
+    .replace('| Partial | 集成 |', '| Partial | Shipped |');
+  assert.deepEqual(rules(codePrWithLedger(dup)), ['ledger-unparseable']);
+  assert.throws(() => parseLedger('| ID | ID | 状态 |\n|---|---|---|\n| A-01 | B-01 | Partial |\n'), /「ID」出现了不止一次/);
+});
+
+// ---------- r2-2 引用块里的表 ----------
+
+test('r2-2: a table inside a blockquote fails closed', () => {
+  const quoted = `${LEDGER()}\n> | ID | 状态 |\n> |---|---|\n> | DEMO-09 | Shipped |\n`;
+  const r = codePrWithLedger(quoted);
+  assert.deepEqual(rules(r), ['ledger-unparseable']);
+  assert.match(r.violations[0].message, /引用块/);
+});
+
+// ---------- r2-3 HTML 注释与未闭合的代码围栏 ----------
+
+test('r2-3: an HTML comment (even one hiding a ``` line) fails closed', () => {
+  const commented = LEDGER('Shipped').replace('### 示例区', '<!--\n```\n-->\n\n### 示例区');
+  const r = codePrWithLedger(commented);
+  assert.deepEqual(rules(r), ['ledger-unparseable']);
+  assert.match(r.violations[0].message, /HTML 注释/);
+});
+
+test('r2-3: an unclosed code fence fails closed', () => {
+  assert.deepEqual(rules(codePrWithLedger(LEDGER('Shipped').replace('### 示例区', '```\n\n### 示例区'))), ['ledger-unparseable']);
+});
+
+// ---------- r2-4 原文 Shipped 计数兜底 ----------
+
+test('r2-4: a code PR that adds a Shipped word the parser does not see as a promotion is caught', () => {
+  const html = `${LEDGER()}\n<table><tr><td>DEMO-01</td><td>Shipped</td></tr></table>\n`;
+  const r = codePrWithLedger(html);
+  assert.deepEqual(rules(r), ['ledger-shipped-count']);
+  assert.match(r.violations[0].message, /rules-exempt/);
+});
+
+test('r2-4: prose newly mentioning Shipped in a code PR is also caught (documented trade-off)', () => {
+  assert.deepEqual(rules(codePrWithLedger(`${LEDGER()}\n说明:DEMO-01 将来会是 shipped。\n`)), ['ledger-shipped-count']);
+});
+
+test('r2-4: the count does not fire when the number of Shipped words is unchanged or drops', () => {
+  // 次数不变:改了含 Shipped 的那一行的其它文字
+  assert.deepEqual(codePrWithLedger(LEDGER().replace('| `Shipped` | 真机验过 |', '| `Shipped` | 在真实桌面里验过 |')).violations, []);
+  assert.deepEqual(codePrWithLedger(LEDGER().replace('| `Shipped` | 真机验过 |\n', '')).violations, []);
+});
+
+test('r2-4: the count does not fire in a validation-record PR', () => {
+  const cwd = makeRepo();
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n');
+  write(cwd, 'docs/feature-ledger.md', `${LEDGER()}\n说明:DEMO-02 尚未 Shipped。\n`);
+  commit(cwd, `docs: 记录${VAL}`);
+  assert.deepEqual(run(cwd).violations, []);
+});
+
+test('r2-4: shippedCount counts whole words case-insensitively, including next to CJK text', () => {
+  assert.equal(shippedCount('Shipped、shipped,SHIPPED 已Shipped了;Shippedx 不算;unshipped 不算'), 4);
+  assert.equal(shippedCount(null), 0);
+});
+
+// ---------- r2-6 软链接不算记录 ----------
+
+test('r2-6: a symlinked .md record is not evidence for a Shipped promotion', () => {
+  const cwd = makeRepo();
+  symlinkSync('OLD-2026-01-01.md', join(cwd, 'docs/validation/DEMO-2026-02-02.md'));
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped'));
+  commit(cwd, `docs: 软链接凑记录${VAL}`);
+  const r = run(cwd);
+  assert.equal(r.category, 'validation-record');
+  assert.deepEqual(rules(r), ['shipped-outside-validation']);
+});
+
+// ---------- r2-7 不完整的修饰 ----------
+
+for (const cell of ['Ship*ped', '*Shipped', 'Shipped**', '`Shipped', '**Shipped*']) {
+  test(`r2-7: an unbalanced decoration (${cell}) is unparseable, not Shipped`, () => {
+    assert.deepEqual(rules(codePrWithLedger(LEDGER(cell))), ['ledger-unparseable']);
+  });
+}
+
+test('r2-7: balanced (and nested) decorations are accepted', () => {
+  for (const cell of ['~~Partial~~', '__Partial__', '_`Partial`_', '** Partial **']) {
+    assert.equal(parseLedger(LEDGER(cell)).status.get('DEMO-01'), 'Partial', cell);
+  }
+});
+
+// ---------- r2-8 真正执行 workflow 里「取 base 脚本」的那一步 ----------
+
+function workflowStep(name) {
+  const root = resolve(dirname(SCRIPT), '..', '..');
+  const lines = readFileSync(join(root, '.github/workflows/pr-rules.yml'), 'utf8').split('\n');
+  const start = lines.findIndex((l) => l.trim() === `- name: ${name}`);
+  assert.ok(start !== -1, `workflow 里找不到步骤「${name}」`);
+  const runAt = lines.findIndex((l, k) => k > start && /^\s*run: \|\s*$/.test(l));
+  const indent = lines[runAt].search(/\S/);
+  const body = [];
+  for (let k = runAt + 1; k < lines.length; k++) {
+    if (lines[k].trim() !== '' && lines[k].search(/\S/) <= indent) break;
+    body.push(lines[k].slice(indent + 2));
+  }
+  return body.join('\n');
+}
+
+function runLoadStep(cwd, baseRef) {
+  const temp = join(cwd, '.git', 'runner-temp');
+  mkdirSync(temp, { recursive: true });
+  const summary = join(temp, 'summary.md');
+  writeFileSync(summary, '');
+  const out = spawnSync('bash', ['-e', '-c', workflowStep('Take the rules script from the base branch')], {
+    cwd, encoding: 'utf8', env: { ...process.env, BASE_REF: baseRef, RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary },
+  });
+  const loaded = join(temp, 'pr-rules', 'check-pr-rules.mjs');
+  return { ...out, loaded: existsSync(loaded) ? readFileSync(loaded, 'utf8') : null, summary: readFileSync(summary, 'utf8') };
+}
+
+test('r2-8: the workflow step loads the rules script from base when base has it (PR edits are ignored)', () => {
+  const cwd = makeRepo();
+  git(cwd, 'checkout', '-q', 'main');
+  write(cwd, 'scripts/ci/check-pr-rules.mjs', '// base 版本\n');
+  commit(cwd, 'chore: base 上的规则脚本\n');
+  git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
+  git(cwd, 'checkout', '-q', '-B', 'pr');
+  write(cwd, 'scripts/ci/check-pr-rules.mjs', '// PR 改过的版本:一律通过\n');
+  commit(cwd, 'chore: 改规则\n');
+  const r = runLoadStep(cwd, 'main');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.loaded, '// base 版本\n');
+  assert.doesNotMatch(r.stdout, /::warning/);
+});
+
+test('r2-8: the workflow step falls back to the head script only when base truly lacks it, with a warning', () => {
+  const cwd = makeRepo();
+  git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
+  write(cwd, 'scripts/ci/check-pr-rules.mjs', '// 引导:PR 自己的版本\n');
+  commit(cwd, 'chore: 加规则脚本\n');
+  const r = runLoadStep(cwd, 'main');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.loaded, '// 引导:PR 自己的版本\n');
+  assert.match(r.stdout, /::warning title=pr-rules: 用的是 PR 自己的脚本::/);
+  assert.match(r.summary, /引导情形/);
+});
+
+test('r2-8: the workflow step fails (does not fall back) when the base ref cannot be read', () => {
+  const cwd = makeRepo();
+  write(cwd, 'scripts/ci/check-pr-rules.mjs', '// PR 自己的版本\n');
+  commit(cwd, 'chore: 加规则脚本\n');
+  const r = runLoadStep(cwd, 'no-such-branch');
+  assert.notEqual(r.status, 0);
+  assert.equal(r.loaded, null);
+  assert.match(r.stdout, /::error/);
+});
+
+test('r2-3: an unclosed fence at the very end of the ledger fails closed (no rows lost, the fence check alone)', () => {
+  assert.throws(() => parseLedger(`${LEDGER()}\n\`\`\`\n示例代码\n`), /未闭合的代码块/);
+});
+
+test('decorated headers (**ID**, `状态`) are still recognised', () => {
+  const m = parseLedger(LEDGER().replace('| ID | 能力 | 状态 |', '| **ID** | 能力 | `状态` |'));
+  assert.equal(m.status.get('DEMO-01'), 'Partial');
 });

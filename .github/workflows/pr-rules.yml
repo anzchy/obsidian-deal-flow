@@ -37,7 +37,12 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           mkdir -p "$RUNNER_TEMP/pr-rules"
-          if git cat-file -e "origin/${BASE_REF}:scripts/ci/check-pr-rules.mjs" 2>/dev/null; then
+          # 只有 ls-tree 确认 base 里确实没有这个文件(引导情形)才退回用 head 的脚本;其它任何 git 错误都失败
+          if ! listing=$(git ls-tree --name-only "origin/${BASE_REF}" -- scripts/ci/check-pr-rules.mjs); then
+            echo "::error title=pr-rules: 读不到 base::无法读取 origin/${BASE_REF},检查按失败处理。"
+            exit 1
+          fi
+          if [ -n "$listing" ]; then
             git show "origin/${BASE_REF}:scripts/ci/check-pr-rules.mjs" > "$RUNNER_TEMP/pr-rules/check-pr-rules.mjs"
             echo "规则脚本取自 origin/${BASE_REF}。"
           else

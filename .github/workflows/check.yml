@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
-  # 只取消同一 PR 上过时的运行;对 main 的 push 每次都跑完
+  # PR:同一 PR 一个组,新提交取消旧运行。push:每次运行自成一组(run_id),不排队、不被替换,每次都跑完
+  group: ${{ github.event_name == 'pull_request' && format('check-pr-{0}', github.event.pull_request.number) || format('check-push-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

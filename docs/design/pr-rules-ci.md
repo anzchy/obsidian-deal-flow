@@ -3,8 +3,17 @@
 目的:保留「实施者写代码」与「验证者写记录」分开的证据。实施者不能自己出 `Shipped` 记录;真机记录单独提交,并带 `Validated-by`(见 `docs/feature-ledger.md`「防止验收被悄悄放宽」)。
 
 - 脚本:`scripts/ci/check-pr-rules.mjs`(Node,零依赖,不联网)。本地运行:`npm run check:pr`(默认比较 `origin/main...HEAD`)。
-- 测试:`scripts/ci/check-pr-rules.test.mjs`(`node --test`),在临时目录 `git init` 夹具仓库。由新增的 `npm run test:scripts` 运行,`npm run check` 包含它(任务书提到的 `test:skills` 在本仓库不存在,所以新开这个入口)。
+- 测试:`scripts/ci/check-pr-rules.test.mjs`(`node --test`),在临时目录 `git init` 夹具仓库。由 `npm run test:scripts` 运行;`npm run check` 依次跑 `test:scripts` 与 main 上已有的 `test:skills`(`.claude/skills/**` 的测试)。
 - Workflow:`.github/workflows/pr-rules.yml`(job `pr-rules`)、`.github/workflows/check.yml`(job `check`)。
+
+## 威胁模型
+
+这套检查防的是 **AI 实施者无意中或偷懒绕过规则**(比如顺手在代码 PR 里把账簿行改成 `Shipped`、把记录和代码一起提交、忘了或写错 `Validated-by`),**不防恶意构造**。所以:
+
+- 正常写法的漏检算缺陷,要修。
+- 需要刻意藏起来的写法(HTML 注释、引用块里的表、重复的表头列、不成对的修饰),**不去解析,看到就失败**(`ledger-unparseable`)。
+- 再加一道不看结构的兜底:账簿原文里整词 `Shipped`(不区分大小写)的出现次数。不是验证记录 PR、次数变多了、而表格解析又没认出任何升级 → 违规 `ledger-shipped-count`。这样解析器没认出的写法(HTML 表格等)只要新写了 `Shipped`,也会被拦。
+- 代价:**代码 PR 里新增一句含 `Shipped` 的说明文字也会被拦**,需要改写措辞,或请用户加 `rules-exempt` 并在 PR 描述写明原因。用 main 上所有改过账簿的提交试跑,代码提交没有一个被兜底误拦;只有最初建账簿的那个提交会触发(它本来就是 mixed)。
 
 ## 分类(按 `git diff --raw -z --no-abbrev <base>...<head>`,即 merge-base 到 head 的改动路径;重命名的新旧两个路径都算)
 
@@ -26,6 +35,7 @@
 | R5 | 除 validation-record 外的全部(code、ledger-only、空 PR、mixed) | 任何提交(含合并提交)都不带 `Validated-by` trailer | 那是验证者的标志;去掉,或把记录挪到验证记录 PR |
 | R6 | 全部 | 账簿任一行的状态变成 `Shipped`(之前不是)→ 只能在 `validation-record` PR,且同一 PR 里至少有一份**内容是新的**记录:head 中该文件的 blob 在 merge-base 的 `docs/validation/` 里从没出现过。纯改名、复制旧记录、删除都不算 | 升级 `Shipped` 走验证记录 PR,附新的真机记录 |
 | R7 | 全部 | 账簿改了但无法可靠解析 → 失败(fail-closed),见下面「账簿」 | 修好表格 |
+| R10 | 除 validation-record 外 | 账簿原文整词 `Shipped` 的次数比 merge-base 多,而表格解析没认出任何升级 → `ledger-shipped-count` | 是升级就走验证记录 PR;是说明文字就改写措辞,或由用户加 `rules-exempt` |
 | R8 | 全部 | 提交信息里看起来像 `Validated-by` 但不是合格 trailer 的行(`Validated by:`、`validated-by:`、写在正文里而不在末尾 trailer 块)→ 失败 | 改成末尾 trailer 块里的 `Validated-by: …` |
 | R9 | 全部 | PR 带标签 `rules-exempt` → 整体通过,输出醒目的「已豁免」;原因必须写进 PR 描述 | — |
 
@@ -33,8 +43,8 @@
 - trailer 用 `git interpret-trailers --parse --no-divider` 逐个提交解析(`--no-divider` 与 git 解析提交信息的方式一致:正文里的 `---` 不截断)。不用正则猜 trailer;R8 的「看起来像」检测用宽松正则 `^\s*validated[\s_-]*by\s*[:=]`(不区分大小写),只用来**发现**写错的形态:这类行的数量多于合格 trailer(键名大小写完全是 `Validated-by`)的数量,就判违规。
 - 提交列表用 `git log -z <base>..<head>`(含合并提交,带父提交数;`-z` 分隔,提交信息里的控制字符不会截断 trailer)。合并提交:验证记录 PR 里一律违规(R2);其它 PR 里允许,但仍不得带 `Validated-by`(R5),否则 squash 后它会进入代码 PR 的提交信息。
 - base 与 head 先解析成提交号再用;git 命令统一从仓库根目录运行,并用 `-c` 钉死会改变输出的配置(`diff.renames`、`diff.relative`、`core.quotepath`、`trailer.separators`、`core.commentChar` 等),不受本机用户配置影响。
-- 账簿:只有 `docs/feature-ledger.md` 在改动里才解析;对 **merge-base 与 head** 各解析一次。「该提交里没有这个文件」(用 `git ls-tree` 判断)才当作空账簿;其它 git 错误一律失败。表格按 GFM 识别:分隔行每格 `:?-+:?`(至少一个短横线),行首行尾的 `|` 可有可无,表格到空行为止;代码块里的内容不算。
-  - 表头有 `ID` 与 `状态`:功能表,列位置以表头为准。每行格数必须等于表头;ID 不得重复;**状态格去掉 Markdown 修饰(`` ` `` `*` `_` `~`)与空白后,必须正好是 `Shipped`/`Partial`/`Stub`/`Absent`/`Unknown` 之一**(大小写不敏感,账簿「状态」一节定义的封闭枚举),`**Shipped**`、`shipped` 按 Shipped 算,`✅ Shipped`、`Shipped（仅表格视图）` 直接失败。
+- 账簿:只有 `docs/feature-ledger.md` 在改动里才解析;对 **merge-base 与 head** 各解析一次。「该提交里没有这个文件」(用 `git ls-tree` 判断)才当作空账簿;其它 git 错误一律失败。先整体检查奇怪结构:出现 `<!--`(HTML 注释)、以 `>` 开头且含 `|` 的行(引用块里的表)、到文件末尾仍未闭合的代码围栏 → 失败。表格按 GFM 识别:分隔行每格 `:?-+:?`(至少一个短横线),行首行尾的 `|` 可有可无,表格到空行为止;代码块里的内容不算。
+  - 表头有 `ID` 与 `状态`:功能表,列位置以表头为准。每行格数必须等于表头;ID 不得重复;**状态格只允许成对的修饰包住整个词**(`` `x` ``、`**x**`、`__x__`、`*x*`、`_x_`、`~~x~~`,可嵌套),去掉后必须正好是 `Shipped`/`Partial`/`Stub`/`Absent`/`Unknown` 之一(大小写不敏感,账簿「状态」一节定义的封闭枚举);`**Shipped**`、`shipped` 按 Shipped 算,`✅ Shipped`、`Shipped（仅表格视图）`、`Ship*ped`、`*Shipped` 直接失败。表头里 `ID` 或 `状态` 出现不止一次也失败。
   - 表头有 `ID` 无 `状态`(真实账簿的「不做」表 `ID | 能力 | 决定 | 来源`):只记下 ID(`—` 除外),任何一格是状态值就失败。
   - 表头无 `ID`:状态枚举表(表头正好是 `状态 | 含义`)跳过;其它表有 `状态` 列、或有任何一格是状态值,就失败(防止把 `ID` 表头改成 `Id`/`编号` 让整张表被跳过)。
   - **merge-base 账簿里的任何 ID 在 head 账簿里不见了 → 失败**(ID 不删除;不做的移到「不做」表并保留 ID)。整个账簿文件被删除也失败。
@@ -44,8 +54,8 @@
 
 ## Workflow
 
-- `pr-rules.yml`:`pull_request`(opened、synchronize、reopened、edited、labeled、unlabeled);`permissions: contents: read`;不用 `pull_request_target`;checkout PR 头提交(`ref: github.event.pull_request.head.sha`,`fetch-depth: 0`),不用 GitHub 合成的合并提交;**规则脚本取自 base 分支**:`git show origin/<base_ref>:scripts/ci/check-pr-rules.mjs` 写到 `$RUNNER_TEMP` 再运行(脚本零依赖),PR 改脚本不能给自己放行;base 上还没有脚本时(本规则自己的引导 PR)用 head 的脚本,并输出 `::warning` 与摘要警告。`--base origin/<base_ref> --head HEAD`;标签与 base_ref 都经环境变量传入 `run:`,不直接插值。Node 版本在 workflow 里写死 `22`,不读 PR 里的 `.nvmrc`。
-- `check.yml`:`pull_request` 与对 `main` 的 `push`;`npm ci` → `npm run check` → `node scripts/sync-agents.mjs --check`。`cancel-in-progress` 只对 PR 生效,对 main 的 push 每次都跑完。
+- `pr-rules.yml`:`pull_request`(opened、synchronize、reopened、edited、labeled、unlabeled);`permissions: contents: read`;不用 `pull_request_target`;checkout PR 头提交(`ref: github.event.pull_request.head.sha`,`fetch-depth: 0`),不用 GitHub 合成的合并提交;**规则脚本取自 base 分支**(只有 `git ls-tree` 确认 base 上确实没有这个文件才退回 head 的脚本,读 base 出任何其它错误都直接失败;有一条测试真的执行这一步的 shell,覆盖 base 有脚本、没有脚本、base 读不到三种情形):`git show origin/<base_ref>:scripts/ci/check-pr-rules.mjs` 写到 `$RUNNER_TEMP` 再运行(脚本零依赖),PR 改脚本不能给自己放行;base 上还没有脚本时(本规则自己的引导 PR)用 head 的脚本,并输出 `::warning` 与摘要警告。`--base origin/<base_ref> --head HEAD`;标签与 base_ref 都经环境变量传入 `run:`,不直接插值。Node 版本在 workflow 里写死 `22`,不读 PR 里的 `.nvmrc`。
+- `check.yml`:`pull_request` 与对 `main` 的 `push`;`npm ci` → `npm run check` → `node scripts/sync-agents.mjs --check`。并发组:PR 按 PR 编号分组并取消过时的运行;push 每次运行自成一组(`github.run_id`),不会排队被替换,每次都跑完。
 - Node 版本:仓库原来没有 `engines` 与 `.nvmrc`;新增 `.nvmrc` 写 `22`(本机开发用 22.x,依赖里最严的要求是 vite 的 `^20.19.0 || >=22.12.0`)。`check` 用 `node-version-file: .nvmrc` 与 setup-node 的 npm 缓存;`pr-rules` 写死 `22`(见上)。
 - 第三方 action 按提交 SHA 固定,注释写版本号:`actions/checkout` v7.0.1、`actions/setup-node` v7.2.0(SHA 用 `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` 取得,两个都是指向提交的轻量标签)。不用 `secrets`。
 - 测试的平台依赖:vitest 测试只用 `os.tmpdir()`,不跳过任何一条。`test:skills` 里 `delegator-listener` 有一条断言依赖 macOS 的 pid 上限(`ps -p 999999` 在 macOS 报「process id too large」,Linux 上 999999 在范围内),只在 macOS 上断言,其它平台用 `t.diagnostic` 明确说明跳过;同一测试的其余断言照常运行。
@@ -54,8 +64,9 @@
 
 - **不能强制**:仓库是私有、免费个人计划,没有分支保护与规则集,红色检查挡不住合并。强制靠流程:`AGENTS.md` 写明合并前必须看到 `pr-rules` 与 `check` 通过(`gh pr checks <n>`),调度者不得合并红色 PR。只允许 squash 的仓库设置由调度者在本 PR 合并后用 `gh api` 设置。
 - **workflow 文件本身可以被 PR 改**:`pull_request` 触发时运行的是 PR 里的 workflow 文件,PR 可以改 `pr-rules.yml` 让它跳过检查、换回 head 的脚本或直接 `exit 0`,检查照样是绿色。规则脚本取自 base 只挡住了「改脚本」这一条;改 workflow 只能靠「本 PR 修改了规则本身,需要人工审阅」提示加人工审阅(提示本身也是 workflow 和脚本输出的,被改掉后同样不会出现,所以审阅者看 PR 文件列表里有没有 `.github/workflows/**`)。不改用 `pull_request_target`(它会在有写权限的上下文里跑 PR 代码)。
-- **账簿解析只认 Markdown 管道表**:HTML 表格、注释里的行等其它写法不解析;「ID 消失即失败」挡住了把行挪出管道表的做法,但新加的、只用 HTML 写的行查不到。
-- **新记录只按内容判新旧**:在旧记录末尾加一个空格也算「内容是新的」;脚本查不出记录内容是否真的对应这次升级。
+- **账簿解析只认 Markdown 管道表**:HTML 表格等其它写法不解析(HTML 注释、引用块里的表直接失败);「ID 消失即失败」挡住了把行挪出管道表的做法;新加的、只用 HTML 写的 `Shipped` 行由原文计数兜底拦下。
+- **新记录只按内容判新旧**:只认普通文件(mode `100644`/`100755`,软链接和子模块不算);但在旧记录末尾加一个空格也算「内容是新的」,脚本查不出记录内容是否真的对应这次升级。
+- **刻意构造的写法不追**:按上面的威胁模型,奇怪结构看到就失败,兜底再按 `Shipped` 字样计数;如果有人刻意避开这个词(比如用 HTML 实体拼出它)又避开表格解析,检查查不到。这类写法收进已知限制,不再逐一解析。
 - **豁免标签无权限控制**:任何有写权限的人都能加 `rules-exempt`;脚本不判断是谁加的。`AGENTS.md` 写明只有用户可以加。
 - **`Validated-by` 只能查有没有**:查不出是不是真由验证者写的,也查不出 `run=` 指向的运行是否存在。
 - **squash 的提交信息在合并时才组成**:脚本检查的是 PR 里的各个提交,不是合并后 main 上的那个提交。GitHub 对多提交 PR 的默认 squash 信息是「* 各提交标题 + 正文」的列表,只有最后一个提交的 `Validated-by` 落在末尾 trailer 块里,其余都变成正文(用本脚本对 main 上的 #46、#49 跑一遍,会报 `validated-by-malformed`)。合并验证记录 PR 时,由调度者把 `Validated-by` 整理到提交信息末尾的 trailer 块,这一步脚本管不到。

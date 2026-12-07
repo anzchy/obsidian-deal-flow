@@ -794,10 +794,13 @@ test('status:「sending」(闸门读,尚未发送)不是警报', T, async (t) =>
   const h = makeEnv(t);
   assert.equal(h.cli(reportArgs(h, 'ev-sending', join(h.dir, 'never.md'), ['--route', 'none', '--max-minutes', '1'])).code, 0);
   await until(() => h.workerPid('ev-sending'), 8000, 'worker');
-  // worker 启动时和第一轮轮询各写一次 polling;等它写完再改成 sending,否则会被覆盖(CI 上出现过)
-  await until(() => statusIs(h, 'ev-sending', 'polling'), 8000, 'polling');
-  await sleep(500);
-  writeFileSync(h.file('ev-sending', 'status.json'), JSON.stringify({ event: 'ev-sending', state: 'sending', phase: 'gate' }));
+  // worker 启动时和第一轮轮询各写一次 polling,可能覆盖手写的 sending(CI 上出现过)。
+  // 不靠固定等待:反复写 sending,直到它在三个轮询间隔(间隔 0.05s)之后仍然是 sending
+  await until(async () => {
+    writeFileSync(h.file('ev-sending', 'status.json'), JSON.stringify({ event: 'ev-sending', state: 'sending', phase: 'gate' }));
+    await sleep(150);
+    return statusIs(h, 'ev-sending', 'sending');
+  }, 8000, 'sending 不再被 worker 覆盖');
   const s = h.cli(['status']);
   assert.equal(s.code, 0, s.out);
   assert.match(s.out, /^pending sending ev-sending/m);

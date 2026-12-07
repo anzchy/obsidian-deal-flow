@@ -46,12 +46,12 @@ function changedFiles(cwd, base, head) {
   for (let i = 0; i < parts.length && parts[i] !== '';) {
     const meta = parts[i++].replace(/^:/, '').split(' '); // srcMode dstMode srcBlob dstBlob status
     const status = meta[4][0];
-    const srcBlob = meta[2]; const dstBlob = meta[3];
+    const dstMode = meta[1]; const srcBlob = meta[2]; const dstBlob = meta[3];
     if (status === 'R' || status === 'C') {
       const oldPath = parts[i++]; const path = parts[i++];
-      files.push({ status, path, oldPath, srcBlob, dstBlob });
+      files.push({ status, path, oldPath, dstMode, srcBlob, dstBlob });
     } else {
-      files.push({ status, path: parts[i++], srcBlob, dstBlob });
+      files.push({ status, path: parts[i++], dstMode, srcBlob, dstBlob });
     }
   }
   return files;
@@ -69,10 +69,12 @@ export function classify(paths) {
   return 'ledger-only';
 }
 
-/** 能作为「升 Shipped 的证据」的记录:head 里的 .md 记录,其内容在 merge-base 的 docs/validation/ 里从没出现过。 */
+const REGULAR_FILE = new Set(['100644', '100755']); // 软链接 120000、子模块 160000 不算记录
+
+/** 能作为「升 Shipped 的证据」的记录:head 里的普通文件,其内容在 merge-base 的 docs/validation/ 里从没出现过。 */
 function newRecordFiles(cwd, mergeBase, files) {
   const zero = /^0+$/;
-  const candidates = files.filter((f) => isValidation(f.path) && f.status !== 'D' && !zero.test(f.dstBlob));
+  const candidates = files.filter((f) => isValidation(f.path) && f.status !== 'D' && !zero.test(f.dstBlob) && REGULAR_FILE.has(f.dstMode));
   if (candidates.length === 0) return [];
   const baseBlobs = new Set(
     git(cwd, ['ls-tree', '-r', '-z', mergeBase, '--', VALIDATION_DIR]).split('\0').filter(Boolean)
@@ -131,12 +133,19 @@ const isDelimiter = (l) => l.includes('|') && splitRow(l).every((c) => /^:?-+:?$
 // 去掉 Markdown 修饰(代码、粗体、斜体、删除线)与空白
 const clean = (cell) => cell.replace(/[`*_~]/g, '').trim();
 const ENUM_TABLE = ['状态', '含义']; // 账簿开头定义状态枚举的表,值就是状态词,但不是功能行
-const looksLikeStatus = (cell) => STATUSES.some((s) => clean(cell).toLowerCase() === s.toLowerCase());
+// 状态格只允许成对的修饰包住整个词:`x`、**x**、__x__、*x*、_x_、~~x~~(可嵌套);`Ship*ped` 这类不完整修饰不认
+const WRAP = /^(`|\*\*|__|~~|\*|_)(.+)\1$/;
+function unwrap(cell) {
+  let c = cell.trim();
+  for (let m = c.match(WRAP); m; m = c.match(WRAP)) c = m[2].trim();
+  return c;
+}
+const looksLikeStatus = (cell) => STATUSES.some((s) => unwrap(cell).toLowerCase() === s.toLowerCase()) || STATUSES.some((s) => clean(cell).toLowerCase() === s.toLowerCase());
 
 export function normalizeStatus(cell, where) {
-  const c = clean(cell);
+  const c = unwrap(cell);
   const hit = STATUSES.find((s) => s.toLowerCase() === c.toLowerCase());
-  if (!hit) throw new Error(`${where}的状态「${cell}」不是 ${STATUSES.join('/')} 之一(去掉 Markdown 修饰后必须正好是枚举值)`);
+  if (!hit) throw new Error(`${where}的状态「${cell}」不是 ${STATUSES.join('/')} 之一(只允许成对的修饰包住整个词,去掉后必须正好是枚举值)`);
   return hit;
 }
 
@@ -148,6 +157,10 @@ export function normalizeStatus(cell, where) {
  */
 export function parseLedger(text) {
   const lines = text.split('\n');
+  // 威胁模型:防的是实施者无意或偷懒绕过,不是恶意构造。不解析奇怪结构,看到就失败。
+  if (text.includes('<!--')) throw new Error('账簿里有 HTML 注释(<!--),不解析注释,请去掉');
+  const quoted = lines.findIndex((l) => /^\s*>/.test(l) && l.includes('|'));
+  if (quoted !== -1) throw new Error(`第 ${quoted + 1} 行是引用块里的表格行,不解析引用块,请去掉`);
   const status = new Map();
   const ids = new Set();
   let featureTables = 0;
@@ -162,6 +175,9 @@ export function parseLedger(text) {
     let j = i + 2;
     for (; j < lines.length && lines[j].trim() !== ''; j++) rows.push({ n: j + 1, cells: splitRow(lines[j]) });
     i = j - 1;
+    for (const name of ['ID', '状态']) {
+      if (header.filter((h) => h === name).length > 1) throw new Error(`第 ${i + 1} 行附近的表头里「${name}」出现了不止一次`);
+    }
     const idCol = header.indexOf('ID');
     const statusCol = header.indexOf('状态');
     const isEnumTable = header.length === ENUM_TABLE.length && header.every((h, k) => h === ENUM_TABLE[k]);
@@ -191,6 +207,9 @@ export function parseLedger(text) {
   if (featureTables === 0) throw new Error('没有找到任何带「ID」与「状态」列的功能表');
   return { status, ids };
 }
+
+/** 原文里不区分大小写的整词 Shipped 出现次数(兜底用,不看结构)。 */
+export const shippedCount = (text) => (text === null ? 0 : (text.match(/\bshipped\b/gi) || []).length);
 
 function ledgerAt(cwd, ref) {
   // 只有「该提交里确实没有这个文件」才算没有账簿;其它 git 错误直接抛出(fail-closed)
@@ -280,7 +299,17 @@ function ledgerViolations(cwd, mergeBase, head, category, files) {
     return [{ rule: 'ledger-unparseable', file: LEDGER,
       message: `无法解析账簿 ${LEDGER}:${e.message}。为了不放过状态升级,检查按失败处理。` }];
   }
-  if (promoted.length === 0) return [];
+  if (promoted.length === 0) {
+    // 兜底:解析器没看到升级,但原文里 Shipped 字样变多了 → 有解析器没认出的 Shipped
+    const before = shippedCount(ledgerAt(cwd, mergeBase));
+    const after = shippedCount(ledgerAt(cwd, head));
+    if (category !== 'validation-record' && after > before) {
+      return [{ rule: 'ledger-shipped-count', file: LEDGER,
+        message: `账簿里新增了 Shipped 字样(${before} → ${after} 处),但解析器没认出是状态升级。` +
+          '若是状态升级,走验证记录 PR;若只是说明文字,改写措辞(不用 Shipped 这个词),或请用户加 rules-exempt 并在 PR 描述写明原因。' }];
+    }
+    return [];
+  }
   const evidence = newRecordFiles(cwd, mergeBase, files);
   if (category === 'validation-record' && evidence.length > 0) return [];
   return [{ rule: 'shipped-outside-validation', file: LEDGER,
