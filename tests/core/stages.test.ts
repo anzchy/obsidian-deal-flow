@@ -170,7 +170,7 @@ describe('WEEK-05: a decision can carry a stage change', () => {
     expect(ev).toMatchObject({ type: '决策', engagement_id: 'eng-a', stage_from: '初聊', stage_to: '深入' });
     expect(isLockedEvent(ev)).toBe(true);
     const engEdit = r.edits.find(e => e.path === '跟进/eng-a.md')!;
-    expect(engEdit.guards).toEqual([{ key: 'stage', equals: '初聊' }, { key: 'outcome', equals: null }]);
+    expect(stageOnly(engEdit.guards)).toEqual([{ key: 'stage', equals: '初聊' }, { key: 'outcome', equals: null }]);
     expect(parseFrontmatter(applyNoteEdit(v.get('跟进/eng-a.md')!, engEdit)).data).toMatchObject({ stage: '深入', outcome: null });
     expect(stageOnly(r.edits.find(e => e.path === '项目/示例项目甲.md')!.patches)).toEqual([{ key: 'engagement_summary', value: ['主基金 · 深入'] }]);
     expect(r.edits.find(e => e.path === '项目/示例项目甲.md')!.patches).toContainEqual({ key: 'last_activity', value: '2026-12-03' }); // 决策是一次实际动静
@@ -189,8 +189,10 @@ describe('WEEK-05: a decision can carry a stage change', () => {
     const r = buildSave(vault(eng('eng-a', 'd-1')), { ...base, rows: [row({ type: '进展' })] }, rng('11111111'));
     const ev = parseFrontmatter(r.writes.find(w => w.path.startsWith('事件/'))!.content).data;
     expect(Object.keys(ev)).toEqual(['event_id', 'deal_id', 'engagement_id', 'type', 'week', 'day', 'author', 'source']);
-    expect(r.edits.flatMap(e => stageOnly(e.patches))).toEqual([]); // 只有派生属性(最近一次等),没有阶段改动
-    expect(r.edits.every(e => e.guards.length === 0)).toBe(true);
+    // 只有派生属性(最近一次等;夹具里项目摘要是空的,也一并按跟进修好),没有阶段改动
+    expect(r.edits.flatMap(e => stageOnly(e.patches)).map(p => p.key)).toEqual(['engagement_summary']);
+    expect(r.edits.flatMap(e => e.patches.map(p => p.key))).not.toContain('stage');
+    expect(r.edits.flatMap(e => stageOnly(e.guards)).map(g => g.key)).toEqual(['engagement_summary']); // 只守卫派生属性自己的旧值
     expect(r.plan).not.toHaveProperty('changes');
   });
   it('rejects a skip, a regress without reason, a drop without reason — each naming its row', () => {

@@ -48,14 +48,14 @@ views:
       - note.engagement_summary
 `;
 
-// 第 2 版(#12):并行状态(没有跟进显示「未接触」)、最近一次、超期。
+// 第 2 版(#12):并行状态(没有跟进显示「未接触」)、最近一次、超期。第 2 版还没有发布过(#12 合并前),审计 M6 的加固直接改在第 2 版里,不再递增。
 // 「最近一次」「stale_from」「stale_next」是插件按事件写的派生属性(src/core/activity.ts);超期依赖今天,所以只在视图里用 today() 比较,不存成属性。
 const PROJECT_BASE_BODY_V2 = `filters:
   and:
     - file.hasTag("deal")
 formulas:
   parallel_status: 'if(note.engagement_summary.isEmpty(), "未接触", note.engagement_summary)'
-  stale: 'if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), "超期:" + note.stale_next, ""))'
+  stale: 'if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), if(note.stale_next.isEmpty(), "超期", "超期:" + note.stale_next), ""))'
 properties:
   formula.parallel_status:
     displayName: 并行状态
@@ -121,6 +121,7 @@ views:
 const BOARD_BASE_BODY = `filters:
   and:
     - file.inFolder("${FOLDERS.engagements}")
+    - '!note.engagement_id.isEmpty()'
     - 'note.outcome.isEmpty()'
 formulas:
   stage_column: 'if(note.stage == "线索", "1 线索", if(note.stage == "初聊", "2 初聊", if(note.stage == "深入", "3 深入", if(note.stage == "立项", "4 立项", if(note.stage == "尽调", "5 尽调", if(note.stage == "投决", "6 投决", "? 阶段无法识别"))))))'
@@ -151,6 +152,7 @@ views:
 const STALE_BASE_BODY = `filters:
   and:
     - file.inFolder("${FOLDERS.engagements}")
+    - '!note.engagement_id.isEmpty()'
     - 'note.outcome.isEmpty()'
     - '!note.stale_from.isEmpty()'
     - 'date(note.stale_from) <= today()'
@@ -453,4 +455,22 @@ export function ensureBaseFiles(vault: VaultFiles): Write[] {
     if (!vault.has(spec.path)) out.push({ path: spec.path, content: spec.content });
   }
   return out;
+}
+
+/**
+ * 打开插件的看板或超期视图之前的检查(审计 M2):用户 vault 里同名的文件不一定还是插件的受管模板。
+ * - 有视图按属性直接分组(不是 formula.*):在看板里拖动卡片会直接改写该属性,绕过阶段校验——最要紧的提示;
+ * - 内容不是任何一版插件模板(手工改过,或被 Bases 编辑器重写过):筛选口径可能与插件不同。
+ * 返回要提示的话;是受管模板时返回 null。只读,不改文件。
+ */
+export function managedBaseWarning(spec: BaseSpec, content: string, recorded: RecordedVersions = {}): string | null {
+  const grouped = [...content.matchAll(/groupBy:\s*\n\s+property:\s*(\S+)/g)].map(m => m[1]!);
+  const byProperty = grouped.filter(p => !p.startsWith('formula.'));
+  if (byProperty.length > 0) {
+    return `「${spec.label}」不是插件的受管版本:它按属性「${byProperty.join('、')}」直接分组,在看板里拖动卡片会直接改写这个属性(阶段不经校验就变了)。请不要拖动卡片;要恢复插件的版本,可以把这个文件改名备份后重启 Obsidian,插件会重新生成。`;
+  }
+  const v = effectiveBaseVersion(spec, content, recorded);
+  if (v > 0 && v <= spec.version && !isBaseModified(spec, content, v)) return null;
+  if (v === 0 && !isBaseModified(spec, content, 0) && (spec.historical[0] ?? []).length > 0) return null;
+  return `「${spec.label}」不是插件的受管版本(手工改过,或被 Obsidian 的 Bases 编辑器重写过),显示的内容和筛选口径可能与插件不同${spec.path.endsWith('看板.base') ? ',拖拽也可能改变阶段' : ''}。要恢复插件的版本,可以把这个文件改名备份后重启 Obsidian,插件会重新生成。`;
 }

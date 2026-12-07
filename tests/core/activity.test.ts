@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  STALE_DAYS, activityEdits, dealStatuses, deriveActivity, isStale, staleEngagements,
+  STALE_DAYS, activityEdits, activityPlan, dealStatuses, deriveActivity, derivedFields, describeActivityProblems, isStale, staleEngagements,
 } from '../../src/core/activity';
 import { applyNoteEdit } from '../../src/core/stages';
 import { parseFrontmatter } from '../../src/core/frontmatter';
@@ -216,5 +216,131 @@ describe('derived properties written to notes (rebuildable from events)', () => 
     const v = vaultOf(deal('d-1', '示例项目甲'), [p, mixed], ev('d-1', 'eng-a', '进展', '2026-10-01'));
     const r = activityEdits(v);
     expect(r.map(e => e.path)).toEqual(['项目/示例项目甲.md']);
+  });
+});
+
+describe('never silently overwrites the user\'s own properties (audit F3)', () => {
+  const D = '项目/示例项目甲.md';
+  const ENG = '跟进/eng-a.md';
+  /** 剔除被改动的那几个键的行之后,前后两份原文必须逐字节相同 */
+  const without = (text: string, keys: readonly string[]) =>
+    text.split(/(?<=\n)/).filter(l => !keys.some(k => new RegExp(`^${k}:`).test(l.replace(/^﻿/, '')))).join('');
+  const run = (dealNote: string, engNote?: string) => {
+    const v = vaultOf([D, dealNote], [ENG, engNote ?? eng('eng-a', 'd-1')[1]], ev('d-1', 'eng-a', '进展', '2026-10-01'));
+    const plan = activityPlan(v);
+    const out = new Map(v);
+    for (const e of plan.edits) out.set(e.path, applyNoteEdit(out.get(e.path)!, e));
+    return { plan, before: v, out };
+  };
+  const patchedKeys = (plan: ReturnType<typeof activityPlan>, path: string) => plan.edits.find(e => e.path === path)?.patches.map(p => p.key) ?? [];
+
+  it('a user value that is not in the plugin format is skipped and reported, not overwritten', () => {
+    const note = '---\ndeal_id: d-1\nname: 示例项目甲\ntags: [deal]\nengagement_summary: [主基金 · 尽调]\nlast_activity: 上周和创始人吃饭\nstale_next: 我的备注\n---\n# 示例项目甲\n';
+    const { plan, before, out } = run(note);
+    expect(out.get(D)).toContain('last_activity: 上周和创始人吃饭\n');
+    expect(out.get(D)).toContain('stale_next: 我的备注\n');
+    expect(plan.conflicts.map(c => `${c.path}:${c.key}`).sort()).toEqual([`${D}:last_activity`, `${D}:stale_next`]);
+    expect(without(out.get(D)!, patchedKeys(plan, D))).toBe(without(before.get(D)!, patchedKeys(plan, D)));
+    expect(describeActivityProblems(plan).join('\n')).toMatch(/2 个属性.*last_activity/);
+  });
+
+  it('a multi-line block value (`last_activity: |`) is the user\'s and stays byte for byte', () => {
+    const note = '---\ndeal_id: d-1\nname: 示例项目甲\ntags: [deal]\nengagement_summary: [主基金 · 尽调]\nlast_activity: |\n  多行的\n  用户内容\n---\n正文\n';
+    const { plan, before, out } = run(note);
+    expect(out.get(D)).toContain('last_activity: |\n  多行的\n  用户内容\n');
+    expect(plan.conflicts.some(c => c.key === 'last_activity')).toBe(true);
+    expect(without(out.get(D)!, patchedKeys(plan, D))).toBe(without(before.get(D)!, patchedKeys(plan, D)));
+  });
+
+  it('`key : value` (space before the colon) is refused instead of appending a duplicate key', () => {
+    const [p, c] = eng('eng-a', 'd-1');
+    const spaced = c.replace('---\n跟进', 'deal : 我的项目\n---\n跟进');
+    const { plan, out } = run(deal('d-1', '示例项目甲')[1], spaced);
+    expect(plan.conflicts).toContainEqual(expect.objectContaining({ path: p, key: 'deal' }));
+    expect(out.get(p)!.match(/^deal\s*:/gm)).toHaveLength(1);
+    expect(out.get(p)).toContain('deal : 我的项目\n');
+  });
+
+  it('a duplicated key is refused (no third copy, neither copy changed)', () => {
+    const note = '---\ndeal_id: d-1\nname: 示例项目甲\ntags: [deal]\nengagement_summary: [主基金 · 尽调]\nlast_activity: 2026-01-01\nlast_activity: 2026-02-02\n---\n';
+    const { plan, out } = run(note);
+    expect(plan.conflicts).toContainEqual(expect.objectContaining({ path: D, key: 'last_activity' }));
+    expect(out.get(D)!.match(/^last_activity:/gm)).toHaveLength(2);
+    expect(out.get(D)).toContain('last_activity: 2026-01-01\nlast_activity: 2026-02-02\n');
+  });
+
+  it('an old plugin-written value is replaced in place; everything else byte for byte (BOM, CRLF, nested YAML, comments, no final newline)', () => {
+    const lines = ['﻿---', 'deal_id: d-1', 'name: 示例项目甲', 'tags: [deal]', '# 用户的注释', 'engagement_summary:', '  - 主基金 · 尽调',
+      'meta:', '  owner: 作者甲', '  nested:', '    - a', 'last_activity: 2026-01-01', 'stale_from: 2026-02-01', 'extra: "a: b"', '---', '# 示例项目甲', '正文最后一行没有换行'];
+    const note = lines.join('\r\n');
+    const { plan, before, out } = run(note);
+    const after = out.get(D)!;
+    expect(after.startsWith('﻿---\r\n')).toBe(true);
+    expect(after.includes('\n') && !/(^|[^\r])\n/.test(after)).toBe(true); // 仍是统一的 CRLF
+    expect(after.endsWith('正文最后一行没有换行')).toBe(true);
+    expect(parseFrontmatter(after).data).toMatchObject({ last_activity: '2026-10-01', stale_from: '2026-11-01' });
+    const keys = patchedKeys(plan, D);
+    expect(keys).toEqual(expect.arrayContaining(['last_activity', 'stale_from']));
+    const strip = (t: string) => t.split('\r\n').filter(l => !keys.some(k => l.replace(/^﻿/, '').startsWith(`${k}:`))).join('\r\n');
+    expect(strip(after)).toBe(strip(before.get(D)!));
+    expect(plan.conflicts).toEqual([]);
+  });
+
+  it('each patched key is guarded with the value seen when planning', () => {
+    const { plan } = run(deal('d-1', '示例项目甲')[1]);
+    const e = plan.edits.find(x => x.path === D)!;
+    expect(e.guards.map(g => g.key).sort()).toEqual(e.patches.map(p => p.key).sort());
+  });
+});
+
+describe('attribution must match the project (audit M5)', () => {
+  it('an event whose deal_id is another project does not reset that engagement, and is reported', () => {
+    const v = vaultOf(deal('d-1', '示例项目甲'), deal('d-2', '示例项目乙'), eng('eng-a', 'd-1', { started: '2026-06-01' }),
+      ev('d-2', 'eng-a', '进展', '2026-12-06'));
+    const a = deriveActivity(v);
+    expect(a.engagements.get('eng-a')!.lastActivity).toBeNull();
+    expect(a.deals.get('d-2')!.lastActivity).toBe('2026-12-06'); // 仍算它自己项目的
+    expect(a.conflicts).toEqual([expect.objectContaining({ engagementId: 'eng-a', eventDealId: 'd-2' })]);
+    expect(activityPlan(v).attribution).toHaveLength(1);
+  });
+
+  it('two notes sharing one engagement_id (sync conflict copy) each keep their own values', () => {
+    const v = vaultOf(deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', { started: '2026-06-01' }),
+      ['跟进/eng-a (冲突副本).md', eng('eng-a', 'd-1', { stage: null, outcome: '放弃', started: '2026-06-01', extra: 'drop_reason: 虚构\n' })[1]],
+      ev('d-1', 'eng-a', '进展', '2026-10-01'));
+    const f = derivedFields(v);
+    expect(f.get('跟进/eng-a.md')).toMatchObject({ stale_from: '2026-11-01' });
+    expect(f.get('跟进/eng-a (冲突副本).md')).toMatchObject({ stale_from: null });
+  });
+});
+
+describe('the project link survives Obsidian rewriting it (audit M8)', () => {
+  it('[[项目/甲]], [[甲]] and [[项目/甲.md|甲]] all count as the same link: nothing to write', () => {
+    for (const link of ['[[示例项目甲]]', '[[项目/示例项目甲]]', '[[项目/示例项目甲.md|甲]]']) {
+      const v = vaultOf(deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', { extra: `deal: "${link}"\nstale_from: 2026-10-02\n` }));
+      expect(activityPlan(v).edits.filter(e => e.path === '跟进/eng-a.md')).toEqual([]);
+    }
+  });
+  it('a link to another note is rewritten (it is plugin-shaped)', () => {
+    const v = vaultOf(deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', { extra: 'deal: "[[项目/旧名]]"\n' }));
+    expect(activityPlan(v).edits.find(e => e.path === '跟进/eng-a.md')!.patches).toContainEqual({ key: 'deal', value: '[[项目/示例项目甲]]' });
+  });
+});
+
+describe('project summary is part of the rebuild (audit M4)', () => {
+  it('a stage changed outside the plugin: the summary is rebuilt from the engagements', () => {
+    const v = vaultOf(deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', { stage: '立项' }));
+    expect(activityPlan(v).edits.find(e => e.path === '项目/示例项目甲.md')!.patches).toContainEqual({ key: 'engagement_summary', value: ['主基金 · 立项'] });
+  });
+  it('a project without engagements keeps an empty summary (nothing to write)', () => {
+    expect(activityPlan(vaultOf(deal('d-1', '示例项目甲'))).edits).toEqual([]);
+  });
+});
+
+describe('non-leap February boundary', () => {
+  it('2027-01-30: 30 days later (2027-03-01) is not stale, 31 days later (2027-03-02) is', () => {
+    const v = vaultOf(deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', { started: '2026-01-01' }), ev('d-1', 'eng-a', '进展', '2027-01-30'));
+    expect(staleEngagements(v, '2027-03-01')).toEqual([]);
+    expect(staleEngagements(v, '2027-03-02').map(s => s.engagement.id)).toEqual(['eng-a']);
   });
 });

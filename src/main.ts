@@ -4,7 +4,7 @@ import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
 import { BASE_SPECS, BOARD_BASE_PATH, STALE_BASE_PATH, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
-import { loadSavedReport, openBase, readManagedBases, rebuildActivity, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
+import { describeRebuild, loadSavedReport, openBase, readManagedBases, rebuildActivity, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
 import { StageChangeModal } from './shell/StageChangeModal';
 import { BaselineModal } from './shell/BaselineModal';
 import { baselineCandidates, findStageViolations, type StageViolation } from './core/stages';
@@ -102,8 +102,9 @@ export default class DealFlowPlugin extends Plugin {
         const activePath = this.app.workspace.getActiveFile()?.path;
         const preselect = deals.find(d => d.path === activePath)?.id ?? null;
         new NewEngagementModal(this.app, deals, parseFunds(files), preselect, async (dealId, fund) => {
-          const { engagement } = await createEngagementAndOpen(this.app, { dealId, fund });
+          const { engagement, warnings } = await createEngagementAndOpen(this.app, { dealId, fund });
           new Notice(`已为「${dealLabels(deals)[dealId] ?? dealId}」新建跟进:${engagement.fund} · ${engagement.stage ?? '线索'}`);
+          for (const w of warnings) new Notice(w, 15000);
         }, listEngagements(files)).open();
       }),
     });
@@ -185,7 +186,7 @@ export default class DealFlowPlugin extends Plugin {
       id: 'check-stages',
       name: '检查跟进数据',
       callback: () => reportErrors(async () => {
-        const v = findStageViolations(await readVaultFiles(this.app, true));
+        const v = findStageViolations(await readStageFiles(this.app));
         new Notice(v.length === 0 ? '跟进数据一致:每条跟进的阶段与结局都能由决策事件解释。' : describeViolations(v, 8), v.length === 0 ? 5000 : 15000);
       }),
     });
@@ -198,12 +199,18 @@ export default class DealFlowPlugin extends Plugin {
           // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开。
           const n = await acceptStageBaseline(this.app, shown);
           new Notice(`已把 ${n} 条跟进的当前状态记作起点。`);
+          // 起点确认的就是手工改过的现状:项目的并行摘要可能还是旧的,按跟进重建一次(审计 M4)。不产生事件,所以不重置任何计时。
+          try { const msg = describeRebuild(await rebuildActivity(this.app)); if (msg !== null) new Notice(msg, 10000); }
+          catch (e) { new Notice(`起点已记录,但没能同步项目的并行状态:${e instanceof Error ? e.message : String(e)}。可用命令「重建「最近一次」与超期」重试。`, 15000); }
         }).open();
       }),
     });
     this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openLedger(this.app)) });
-    this.addCommand({ id: 'open-board', name: '打开跟进看板', callback: () => reportErrors(() => openBase(this.app, BOARD_BASE_PATH)) });
-    this.addCommand({ id: 'open-stale', name: '打开超期未动', callback: () => reportErrors(() => openBase(this.app, STALE_BASE_PATH)) });
+    // 打开前检查同名文件是否仍是插件的受管模板,不是就先提示(审计 M2)
+    const openManaged = async (path: string): Promise<void> =>
+      openBase(this.app, path, msg => new Notice(msg, 15000), readRecordedBaseVersions(await this.loadData()));
+    this.addCommand({ id: 'open-board', name: '打开跟进看板', callback: () => reportErrors(() => openManaged(BOARD_BASE_PATH)) });
+    this.addCommand({ id: 'open-stale', name: '打开超期未动', callback: () => reportErrors(() => openManaged(STALE_BASE_PATH)) });
     this.addCommand({
       id: 'rebuild-activity',
       name: '重建「最近一次」与超期',
@@ -220,7 +227,7 @@ export default class DealFlowPlugin extends Plugin {
         await ensureScaffold(this.app);
         // 阶段只能经校验动作变化;但用户仍可能在 Obsidian 里直接改属性。启动时核对一次,对不上就说清楚(不自动改回)。检查失败不阻塞启动。
         try {
-          const bad = findStageViolations(await readVaultFiles(this.app, true));
+          const bad = findStageViolations(await readStageFiles(this.app));
           if (bad.length > 0) new Notice(describeViolations(bad, 3), 15000);
         } catch { /* 只是提示 */ }
         // 「最近一次」与超期起算日是按事件算出的派生属性:插件自己的保存会一并更新;插件之外的改动(删了事件笔记、同步带来的事件)
@@ -271,12 +278,4 @@ function describeViolations(v: readonly StageViolation[], max: number): string {
   const more = v.length > max ? [`……还有 ${v.length - max} 条`] : [];
   const tail = v.some(x => x.baselinable) ? '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。其中事件历史解释不了现状的,如果现状本来就对(比如以前手工改过),可以用「把跟进的当前状态记作起点」确认;数据本身有问题的要先改正。' : '阶段、回退和结局请用「更改跟进阶段」或周报里的决策来改。';
   return [`有 ${v.length} 条跟进的阶段与记录对不上(可能是在 Obsidian 里直接改了属性):`, ...lines, ...more, tail].join('\n');
-}
-
-/** 重建结果的一句话;没有改动、也没有跳过时返回 null(启动时不打扰)。 */
-function describeRebuild(r: { updated: number; skipped: string[] }): string | null {
-  const parts: string[] = [];
-  if (r.updated > 0) parts.push(`已按事件更新 ${r.updated} 篇笔记的「最近一次」与超期起算日。`);
-  if (r.skipped.length > 0) parts.push(`有 ${r.skipped.length} 篇笔记无法安全修改(例如混用了两种换行),没有更新:${r.skipped.slice(0, 3).join('、')}${r.skipped.length > 3 ? ' 等' : ''}。`);
-  return parts.length > 0 ? parts.join('\n') : null;
 }

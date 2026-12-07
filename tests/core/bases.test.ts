@@ -3,6 +3,7 @@ import {
   BASE_SPECS,
   BOARD_BASE_PATH,
   STALE_BASE_PATH,
+  managedBaseWarning,
   ENGAGEMENT_BASE_PATH,
   EVENT_BASE_PATH,
   PROJECT_BASE_PATH,
@@ -287,7 +288,11 @@ describe('跟进看板与超期未动的视图模板(VIEW-03、VIEW-04,#12)', ()
     const board = content(BOARD_BASE_PATH);
     expect(board).toContain('type: kanban');
     expect(board).toMatch(/groupBy:\n\s+property: formula\.stage_column/);
-    for (const spec of BASE_SPECS) expect(spec.content).not.toMatch(/groupBy:\n\s+property: (note\.)?[a-z_]+\s*\n/); // 任何视图都不按属性直接分组
+    // 任何视图的 groupBy 都只按公式分组:所有 groupBy 下的 property 都以 formula. 开头
+    for (const spec of BASE_SPECS) {
+      const lines = spec.content.split('\n');
+      lines.forEach((l, i) => { if (/^\s*groupBy:\s*$/.test(l)) expect(lines[i + 1]).toMatch(/^\s+property: formula\./); });
+    }
   });
 
   it('the board shows only engagements without an outcome, with columns in stage order', () => {
@@ -325,5 +330,31 @@ describe('跟进看板与超期未动的视图模板(VIEW-03、VIEW-04,#12)', ()
     expect(proj).toContain('"未接触"');
     expect(proj).toContain('- note.last_activity');
     expect(proj).toContain('note.stale_next');
+  });
+});
+
+describe('template hardening (audit M6) and the managed-view check (audit M2)', () => {
+  const spec = (path: string) => BASE_SPECS.find(s => s.path === path)!;
+
+  it('board and stale views only take notes that are engagements (engagement_id present)', () => {
+    for (const path of [BOARD_BASE_PATH, STALE_BASE_PATH]) expect(spec(path).content).toContain("'!note.engagement_id.isEmpty()'");
+  });
+
+  it('the project 超期 column falls back to plain 「超期」 when stale_next is empty', () => {
+    expect(spec(PROJECT_BASE_PATH).content).toContain('if(note.stale_next.isEmpty(), "超期", "超期:" + note.stale_next)');
+  });
+
+  it('the managed templates themselves raise no warning', () => {
+    for (const path of [BOARD_BASE_PATH, STALE_BASE_PATH]) expect(managedBaseWarning(spec(path), spec(path).content)).toBeNull();
+  });
+
+  it('a board the user grouped by the stage property is flagged: dragging would rewrite stage', () => {
+    const userBoard = 'filters:\n  and:\n    - file.inFolder("跟进")\nviews:\n  - type: kanban\n    name: 我的看板\n    groupBy:\n      property: note.stage\n      direction: ASC\n';
+    expect(managedBaseWarning(spec(BOARD_BASE_PATH), userBoard)).toMatch(/note\.stage.*拖动卡片会直接改写/);
+    expect(managedBaseWarning(spec(BOARD_BASE_PATH), userBoard.replace('note.stage', 'stage'))).toMatch(/拖动卡片会直接改写/);
+  });
+
+  it('a hand-edited stale view is flagged as not managed', () => {
+    expect(managedBaseWarning(spec(STALE_BASE_PATH), spec(STALE_BASE_PATH).content + '      - note.extra\n')).toMatch(/不是插件的受管版本/);
   });
 });

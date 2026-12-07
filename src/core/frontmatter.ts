@@ -199,3 +199,29 @@ export function setNoteBody(content: string, rawBody: string): string {
   }
   return crlf ? out.replace(/\n/g, '\r\n') : out;
 }
+
+/**
+ * 一个顶层属性在笔记里能不能被 setFrontmatterKey 安全地替换:
+ * - 'absent':没有这个键(会追加在 frontmatter 末尾;没有 frontmatter 时新建一块);
+ * - 'ok':恰有一行是这个键,且替换器能定位到它;
+ * - 'unsafe':出现多次(重复键)、写法替换器定位不到(如 `key : 值`,冒号前有空格)、frontmatter 没闭合、混用两种换行——
+ *   这时替换会追加出重复键或改坏正文,调用方必须拒绝写入并报告。
+ */
+export function frontmatterKeyState(content: string, key: string): 'absent' | 'ok' | 'unsafe' {
+  if (content.includes('\r\n') && /(^|[^\r])\n/.test(content)) return 'unsafe';
+  const text = content.replace(/\r\n/g, '\n');
+  const f = locate(text);
+  if (!f) {
+    const body = text.startsWith(BOM) ? text.slice(BOM.length) : text;
+    return /^---[ \t]*(\n|$)/.test(body) ? 'unsafe' : 'absent';
+  }
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const setterRe = new RegExp(`^(?:${esc}|"${esc}"|'${esc}'):(\\s|$)`);
+  const hits = (f.block === '' ? [] : f.block.split('\n')).filter(line => {
+    const m = /^("[^"]*"|'[^']*'|[^\s:#-][^:]*):(?:\s+(.*)|\s*)$/.exec(line);
+    return m !== null && unquoteKey((m[1] ?? '').trim()) === key;
+  });
+  if (hits.length === 0) return 'absent';
+  if (hits.length > 1) return 'unsafe';
+  return setterRe.test(hits[0]!) ? 'ok' : 'unsafe';
+}

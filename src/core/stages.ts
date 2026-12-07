@@ -154,7 +154,11 @@ export interface NoteEdit {
   onWrite?: (phase: 'start' | 'end') => void;
 }
 
-const normValue = (v: unknown): unknown => (typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null)); // 空串、空白与 null 视为同一个「空」,与 listEngagements 一致
+// 空串、空白与 null 视为同一个「空」,与 listEngagements 一致;列表按内容比较(空列表也算「空」),供派生属性(并行摘要)的守卫用
+const normValue = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.length === 0 ? null : `\u0000list:${JSON.stringify(v)}`;
+  return typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null);
+};
 const sameValue = (a: unknown, b: Value): boolean => normValue(a) === normValue(b);
 
 /** 应用一次笔记修改:先核对 guards,再逐个改属性。guards 不成立时抛错(消息可直接给用户看)。 */

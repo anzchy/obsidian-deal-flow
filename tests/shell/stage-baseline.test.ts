@@ -1000,6 +1000,20 @@ describe('the command and the notices', () => {
     expect(again.cmd('accept-baseline')).toBeDefined();
   });
 
+  it('accepting syncs the project summary to the accepted state, without resetting any clock (audit M4)', async () => {
+    const { fake, cmd } = await boot(legacy());
+    // 启动之后又有人在 Obsidian 里把阶段改了:项目摘要过时
+    fake.store.set('跟进/eng-a.md', fake.store.get('跟进/eng-a.md')!.replace('stage: 尽调', 'stage: 投决'));
+    const clockBefore = parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data.stale_from;
+    await cmd('accept-baseline').callback!();
+    const root = (Modal.instances.at(-1) as unknown as { contentEl: FakeEl }).contentEl;
+    const pick = root.find('select', 'baseline-choice')!; pick.value = 'eng-a|跟进/eng-a.md'; pick.fire('change');
+    root.find('button', 'submit')!.fire('click'); await tick(); await tick(); await tick();
+    expect(parseFrontmatter(fake.store.get('项目/示例项目甲.md')!).data.engagement_summary).toEqual(['主基金 · 投决']);
+    expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data.stale_from).toBe(clockBefore);
+    expect(parseFrontmatter(fake.store.get('跟进/eng-a.md')!).data.last_activity ?? null).toBeNull();
+  });
+
   it('with nothing to accept the dialog says so instead of listing anything', async () => {
     const { cmd } = await boot(Object.fromEntries([deal('d-1', '示例项目甲')]));
     await cmd('accept-baseline').callback!();

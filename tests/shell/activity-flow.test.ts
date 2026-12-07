@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import DealFlowPlugin from '../../src/main';
 import { Notice, type Command } from '../mocks/obsidian';
 import { makeFakeApp } from '../fakes/fake-app';
-import { createDealAndOpen, createEngagementAndOpen, ensureScaffold, rebuildActivity, saveReport, saveStageDecision } from '../../src/shell/actions';
+import { createDealAndOpen, createEngagementAndOpen, describeRebuild, ensureScaffold, loadSavedReport, rebuildActivity, saveReport, saveStageDecision } from '../../src/shell/actions';
 import { JOURNAL_PATH } from '../../src/shell/journal';
 import { parseFrontmatter } from '../../src/core/frontmatter';
 import { staleEngagements } from '../../src/core/activity';
@@ -15,6 +15,7 @@ const fm = (fake: Fake, path: string) => parseFrontmatter(fake.store.get(path)!)
 const seed = async () => {
   const fake = makeFakeApp();
   await ensureScaffold(fake.app as never);
+  fake.store.set('设置/基金.md', '---\nfunds: [主基金, 专项基金]\n---\n');
   const deal = await createDealAndOpen(fake.app as never, { name: '示例项目甲' }, () => 'a1b2c3d4');
   const { engagement: eng } = await createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '主基金' }, () => '11111111', '2026-09-01');
   return { fake, deal, eng };
@@ -89,11 +90,11 @@ describe('rebuild after events change outside the plugin (VIEW-06「删除事件
     const late = [...fake.store.keys()].find(k => k.startsWith('事件/') && fm(fake, k).day === '2026-12-04')!;
     fake.store.delete(late);
     const r = await rebuildActivity(fake.app as never);
-    expect(r).toEqual({ updated: 2, skipped: [] });
+    expect(r).toEqual({ updated: 2, skipped: [], conflicts: [], attribution: [] });
     expect(fm(fake, eng.path)).toMatchObject({ last_activity: '2026-12-01', stale_from: '2027-01-01' });
     expect(fm(fake, deal.path).last_activity).toBe('2026-12-01');
     expect(fake.store.has(JOURNAL_PATH)).toBe(false);
-    expect(await rebuildActivity(fake.app as never)).toEqual({ updated: 0, skipped: [] }); // 再跑一次没有要写的
+    expect(await rebuildActivity(fake.app as never)).toMatchObject({ updated: 0 }); // 再跑一次没有要写的
   });
 
   it('every event deleted: 最近一次 is cleared and the clock falls back to the start date', async () => {
@@ -161,5 +162,215 @@ describe('plugin wiring', () => {
     await cmd('open-stale').callback!();
     await new Promise(r => setTimeout(r, 15));
     expect(fake.opened).toEqual(expect.arrayContaining([BOARD_BASE_PATH, STALE_BASE_PATH]));
+  });
+});
+
+describe('new engagement on a project that already has events (audit F1)', () => {
+  it('keeps the project 最近一次 and the first engagement clock; the new one starts at its start date', async () => {
+    const { fake, deal, eng } = await seed();
+    await saveReport(fake.app as never, week('作者甲', '2026-11-30', [
+      row(deal.id, '进展', '2026-12-02'),
+      row(deal.id, '决策', '2026-12-03', { engagementId: 'project-only' }),
+    ]), rng());
+    const firstBefore = fake.store.get(eng.path)!;
+    const { engagement: second } = await createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '专项基金' }, () => '22222222', '2026-12-05');
+    expect(fm(fake, deal.path)).toMatchObject({ last_activity: '2026-12-03', stale_from: '2027-01-02', stale_next: '主基金 · 线索' });
+    expect(fm(fake, deal.path).engagement_summary).toEqual(['主基金 · 线索', '专项基金 · 线索']);
+    expect(fake.store.get(eng.path)).toBe(firstBefore); // 原跟进一个字节都不动
+    expect(fm(fake, second.path)).toMatchObject({ deal: '[[项目/示例项目甲]]', stale_from: '2027-01-05' });
+  });
+});
+
+describe('new engagement writes the project note once, all or nothing (audit F2)', () => {
+  it('all project-note keys go in a single write', async () => {
+    const { fake } = await seed();
+    const fresh = await createDealAndOpen(fake.app as never, { name: '示例项目乙' }, () => 'b2c3d4e5');
+    let writes = 0;
+    fake.failOn.process = p => { if (p === fresh.path) writes++; return undefined; };
+    await createEngagementAndOpen(fake.app as never, { dealId: fresh.id, fund: '专项基金' }, () => '22222222', '2026-12-05');
+    // 摘要、超期起算日、最早超期的那条:三个键,一次写入
+    expect(fm(fake, fresh.path)).toMatchObject({ engagement_summary: ['专项基金 · 线索'], stale_from: '2027-01-05', stale_next: '专项基金 · 线索' });
+    expect(writes).toBe(1);
+  });
+
+  it('when the project-note write fails, the new engagement is removed and the project note is byte-for-byte unchanged', async () => {
+    const { fake, deal } = await seed();
+    const before = new Map(fake.store);
+    fake.failOn.process = p => (p === deal.path ? new Error('磁盘写入失败(虚构)') : undefined);
+    await expect(createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '专项基金' }, () => '22222222', '2026-12-05')).rejects.toThrow('磁盘写入失败');
+    expect(new Map(fake.store)).toEqual(before);
+  });
+});
+
+describe('derived values are protected while writing (audit M1)', () => {
+  it('an event added elsewhere during a weekly save cancels it and rolls back; nothing half-written', async () => {
+    const { fake, deal, eng } = await seed();
+    const before = new Map(fake.store);
+    // 写到跟进笔记的那一刻,同步塞进一条新的进展(虚构):派生值依据的快照已经过时
+    fake.failOn.process = p => {
+      if (p === eng.path && !fake.store.has('事件/ev-sync.md')) {
+        // 不发 vault 事件:监听器看不到,只能靠提交前按磁盘重算派生值发现
+        fake.store.set('事件/ev-sync.md', `---\nevent_id: ev-sync\ndeal_id: ${deal.id}\nengagement_id: ${eng.id}\ntype: 进展\nweek: 2026-11-30\nday: 2026-12-05\nauthor: 作者乙\n---\n同步来的\n`);
+      }
+      return undefined;
+    };
+    await expect(saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-02')]), rng())).rejects.toThrow(/对不上.*已取消/);
+    fake.store.delete('事件/ev-sync.md');
+    expect(new Map(fake.store)).toEqual(before);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('any other change in the watched folders during the save (seen by the watcher) cancels it too', async () => {
+    const { fake, deal, eng } = await seed();
+    const before = new Map(fake.store);
+    // 一条待办不改变任何派生值,重算发现不了;监听器看得到
+    fake.failOn.process = p => {
+      if (p === eng.path && !fake.store.has('事件/ev-todo.md')) {
+        fake.store.set('事件/ev-todo.md', `---\nevent_id: ev-todo\ndeal_id: ${deal.id}\nengagement_id: ${eng.id}\ntype: 待办\nweek: 2026-11-30\nday: 2026-12-05\nauthor: 作者乙\n---\n虚构\n`);
+        fake.emit('create', '事件/ev-todo.md');
+      }
+      return undefined;
+    };
+    await expect(saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-02')]), rng())).rejects.toThrow(/被别处改动、新增或移走/);
+    fake.store.delete('事件/ev-todo.md');
+    expect(new Map(fake.store)).toEqual(before);
+  });
+
+  it('a derived key changed by someone else between planning and writing cancels the stage change (guard)', async () => {
+    const { fake, eng } = await seed();
+    const real = fake.app.vault.read;
+    let once = false;
+    fake.app.vault.read = (async (f: { path: string }) => {
+      const c = await real(f as never);
+      if (!once && f.path === eng.path && new Error().stack!.includes('writeAtomicallyUnlocked')) {
+        once = true;
+        fake.store.set(eng.path, c.replace('stale_from: 2026-10-02', 'stale_from: 2026-10-09'));
+        return fake.store.get(eng.path)!;
+      }
+      return c;
+    }) as never;
+    await expect(saveStageDecision(fake.app as never, { engagementId: eng.id, change: { toStage: '初聊' }, author: '作者甲', day: '2026-12-03' }, rng())).rejects.toThrow(/被改动过/);
+    fake.app.vault.read = real;
+    expect(fm(fake, eng.path).stage).toBe('线索');
+  });
+
+  it('rebuild retries on a fresh snapshot when something changes underneath it', async () => {
+    const { fake, deal, eng } = await seed();
+    await saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-01')]), rng());
+    for (const k of [...fake.store.keys()]) if (k.startsWith('事件/')) fake.store.delete(k);
+    let injected = false;
+    fake.failOn.process = p => {
+      if (!injected && p === eng.path) {
+        injected = true;
+        fake.store.set('事件/ev-late.md', `---\nevent_id: ev-late\ndeal_id: ${deal.id}\nengagement_id: ${eng.id}\ntype: 决策\nweek: 2026-11-30\nday: 2026-12-04\nauthor: 作者乙\n---\n虚构\n`);
+        fake.emit('create', '事件/ev-late.md');
+      }
+      return undefined;
+    };
+    await rebuildActivity(fake.app as never);
+    expect(fm(fake, eng.path).last_activity).toBe('2026-12-04');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+});
+
+describe('weekly save tells the user about notes it could not update (audit M3)', () => {
+  it('an engagement note with mixed line endings: the save goes through and the warning names it', async () => {
+    const { fake, deal, eng } = await seed();
+    fake.store.set(eng.path, fake.store.get(eng.path)!.replace('\nstage:', '\r\nstage:'));
+    const before = fake.store.get(eng.path)!;
+    const { warnings } = await saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-02')]), rng());
+    expect(warnings.join('\n')).toContain(eng.path);
+    expect(fake.store.get(eng.path)).toBe(before);
+    expect(fm(fake, deal.path).last_activity).toBe('2026-12-02');
+  });
+});
+
+describe('editing a saved report recomputes from what changed (low)', () => {
+  const edit = async (fake: Fake, change: (r: Record<string, unknown>) => Record<string, unknown>) => {
+    const loaded = (await loadSavedReport(fake.app as never, '作者甲', '2026-11-30'))!;
+    await saveReport(fake.app as never, { author: '作者甲', week: '2026-11-30', rows: loaded.rows.map(r => change(r as never)) as never, base: loaded.snapshot }, rng());
+  };
+  it('进展 → 待办 clears 最近一次', async () => {
+    const { fake, deal, eng } = await seed();
+    await saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-02')]), rng());
+    await edit(fake, r => ({ ...r, type: '待办' }));
+    expect(fm(fake, eng.path).last_activity ?? null).toBeNull();
+    expect(fm(fake, eng.path).stale_from).toBe('2026-10-02');
+    expect(fm(fake, deal.path).last_activity ?? null).toBeNull();
+  });
+  it('a different day moves 最近一次', async () => {
+    const { fake, deal, eng } = await seed();
+    await saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-02')]), rng());
+    await edit(fake, r => ({ ...r, day: '2026-12-05' }));
+    expect(fm(fake, eng.path).last_activity).toBe('2026-12-05');
+  });
+  it('attribution changed to 仅项目 releases the engagement clock', async () => {
+    const { fake, deal, eng } = await seed();
+    await saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-02')]), rng());
+    await edit(fake, r => ({ ...r, engagementId: 'project-only' }));
+    expect(fm(fake, eng.path).last_activity ?? null).toBeNull();
+    expect(fm(fake, deal.path).last_activity).toBe('2026-12-02');
+  });
+  it('moved to another project: both projects are recomputed', async () => {
+    const { fake, deal } = await seed();
+    const other = await createDealAndOpen(fake.app as never, { name: '示例项目乙' }, () => 'b2c3d4e5');
+    await saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-02', { engagementId: 'project-only' })]), rng());
+    await edit(fake, r => ({ ...r, dealId: other.id, engagementId: 'project-only' }));
+    expect(fm(fake, deal.path).last_activity ?? null).toBeNull();
+    expect(fm(fake, other.path).last_activity).toBe('2026-12-02');
+  });
+});
+
+describe('rebuild report text (low)', () => {
+  it('lists updated count, skipped notes, skipped keys and attribution conflicts', () => {
+    const msg = describeRebuild({ updated: 2, skipped: ['跟进/eng-x.md'], conflicts: [{ path: '项目/甲.md', key: 'last_activity', reason: 'x' }], attribution: [{ eventPath: '事件/ev-1.md', engagementId: 'eng-a', eventDealId: 'd-2' }] })!;
+    expect(msg).toContain('更新 2 篇');
+    expect(msg).toContain('跟进/eng-x.md');
+    expect(msg).toContain('项目/甲.md 的 last_activity');
+    expect(msg).toContain('事件/ev-1.md');
+    expect(describeRebuild({ updated: 0, skipped: [], conflicts: [], attribution: [] })).toBeNull();
+  });
+});
+
+describe('opening a view that is not the managed template warns first (audit M2)', () => {
+  it('a user board grouped by stage: a warning is shown, the file is opened unchanged', async () => {
+    const userBoard = 'filters:\n  and:\n    - file.inFolder("跟进")\nviews:\n  - type: kanban\n    name: 我的看板\n    groupBy:\n      property: note.stage\n';
+    const fake = makeFakeApp({ [BOARD_BASE_PATH]: userBoard });
+    const plugin = new DealFlowPlugin(fake.app as never, {} as never);
+    await plugin.onload();
+    await fake.runLayoutReady();
+    await new Promise(r => setTimeout(r, 15));
+    Notice.reset();
+    await (plugin as unknown as { commands: Command[] }).commands.find(c => c.id === 'open-board')!.callback!();
+    await new Promise(r => setTimeout(r, 15));
+    expect(Notice.messages.join('\n')).toMatch(/不是插件的受管版本.*拖动卡片/);
+    expect(fake.store.get(BOARD_BASE_PATH)).toBe(userBoard);
+    expect(fake.opened).toContain(BOARD_BASE_PATH);
+  });
+
+  it('the managed board opens without a warning', async () => {
+    const fake = makeFakeApp();
+    const plugin = new DealFlowPlugin(fake.app as never, {} as never);
+    await plugin.onload();
+    await fake.runLayoutReady();
+    await new Promise(r => setTimeout(r, 15));
+    Notice.reset();
+    await (plugin as unknown as { commands: Command[] }).commands.find(c => c.id === 'open-board')!.callback!();
+    await new Promise(r => setTimeout(r, 15));
+    expect(Notice.messages.filter(m => /受管版本/.test(m))).toEqual([]);
+  });
+});
+
+describe('start-up reads only what it needs (audit M7)', () => {
+  it('does not read weekly reports at start-up', async () => {
+    const fake = makeFakeApp({ '周报/2026-W49-作者甲.md': '---\ntype: weekly\n---\n虚构\n' });
+    const read: string[] = [];
+    const real = fake.app.vault.read;
+    fake.app.vault.read = (async (f: { path: string }) => { read.push(f.path); return real(f as never); }) as never;
+    const plugin = new DealFlowPlugin(fake.app as never, {} as never);
+    await plugin.onload();
+    await fake.runLayoutReady();
+    await new Promise(r => setTimeout(r, 15));
+    expect(read.filter(p => p.startsWith('周报/'))).toEqual([]);
   });
 });
