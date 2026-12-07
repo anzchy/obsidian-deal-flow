@@ -587,7 +587,8 @@ test('H5: pr-rules workflow runs the script taken from the base branch, falling 
   const root = resolve(dirname(SCRIPT), '..', '..');
   const wf = readFileSync(join(root, '.github/workflows/pr-rules.yml'), 'utf8');
   assert.match(wf, /git show "origin\/\$\{BASE_REF\}:scripts\/ci\/check-pr-rules\.mjs"/);
-  assert.match(wf, /node "\$RUNNER_TEMP\/pr-rules\/check-pr-rules\.mjs"/);
+  assert.match(wf, /script="\$RUNNER_TEMP\/pr-rules\/check-pr-rules\.mjs"/);
+  assert.match(wf, /node "\$script" --base/);
   assert.match(wf, /::warning/);
   assert.doesNotMatch(wf, /pull_request_target/);
   assert.match(wf, /--labels-json/);
@@ -1009,4 +1010,264 @@ test('r4: a pure CRLF ledger with a closed fence parses; the fenced table is ign
 
 test('r4: a pure CRLF ledger with an unclosed fence fails closed', () => {
   assert.throws(() => parseLedger(crlf(`${LEDGER()}\n\`\`\`\n示例\n`)), /未闭合/);
+});
+
+// ---------- t1 PR 描述(squash 后就是 main 上的提交正文) ----------
+
+const runBody = (cwd, prBody, labels = []) => checkPrRules({ cwd, base: 'main', head: 'HEAD', labels, prBody });
+function validationPr(cwd) {
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n引用 squash 提交 abc1234\n');
+  write(cwd, 'docs/feature-ledger.md', LEDGER('Shipped'));
+  commit(cwd, `docs: DEMO-01 真机记录${VAL}`);
+}
+const GOOD_BODY = '示例看板真机验证,记录见 docs/validation/DEMO-2026-02-02.md。\n\nValidated-by: device-tester run=fixture-001\n';
+
+test('t1: validation-record PR whose description ends with a Validated-by trailer block passes', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, GOOD_BODY);
+  assert.equal(r.bodyChecked, true);
+  assert.deepEqual(r.violations, []);
+});
+
+test('t1: Windows line endings and trailing blank lines in the description are tolerated (git strips them too)', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, GOOD_BODY.replace(/\n/g, '\r\n') + '\r\n\r\n');
+  assert.deepEqual(r.violations, []);
+});
+
+test('t1: several Validated-by lines and other trailers before them are fine', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, '说明。\n\nRefs: #12\nValidated-by: device-tester run=fixture-001\nValidated-by: 用户手动核对\n');
+  assert.deepEqual(r.violations, []);
+});
+
+test('t1: validation-record PR with an empty description fails', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  for (const body of ['', '  \n\n']) {
+    const r = runBody(cwd, body);
+    assert.deepEqual(rules(r), ['pr-body-empty'], JSON.stringify(body));
+    assert.match(r.violations[0].message, /Validated-by:/);
+  }
+});
+
+test('t1: validation-record PR description without any Validated-by trailer fails', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, '示例看板真机验证。\n\n记录见 docs/validation/DEMO-2026-02-02.md。\n');
+  assert.deepEqual(rules(r), ['pr-body-trailer-missing']);
+  assert.match(r.violations[0].message, /最后一段/);
+});
+
+test('t1: content after the trailer block (prose, ---, checkbox, signature, separated Co-authored-by) fails', () => {
+  const tails = [
+    '\n\n补充说明一句。\n',
+    '\n\n---\n',
+    '\n---\n由示例机器人生成\n',
+    '\n\n- [x] 已读盘核对\n',
+    '\n\n🤖 Generated with Example Tool\n',
+    '\n\nCo-authored-by: 示例同事 <colleague@example.invalid>\n',
+  ];
+  for (const tail of tails) {
+    const cwd = makeRepo();
+    validationPr(cwd);
+    const r = runBody(cwd, `说明。\n\nValidated-by: device-tester run=fixture-001${tail}`);
+    assert.deepEqual(rules(r), ['pr-body-trailer-missing'], JSON.stringify(tail));
+    const m = r.violations[0].message;
+    assert.match(m, /后面还有内容/, JSON.stringify(tail));
+    assert.match(m, /删掉|移到/, JSON.stringify(tail));
+  }
+});
+
+test('t1: Co-authored-by after Validated-by in the same trailer block fails (Validated-by must be last)', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, '说明。\n\nValidated-by: device-tester run=fixture-001\nCo-authored-by: 示例同事 <colleague@example.invalid>\n');
+  assert.deepEqual(rules(r), ['pr-body-trailer-not-last']);
+  assert.match(r.violations[0].message, /Co-authored-by/);
+});
+
+test('t1: an empty or misspelled Validated-by in the description fails', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  assert.deepEqual(rules(runBody(cwd, '说明。\n\nValidated-by:\n')), ['pr-body-trailer-missing']);
+  assert.deepEqual(rules(runBody(cwd, '说明。\n\nValidated-by: device-tester run=fixture-001\nValidated-by:\n')), ['pr-body-trailer-malformed']);
+  assert.deepEqual(rules(runBody(cwd, '说明。\n\nvalidated by: device-tester\n')), ['pr-body-trailer-missing']);
+  assert.deepEqual(rules(runBody(cwd, '说明。\nValidated by: 示例\n\nValidated-by: device-tester run=fixture-001\n')), ['pr-body-trailer-malformed']);
+});
+
+test('t1: validation-record PR with commits by more than one author fails (squash would add Co-authored-by)', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n补一句\n');
+  git(cwd, 'add', '-A');
+  const f = join(cwd, '.git', 'TEST_MSG');
+  writeFileSync(f, `docs: 补记录${VAL}`);
+  git(cwd, '-c', 'user.name=Other Bot', '-c', 'user.email=other@example.invalid', 'commit', '-q', '--cleanup=verbatim', '-F', f);
+  const r = runBody(cwd, GOOD_BODY);
+  assert.deepEqual(rules(r), ['multiple-authors']);
+  assert.match(r.violations[0].message, /other@example\.invalid/);
+  assert.match(r.violations[0].message, /Co-authored-by/);
+  // 不传描述时作者检查照样做(它只看提交)
+  assert.deepEqual(rules(run(cwd)), ['multiple-authors']);
+});
+
+test('t1: author emails differing only in case count as one author', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  write(cwd, 'docs/validation/DEMO-2026-02-02.md', '# 记录\n补一句\n');
+  git(cwd, 'add', '-A');
+  const f = join(cwd, '.git', 'TEST_MSG');
+  writeFileSync(f, `docs: 补记录${VAL}`);
+  git(cwd, '-c', 'user.email=FIXTURE@example.invalid', 'commit', '-q', '--cleanup=verbatim', '-F', f);
+  assert.deepEqual(runBody(cwd, GOOD_BODY).violations, []);
+});
+
+test('t1: code PR whose description carries a Validated-by trailer fails', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd, 'feat: 改示例\n');
+  for (const body of ['为什么这样改。\n\nValidated-by: device-tester run=fixture-001\n', '为什么这样改。\n\nvalidated-by: 示例\n']) {
+    const r = runBody(cwd, body);
+    assert.deepEqual(rules(r), ['pr-body-validated-by-outside-validation'], body);
+  }
+});
+
+test('t1: code PR description that only mentions Validated-by in prose passes', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd, 'feat: 改示例\n');
+  const r = runBody(cwd, '验证记录 PR 的描述要以下面这样的块结尾:\nValidated-by: <角色> run=<运行 ID>\n\n取舍:不追溯历史。\n');
+  assert.deepEqual(r.violations, []);
+  assert.deepEqual(r.notices, []);
+});
+
+test('t1: code PR with an empty description only warns', () => {
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd, 'feat: 改示例\n');
+  const r = runBody(cwd, ' \n');
+  assert.deepEqual(r.violations, []);
+  assert.equal(r.ok, true);
+  assert.equal(r.notices.length, 1);
+  assert.match(r.notices[0].message, /为什么这样改/);
+  const bodyFile = join(cwd, '.git', 'BODY.md');
+  writeFileSync(bodyFile, '');
+  const out = cli(cwd, ['--base', 'main', '--head', 'HEAD', '--pr-body-file', bodyFile], { GITHUB_ACTIONS: 'true' });
+  assert.equal(out.status, 0);
+  assert.match(out.stdout, /::warning title=pr-rules%3A PR 描述为空::/);
+});
+
+test('t1: without --pr-body-file the description checks are skipped and the output says so', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = run(cwd);
+  assert.equal(r.bodyChecked, false);
+  assert.deepEqual(r.violations, []);
+  const out = cli(cwd, ['--base', 'main', '--head', 'HEAD']);
+  assert.equal(out.status, 0);
+  assert.match(out.stdout, /跳过 PR 描述检查/);
+});
+
+test('t1: CLI reads --pr-body-file; a missing file is a usage error (exit 2); --help exits 0 and names the flag', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const bodyFile = join(cwd, '.git', 'BODY.md');
+  writeFileSync(bodyFile, '说明。\n\n---\n');
+  const bad = cli(cwd, ['--base', 'main', '--head', 'HEAD', '--pr-body-file', bodyFile], { GITHUB_ACTIONS: 'true' });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /pr-body-trailer-missing/);
+  writeFileSync(bodyFile, GOOD_BODY);
+  assert.equal(cli(cwd, ['--base', 'main', '--head', 'HEAD', '--pr-body-file', bodyFile]).status, 0);
+  assert.equal(cli(cwd, ['--pr-body-file', join(cwd, 'no-such-file')]).status, 2);
+  const help = cli(cwd, ['--help']);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--pr-body-file/);
+});
+
+test('t1: rules-exempt also covers description violations', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, '', ['rules-exempt']);
+  assert.equal(r.ok, true);
+  assert.deepEqual(rules(r), ['pr-body-empty']);
+});
+
+// ---------- t2 workflow「Check PR rules」一步:探测 base 脚本是否支持 --pr-body-file ----------
+
+// 旧版(本 PR 之前)脚本的 CLI 行为:--help 与未知参数都退出 2,用法里没有 --pr-body-file
+const OLD_SCRIPT = `const a = process.argv.slice(2);
+if (a.includes('--help')) { console.error('用法:node scripts/ci/check-pr-rules.mjs [--base <ref>] [--head <ref>] [--labels <a,b> | --labels-json <JSON 数组>]'); process.exit(2); }
+for (const x of a) if (x.startsWith('--') && !['--base', '--head', '--labels', '--labels-json'].includes(x)) { console.error('未知参数:' + x); process.exit(2); }
+console.log('OLD-ARGS ' + JSON.stringify(a));
+`;
+
+function runCheckStep(cwd, scriptText, { body = '', labels = '[]', copyReal = false } = {}) {
+  const temp = join(cwd, '.git', 'runner-temp');
+  mkdirSync(join(temp, 'pr-rules'), { recursive: true });
+  const summary = join(temp, 'summary.md');
+  writeFileSync(summary, '');
+  const target = join(temp, 'pr-rules', 'check-pr-rules.mjs');
+  writeFileSync(target, copyReal ? readFileSync(SCRIPT, 'utf8') : scriptText);
+  // 与 GitHub 的默认 shell 一致:bash -e -o pipefail
+  const out = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', workflowStep('Check PR rules')], {
+    cwd, encoding: 'utf8',
+    env: { ...process.env, BASE_REF: 'main', RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, PR_LABELS_JSON: labels, PR_BODY: body },
+  });
+  return { ...out, summary: readFileSync(summary, 'utf8'), bodyFile: join(temp, 'pr-rules', 'pr-body.md') };
+}
+
+test('t2: an old base script (no --pr-body-file) runs without the flag, with a warning — not a usage error', () => {
+  const cwd = makeRepo();
+  const r = runCheckStep(cwd, OLD_SCRIPT, { body: GOOD_BODY });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /OLD-ARGS \["--base","origin\/main","--head","HEAD","--labels-json","\[\]"\]/);
+  assert.match(r.stdout, /::warning title=pr-rules: 未检查 PR 描述::/);
+  assert.match(r.summary, /未检查 PR 描述/);
+});
+
+test('t2: the real pre-trailer base script (d02865f) is detected as old, if that commit is available', (t) => {
+  const root = resolve(dirname(SCRIPT), '..', '..');
+  let old;
+  try { old = execFileSync('git', ['show', 'd02865f:scripts/ci/check-pr-rules.mjs'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
+  catch { t.diagnostic('d02865f 不在本地历史里(浅克隆),跳过;假旧脚本的用例仍覆盖这一行为'); return; }
+  const cwd = makeRepo();
+  write(cwd, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd, 'feat: 改示例\n');
+  git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
+  const r = runCheckStep(cwd, old, { body: GOOD_BODY });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /未检查 PR 描述/);
+  assert.match(r.stdout, /通过/);
+});
+
+test('t2: a new base script gets the description through a file; the body never touches the command line', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
+  const evil = '说明 $(touch PWNED) `touch PWNED2` "; exit 0; "\n\nValidated-by: device-tester run=fixture-001\n';
+  const ok = runCheckStep(cwd, null, { body: evil, copyReal: true });
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+  assert.equal(readFileSync(ok.bodyFile, 'utf8'), evil);
+  assert.equal(existsSync(join(cwd, 'PWNED')), false);
+  assert.equal(existsSync(join(cwd, 'PWNED2')), false);
+  assert.doesNotMatch(ok.stdout, /未检查 PR 描述/);
+  const bad = runCheckStep(cwd, null, { body: '说明。\n\n---\n', copyReal: true });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /pr-body-trailer-missing/);
+  const empty = runCheckStep(cwd, null, { body: '', copyReal: true });
+  assert.equal(empty.status, 1);
+  assert.match(empty.stdout, /pr-body-empty/);
+});
+
+test('t2: pr-rules workflow passes the PR body via env, keeps edited/labeled triggers', () => {
+  const root = resolve(dirname(SCRIPT), '..', '..');
+  const wf = readFileSync(join(root, '.github/workflows/pr-rules.yml'), 'utf8');
+  assert.match(wf, /types: \[opened, synchronize, reopened, edited, labeled, unlabeled\]/);
+  assert.match(wf, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
+  // 唯一出现 pull_request.body 的地方是 env
+  assert.equal(wf.split('pull_request.body').length - 1, 1);
 });
