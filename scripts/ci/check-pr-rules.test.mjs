@@ -1344,3 +1344,95 @@ test('r1: Validated by / Validated_by in a code PR description are not trailers 
     assert.deepEqual(runBody(cwd, `为什么这样改。\n\n${line}\n`).violations, [], line);
   }
 });
+
+// ---------- w1:GitHub 把 squash 正文硬换行到 72 个字符,过长的 trailer 行会被拆开、不再是 trailer ----------
+
+const LONG_VAL = 'Validated-by: Codex Computer Use runs fx-run-aaaa (A) and fx-run-bbbb (B) + Claude disk check';
+
+test('w1: a Validated-by trailer longer than 72 characters fails in a validation-record PR, with a fix hint', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  assert.ok([...LONG_VAL].length > 72);
+  const r = runBody(cwd, `说明。\n\n${LONG_VAL}\n`);
+  assert.deepEqual(rules(r), ['pr-body-trailer-too-long']);
+  assert.match(r.violations[0].message, /72/);
+  assert.match(r.violations[0].message, new RegExp(String([...LONG_VAL].length)));
+  assert.match(r.violations[0].message, /正文/);
+});
+
+test('w1: exactly 72 characters passes; 73 fails', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const head = 'Validated-by: device-tester run=';
+  const at = (n) => head + 'x'.repeat(n - head.length);
+  assert.deepEqual(runBody(cwd, `说明。\n\n${at(72)}\n`).violations, []);
+  assert.deepEqual(rules(runBody(cwd, `说明。\n\n${at(73)}\n`)), ['pr-body-trailer-too-long']);
+});
+
+test('w1: length counts characters, not bytes (CJK values up to 72 characters pass)', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const head = 'Validated-by: Codex 运行 fx-1;Claude 读盘';
+  const line = head + '核'.repeat(72 - [...head].length);
+  assert.equal([...line].length, 72);
+  assert.ok(Buffer.byteLength(line) > 72);
+  assert.deepEqual(runBody(cwd, `说明。\n\n${line}\n`).violations, []);
+  assert.deepEqual(rules(runBody(cwd, `说明。\n\n${line}核\n`)), ['pr-body-trailer-too-long']);
+});
+
+test('w1: a folded (multi-line) Validated-by trailer is measured unfolded, as git parses it', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, '说明。\n\nValidated-by: Codex Computer Use runs fx-run-aaaa (A)\n and fx-run-bbbb (B) + Claude disk check\n');
+  assert.deepEqual(rules(r), ['pr-body-trailer-too-long']);
+});
+
+test('w1: only the too-long Validated-by line is reported when there are several', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, `说明。\n\nValidated-by: 用户手动核对\n${LONG_VAL}\n`);
+  assert.deepEqual(rules(r), ['pr-body-trailer-too-long']);
+  assert.match(r.violations[0].message, /fx-run-aaaa/);
+  assert.doesNotMatch(r.violations[0].message, /用户手动核对/);
+});
+
+test('w1: other trailers longer than 72 characters only warn (validation-record and code PRs)', () => {
+  const longOther = 'Refs: #12 示例 issue 的一段很长很长的说明,用来让这一行超过七十二个字符,看看会不会只给警告而不判失败,再加几个字,还要再长一些才够七十二个字符';
+  assert.ok([...longOther].length > 72);
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, `说明。\n\n${longOther}\nValidated-by: device-tester run=fixture-001\n`);
+  assert.deepEqual(r.violations, []);
+  assert.match(r.notices.map((n) => n.message).join(' '), /Refs/);
+  const cwd2 = makeRepo();
+  write(cwd2, 'src/a.ts', 'export const a = 2;\n');
+  commit(cwd2, 'feat: 改示例\n');
+  const r2 = runBody(cwd2, `为什么这样改。\n\n${longOther}\n`);
+  assert.deepEqual(r2.violations, []);
+  assert.match(r2.notices.map((n) => n.message).join(' '), /Refs/);
+});
+
+test('w1: short trailers produce no length notice', () => {
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, '说明。\n\nRefs: #12\nValidated-by: device-tester run=fixture-001\n');
+  assert.deepEqual(r.violations, []);
+  assert.deepEqual(r.notices, []);
+});
+
+test('w1: the rule adds no command-line flag (so the workflow needs no new --help probe)', () => {
+  const cwd = makeRepo();
+  const r = cli(cwd, ['--help']);
+  assert.equal(r.status, 0);
+  const flags = [...r.stdout.matchAll(/--[a-z][a-z-]+/g)].map((m) => m[0]).sort();
+  assert.deepEqual([...new Set(flags)], ['--base', '--head', '--labels', '--labels-json', '--pr-body-file']);
+});
+
+test('w1: keeping the real PR template comment above a valid validation description causes no violation', () => {
+  const root = resolve(dirname(SCRIPT), '..', '..');
+  const template = readFileSync(join(root, '.github/pull_request_template.md'), 'utf8');
+  const cwd = makeRepo();
+  validationPr(cwd);
+  const r = runBody(cwd, `${template}\n${GOOD_BODY}`);
+  assert.deepEqual(r.violations, []);
+});
