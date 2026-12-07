@@ -52,8 +52,28 @@ jobs:
             printf '> [!WARNING]\n> %s\n\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # PR 描述只经环境变量写进文件,不插进命令行(防注入)。
+      # 向后兼容:base 上的脚本可能还不认 --pr-body-file(旧脚本遇到未知参数退出 2,会让所有 PR 变红)。
+      # 先看 --help 的输出里有没有这个参数;用 $(...) || true 收输出,不受 -e/pipefail 与旧脚本 --help 退出 2 的影响。
       - name: Check PR rules
         env:
           BASE_REF: ${{ github.base_ref }}
           PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
-        run: node "$RUNNER_TEMP/pr-rules/check-pr-rules.mjs" --base "origin/${BASE_REF}" --head HEAD --labels-json "${PR_LABELS_JSON}"
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          script="$RUNNER_TEMP/pr-rules/check-pr-rules.mjs"
+          body_file="$RUNNER_TEMP/pr-rules/pr-body.md"
+          help_text=$(node "$script" --help 2>&1) || true
+          body_args=()
+          case "$help_text" in
+            *--pr-body-file*)
+              printf '%s' "${PR_BODY:-}" > "$body_file"
+              body_args=(--pr-body-file "$body_file")
+              ;;
+            *)
+              msg="base 上的规则脚本还不支持 --pr-body-file,本次未检查 PR 描述(引导情形:合并前人工核对 PR 描述;验证记录 PR 的描述最后一段必须是 Validated-by trailer 块)。"
+              echo "::warning title=pr-rules: 未检查 PR 描述::${msg}"
+              printf '> [!WARNING]\n> %s\n\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+              ;;
+          esac
+          node "$script" --base "origin/${BASE_REF}" --head HEAD --labels-json "${PR_LABELS_JSON}" ${body_args[@]+"${body_args[@]}"}
