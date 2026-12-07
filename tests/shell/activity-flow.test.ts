@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import DealFlowPlugin from '../../src/main';
 import { Notice, type Command } from '../mocks/obsidian';
 import { makeFakeApp } from '../fakes/fake-app';
-import { createDealAndOpen, createEngagementAndOpen, describeRebuild, ensureScaffold, loadSavedReport, rebuildActivity, saveReport, saveStageDecision } from '../../src/shell/actions';
+import { createDealAndOpen, createEngagementAndOpen, describeRebuild, stageDecisionNotices, ensureScaffold, loadSavedReport, rebuildActivity, saveReport, saveStageDecision } from '../../src/shell/actions';
 import { JOURNAL_PATH } from '../../src/shell/journal';
 import { parseFrontmatter } from '../../src/core/frontmatter';
 import { staleEngagements } from '../../src/core/activity';
@@ -323,7 +323,7 @@ describe('editing a saved report recomputes from what changed (low)', () => {
 
 describe('rebuild report text (low)', () => {
   it('lists updated count, skipped notes, skipped keys and attribution conflicts', () => {
-    const msg = describeRebuild({ updated: 2, skipped: ['跟进/eng-x.md'], conflicts: [{ path: '项目/甲.md', key: 'last_activity', reason: 'x' }], attribution: [{ eventPath: '事件/ev-1.md', engagementId: 'eng-a', eventDealId: 'd-2' }] })!;
+    const msg = describeRebuild({ updated: 2, skipped: ['跟进/eng-x.md'], conflicts: [{ path: '项目/甲.md', key: 'last_activity', reason: 'x' }], attribution: [{ eventPath: '事件/ev-1.md', engagementId: 'eng-a', eventDealId: 'd-2', engagementDealIds: ['d-1'] }] })!;
     expect(msg).toContain('更新 2 篇');
     expect(msg).toContain('跟进/eng-x.md');
     expect(msg).toContain('项目/甲.md 的 last_activity');
@@ -372,5 +372,136 @@ describe('start-up reads only what it needs (audit M7)', () => {
     await fake.runLayoutReady();
     await new Promise(r => setTimeout(r, 15));
     expect(read.filter(p => p.startsWith('周报/'))).toEqual([]);
+  });
+  it('ensureScaffold only checks that its target paths exist; it reads no note (audit r2 M3)', async () => {
+    const { fake } = await seed();
+    const read: string[] = [];
+    const real = fake.app.vault.read;
+    fake.app.vault.read = (async (f: { path: string }) => { read.push(f.path); return real(f as never); }) as never;
+    fake.store.delete('视图/跟进看板.base');
+    const n = await ensureScaffold(fake.app as never);
+    expect(n).toBe(1);
+    expect(fake.store.has('视图/跟进看板.base')).toBe(true);
+    expect(read).toEqual([]);
+  });
+});
+
+describe('a brand-new vault: the first save creates the 事件 folder and must not cancel itself (audit r2 H1)', () => {
+  const fresh = async () => {
+    const fake = makeFakeApp();
+    await ensureScaffold(fake.app as never);
+    const deal = await createDealAndOpen(fake.app as never, { name: '示例项目甲' }, () => 'a1b2c3d4');
+    const { engagement: eng } = await createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '主基金' }, () => '11111111', '2026-09-01');
+    expect(fake.folders.has('事件')).toBe(false); // 前提:还没有事件目录
+    return { fake, deal, eng };
+  };
+  it('first weekly report saves', async () => {
+    const { fake, deal, eng } = await fresh();
+    const { warnings } = await saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-02')]), rng());
+    expect(warnings).toEqual([]);
+    expect([...fake.store.keys()].filter(k => k.startsWith('事件/'))).toHaveLength(1);
+    expect(fm(fake, eng.path).last_activity).toBe('2026-12-02');
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+  it('first stage change saves', async () => {
+    const { fake, eng } = await fresh();
+    const msg = await saveStageDecision(fake.app as never, { engagementId: eng.id, change: { toStage: '初聊' }, author: '作者甲', day: '2026-12-03' }, rng());
+    expect(msg).toEqual({ summary: '示例项目甲 · 主基金:线索 → 初聊', warnings: [] });
+    expect(fm(fake, eng.path)).toMatchObject({ stage: '初聊', last_activity: '2026-12-03' });
+  });
+  it('a folder created by someone else in the watched area still cancels (the exemption is only for our own folders)', async () => {
+    const { fake, deal, eng } = await fresh();
+    fake.failOn.process = p => { if (p === eng.path && !fake.folders.has('事件/别处')) { fake.folders.add('事件/别处'); fake.emit('create', '事件/别处'); } return undefined; };
+    await expect(saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '进展', '2026-12-02')]), rng())).rejects.toThrow(/被别处改动、新增或移走/);
+  });
+});
+
+describe('engagement_summary goes through the same ownership checks; guards are kept (audit r2 M1)', () => {
+  // 用户把项目笔记上的 engagement_summary 写成了自己的备注(不是插件写的列表)
+  const own = (fake: Fake, dealPath: string): string => {
+    const c = fake.store.get(dealPath)!.replace(/engagement_summary:[^\n]*(\n[ \t]+-[^\n]*)*/, 'engagement_summary: 我自己写的备注');
+    fake.store.set(dealPath, c);
+    return c;
+  };
+  const strip = (c: string): string => c.split('\n').filter(l => !/^(last_activity|stale_from|stale_next):/.test(l)).join('\n');
+  const count = (c: string): number => c.split('\n').filter(l => l.startsWith('engagement_summary:')).length;
+
+  it('new engagement: the user value stays, it is reported, no duplicate key', async () => {
+    const { fake, deal } = await seed();
+    const before = own(fake, deal.path);
+    const { warnings } = await createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '专项基金' }, () => '22222222', '2026-09-05');
+    const after = fake.store.get(deal.path)!;
+    expect(fm(fake, deal.path).engagement_summary).toBe('我自己写的备注');
+    expect(count(after)).toBe(1);
+    expect(strip(after)).toBe(strip(before));
+    expect(warnings.join('\n')).toMatch(/engagement_summary/);
+  });
+
+  it('standalone stage change: the user value stays and the warning is reported separately', async () => {
+    const { fake, deal, eng } = await seed();
+    const before = own(fake, deal.path);
+    const r = await saveStageDecision(fake.app as never, { engagementId: eng.id, change: { toStage: '初聊' }, author: '作者甲', day: '2026-12-03' }, rng());
+    expect(r.summary).toBe('示例项目甲 · 主基金:线索 → 初聊');
+    expect(r.warnings.join('\n')).toMatch(/engagement_summary/);
+    expect(fm(fake, eng.path).stage).toBe('初聊');
+    const after = fake.store.get(deal.path)!;
+    expect(count(after)).toBe(1);
+    expect(strip(after)).toBe(strip(before));
+  });
+
+  it('stage change inside a weekly report: the user value stays and it is reported', async () => {
+    const { fake, deal, eng } = await seed();
+    const before = own(fake, deal.path);
+    const { warnings } = await saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '决策', '2026-12-03', { stage: { toStage: '初聊' } })]), rng());
+    expect(warnings.join('\n')).toMatch(/engagement_summary/);
+    expect(fm(fake, eng.path).stage).toBe('初聊');
+    const after = fake.store.get(deal.path)!;
+    expect(count(after)).toBe(1);
+    expect(strip(after)).toBe(strip(before));
+  });
+
+  it('a plugin-shaped summary is still updated by all three entry points', async () => {
+    const { fake, deal, eng } = await seed();
+    await saveStageDecision(fake.app as never, { engagementId: eng.id, change: { toStage: '初聊' }, author: '作者甲', day: '2026-12-03' }, rng());
+    expect(fm(fake, deal.path).engagement_summary).toEqual(['主基金 · 初聊']);
+    await saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '决策', '2026-12-04', { stage: { toStage: '深入' } })]), rng());
+    expect(fm(fake, deal.path).engagement_summary).toEqual(['主基金 · 深入']);
+    await createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '专项基金' }, () => '22222222', '2026-12-05');
+    expect(fm(fake, deal.path).engagement_summary).toEqual(['主基金 · 深入', '专项基金 · 线索']);
+  });
+
+  it('new engagement: the project note changed between reading and writing is not overwritten; the new note is removed', async () => {
+    const { fake, deal } = await seed();
+    const changed = fake.store.get(deal.path)!.replaceAll('主基金 · 线索', '主基金 · 初聊'); // 别处(同步)改了摘要
+    expect(changed).not.toBe(fake.store.get(deal.path));
+    fake.failOn.create = p => { if (p.startsWith('跟进/')) fake.externalWrite(deal.path, changed); return undefined; };
+    await expect(createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '专项基金' }, () => '22222222', '2026-09-05')).rejects.toThrow(/被改动过/);
+    expect(fake.store.get(deal.path)).toBe(changed);
+    expect(fake.store.has('跟进/eng-22222222.md')).toBe(false);
+  });
+});
+
+describe('stage-change warnings get their own notice (audit r2 low)', () => {
+  it('the success notice is only the summary; the warning is a separate 15-second notice', () => {
+    expect(stageDecisionNotices('示例项目甲 · 主基金:线索 → 初聊', [])).toEqual([{ message: '已记录:示例项目甲 · 主基金:线索 → 初聊' }]);
+    expect(stageDecisionNotices('示例项目甲 · 主基金:线索 → 初聊', ['有 1 个属性已被你自己使用', '另一条'])).toEqual([
+      { message: '已记录:示例项目甲 · 主基金:线索 → 初聊' },
+      { message: '有 1 个属性已被你自己使用\n另一条', timeout: 15000 },
+    ]);
+  });
+  it('the change-stage command uses it', async () => {
+    const src = await import('node:fs').then(fs => fs.readFileSync('src/main.ts', 'utf8'));
+    expect(src).toMatch(/for \(const n of stageDecisionNotices\(summary, warnings\)\) new Notice\(n\.message, n\.timeout\)/);
+  });
+});
+
+describe('the last check before the commit marker runs even when there are no derived edits (audit r2 M2)', () => {
+  it('a weekly save with only a 待办 (no derived patches): a change elsewhere at the very last moment cancels and rolls back', async () => {
+    const { fake, deal, eng } = await seed();
+    const before = new Map(fake.store);
+    fake.failOn.process = p => { if (p === JOURNAL_PATH) fake.externalWrite(`${eng.path}`, fake.store.get(eng.path)! + '\n别处追加的一行\n'); return undefined; };
+    await expect(saveReport(fake.app as never, week('作者甲', '2026-11-30', [row(deal.id, '待办', '2026-12-02')]), rng())).rejects.toThrow(/被别处改动、新增或移走/);
+    expect([...fake.store.keys()].filter(k => k.startsWith('事件/') || k.startsWith('周报/'))).toEqual([...before.keys()].filter(k => k.startsWith('事件/') || k.startsWith('周报/')));
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
 });

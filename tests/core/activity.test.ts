@@ -304,6 +304,17 @@ describe('attribution must match the project (audit M5)', () => {
     expect(activityPlan(v).attribution).toHaveLength(1);
   });
 
+  it('with a scope, only the attribution conflicts touching that scope are reported; a full rebuild reports all (audit r2 low)', () => {
+    const v = vaultOf(deal('d-1', '示例项目甲'), deal('d-2', '示例项目乙'), deal('d-3', '示例项目丙'), eng('eng-a', 'd-1', { started: '2026-06-01' }),
+      eng('eng-c', 'd-3'), ev('d-2', 'eng-a', '进展', '2026-12-06'));
+    expect(activityPlan(v).attribution).toHaveLength(1);
+    expect(activityPlan(v, { dealIds: new Set(['d-3']) }).attribution).toEqual([]); // 与这次保存无关的项目
+    expect(activityPlan(v, { dealIds: new Set(['d-3']), engagementIds: new Set(['eng-c']) }).attribution).toEqual([]);
+    expect(activityPlan(v, { dealIds: new Set(['d-1']) }).attribution).toHaveLength(1); // 跟进所属的项目
+    expect(activityPlan(v, { dealIds: new Set(['d-2']), engagementIds: new Set(['eng-a']) }).attribution).toHaveLength(1); // 事件的项目与指向的跟进
+    expect(activityPlan(v, { dealIds: new Set(['d-2']), engagementIds: new Set() }).attribution).toHaveLength(1); // 事件写的项目
+  });
+
   it('two notes sharing one engagement_id (sync conflict copy) each keep their own values', () => {
     const v = vaultOf(deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', { started: '2026-06-01' }),
       ['跟进/eng-a (冲突副本).md', eng('eng-a', 'd-1', { stage: null, outcome: '放弃', started: '2026-06-01', extra: 'drop_reason: 虚构\n' })[1]],
@@ -342,5 +353,40 @@ describe('non-leap February boundary', () => {
     const v = vaultOf(deal('d-1', '示例项目甲'), eng('eng-a', 'd-1', { started: '2026-01-01' }), ev('d-1', 'eng-a', '进展', '2027-01-30'));
     expect(staleEngagements(v, '2027-03-01')).toEqual([]);
     expect(staleEngagements(v, '2027-03-02').map(s => s.engagement.id)).toEqual(['eng-a']);
+  });
+});
+
+describe('a same-named key with indented children is the user\'s: never swallowed (audit r2 H2)', () => {
+  const D = '项目/示例项目甲.md';
+  const ENG = '跟进/eng-a.md';
+  const head = '---\ndeal_id: d-1\nname: 示例项目甲\ntags: [deal]\nengagement_summary: [主基金 · 尽调]\n';
+  const runOn = (path: string, text: string) => {
+    const base = vaultOf(deal('d-1', '示例项目甲'), eng('eng-a', 'd-1'), ev('d-1', 'eng-a', '进展', '2026-10-01'));
+    base.set(path, text);
+    const plan = activityPlan(base);
+    const out = new Map(base);
+    for (const e of plan.edits) out.set(e.path, applyNoteEdit(out.get(e.path)!, e));
+    const keys = plan.edits.find(e => e.path === path)?.patches.map(p => p.key) ?? [];
+    const strip = (t: string) => t.split(/(?<=\n)/).filter(l => !keys.some(k => l.startsWith(`${k}:`))).join('');
+    return { plan, before: text, after: out.get(path)!, strip };
+  };
+  const cases: Array<[string, string, string, string]> = [
+    ['nested mapping', D, 'last_activity', `${head}last_activity:\n  date: 2026-10-01\n  note: 创始人见面\n---\n正文\n`],
+    ['indented continuation after an empty value', D, 'last_activity', `${head}last_activity:\n  上周和创始人吃饭\n---\n正文\n`],
+    ['multi-line plain scalar', D, 'last_activity', `${head}last_activity: 上周\n  和创始人吃饭\n---\n正文\n`],
+    ['nested mapping under deal on an engagement', ENG, 'deal', '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 尽调\noutcome:\nstarted: 2026-09-01\ndeal:\n  name: 我的项目\n  owner: 作者甲\n---\n跟进\n'],
+  ];
+  for (const [name, path, key, text] of cases) {
+    it(`${name}: the key is skipped and reported, everything else byte for byte`, () => {
+      const { plan, before, after, strip } = runOn(path, text);
+      expect(plan.conflicts).toContainEqual(expect.objectContaining({ path, key }));
+      expect(plan.edits.find(e => e.path === path)?.patches.map(p => p.key) ?? []).not.toContain(key);
+      expect(strip(after)).toBe(strip(before));
+      expect(after.match(new RegExp(`^${key}:`, 'gm'))).toHaveLength(1);
+    });
+  }
+  it('a block list summary (plugin-shaped) is still replaced normally', () => {
+    const { plan } = runOn(D, '---\ndeal_id: d-1\nname: 示例项目甲\ntags: [deal]\nengagement_summary:\n  - 主基金 · 线索\n# 注释\n---\n');
+    expect(plan.edits.find(e => e.path === D)!.patches).toContainEqual({ key: 'engagement_summary', value: ['主基金 · 尽调'] });
   });
 });

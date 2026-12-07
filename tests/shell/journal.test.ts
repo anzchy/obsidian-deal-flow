@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { makeFakeApp } from '../fakes/fake-app';
 import { ensureScaffold, createDealAndOpen, saveReport } from '../../src/shell/actions';
-import { recoverPending, JOURNAL_PATH } from '../../src/shell/journal';
+import { recoverPending, JOURNAL_PATH, writeAtomicallyUnlocked } from '../../src/shell/journal';
 import { parseFrontmatter } from '../../src/core/frontmatter';
 import type { Row } from '../../src/core/reports';
 
@@ -242,5 +242,24 @@ describe('integration audit: failure after the files were committed (high #2)', 
     expect(await recoverPending(fake.app as never)).toBe(1);
     expect(fake.store.has(upperJournal)).toBe(false);
     expect(fake.store.has('事件/ev-80000000.md')).toBe(false);
+  });
+});
+
+describe('batch-level last check (audit r2 M2)', () => {
+  it('runs right before the commit marker even with no note edits; throwing rolls everything back', async () => {
+    const { fake } = await seed();
+    const before = snapshotKeys(fake.store);
+    let ran = 0;
+    const writes = [{ path: '事件/ev-x1.md', content: '---\nevent_id: ev-x1\n---\n虚构\n' }];
+    await expect(writeAtomicallyUnlocked(fake.app as never, writes, [], { lastCheck: () => { ran++; throw new Error('最后一刻有变化'); } })).rejects.toThrow(/最后一刻有变化/);
+    expect(ran).toBe(1);
+    expect(snapshotKeys(fake.store)).toEqual(before);
+  });
+  it('runs once when it passes', async () => {
+    const { fake } = await seed();
+    let ran = 0;
+    await writeAtomicallyUnlocked(fake.app as never, [{ path: '事件/ev-x2.md', content: '---\nevent_id: ev-x2\n---\n虚构\n' }], [], { lastCheck: () => { ran++; } });
+    expect(ran).toBe(1);
+    expect(fake.store.has('事件/ev-x2.md')).toBe(true);
   });
 });

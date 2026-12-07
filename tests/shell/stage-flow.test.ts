@@ -24,7 +24,8 @@ const report = (dealId: string, stage: object, extra: object = {}) =>
 describe('saveStageDecision (ENG-02, ENG-03, ENG-04)', () => {
   it('advances one step: event + engagement + project summary change together, journal gone', async () => {
     const { fake, deal, eng } = await seed();
-    const summary = await saveStageDecision(fake.app as never, { engagementId: eng.id, change: { toStage: '初聊' }, author: '作者甲', day: '2026-12-03' }, rng());
+    const { summary, warnings } = await saveStageDecision(fake.app as never, { engagementId: eng.id, change: { toStage: '初聊' }, author: '作者甲', day: '2026-12-03' }, rng());
+    expect(warnings).toEqual([]);
     expect(summary).toBe('示例项目甲 · 主基金:线索 → 初聊');
     expect(stageOf(fake, eng.path)).toEqual(['初聊', null, null]);
     expect(fm(fake, deal.path).engagement_summary).toEqual(['主基金 · 初聊']);

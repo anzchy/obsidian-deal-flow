@@ -253,7 +253,7 @@ describe('WEEK-05: a decision can carry a stage change', () => {
   it('stageChangeEdits guards the engagement state it saw', () => {
     const v = vault(eng('eng-a', 'd-1', { stage: '初聊' }));
     const e = listEngagements(v)[0]!;
-    const edits = stageChangeEdits([e], e, ok(e, { toStage: '深入' }), '项目/示例项目甲.md');
+    const edits = stageChangeEdits(e, ok(e, { toStage: '深入' }));
     v.set(e.path, v.get(e.path)!.replace('stage: 初聊', 'stage: 立项')); // 别处改过
     expect(() => applyNoteEdit(v.get(e.path)!, edits[0]!)).toThrow(/被改动过/);
   });

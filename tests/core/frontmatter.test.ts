@@ -59,3 +59,16 @@ describe('parseFrontmatter: re-audit regressions', () => {
     expect(parseFrontmatter("---\nl: [O'Reilly, 专项基金A]\nname: O'Reilly # 备注\n---\n").data).toEqual({ l: ["O'Reilly", '专项基金A'], name: "O'Reilly" });
   });
 });
+
+describe('frontmatterKeyState (audit r2 H2)', () => {
+  it('reports indented children / continuation lines as unsafe, block lists and comments as ok', async () => {
+    const { frontmatterKeyState } = await import('../../src/core/frontmatter');
+    expect(frontmatterKeyState('---\na:\n  b: 1\n---\n', 'a')).toBe('unsafe');
+    expect(frontmatterKeyState('---\na:\n  续行\nc: 1\n---\n', 'a')).toBe('unsafe');
+    expect(frontmatterKeyState('---\na: 文\n  续行\n---\n', 'a')).toBe('unsafe');
+    expect(frontmatterKeyState('---\na:\n  - x\n  # 注释\n\n  - y\nc: 1\n---\n', 'a')).toBe('ok');
+    expect(frontmatterKeyState('---\na:\n- x\n- y\n---\n', 'a')).toBe('ok');
+    expect(frontmatterKeyState('---\na: 2026-01-01\nb:\n  c: 1\n---\n', 'a')).toBe('ok');
+    expect(frontmatterKeyState('---\na:\n---\n', 'a')).toBe('ok');
+  });
+});

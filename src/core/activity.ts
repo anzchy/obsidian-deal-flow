@@ -1,10 +1,10 @@
-import { frontmatterKeyState, parseFrontmatter, setFrontmatterKey, type Frontmatter, type Value } from './frontmatter';
+import { frontmatterKeyState, parseFrontmatter, type Frontmatter, type Value } from './frontmatter';
 import { FOLDERS } from './paths';
 import { listDeals, type Deal } from './deals';
-import { createEngagement, engagementLabels, listEngagements, summarize, type Engagement, type FieldPatch, type NewEngagementInput } from './engagements';
+import { createEngagement, engagementLabels, listEngagements, summarize, type Engagement, type NewEngagementInput } from './engagements';
 import { applyNoteEdit, type NoteEdit } from './stages';
 import { addDays, isValidDate } from './weeks';
-import type { VaultFiles } from './bases';
+import type { VaultFiles, Write } from './bases';
 
 /**
  * 「最近一次」与「超期未动」(VIEW-04、VIEW-06、DEAL-04;GLOSSARY「超期未动」;ADR-0005)。
@@ -30,7 +30,7 @@ export interface DealActivity {
   /** 最早超期的那条跟进的显示名(「基金 · 阶段」) */ staleNext: string | null;
 }
 /** 事件指向一条跟进,但事件的 deal_id 与这条跟进所属的项目对不上:不刷新该跟进的计时。 */
-export interface AttributionConflict { eventPath: string; engagementId: string; eventDealId: string }
+export interface AttributionConflict { eventPath: string; engagementId: string; eventDealId: string; /** 这个 engagement_id 的跟进笔记所属的项目 */ engagementDealIds: string[] }
 export interface Activity {
   /** 按跟进 ID(同 ID 有几篇笔记时取路径排序的第一篇;要逐篇看用 byPath) */ engagements: Map<string, EngagementActivity>;
   /** 按跟进笔记路径 */ byPath: Map<string, EngagementActivity>;
@@ -85,7 +85,7 @@ export function deriveActivity(vault: VaultFiles): Activity {
     if (f.engagementId === null) continue;
     const targets = esById.get(f.engagementId) ?? [];
     const mine = targets.filter(e => e.dealId === f.dealId);
-    if (targets.length > 0 && mine.length === 0) conflicts.push({ eventPath: f.path, engagementId: f.engagementId, eventDealId: f.dealId });
+    if (targets.length > 0 && mine.length === 0) conflicts.push({ eventPath: f.path, engagementId: f.engagementId, eventDealId: f.dealId, engagementDealIds: [...new Set(targets.map(e => e.dealId))] });
     for (const e of mine) engLast.set(e.path, later(engLast.get(e.path) ?? null, f.day));
   }
   const byPath = new Map<string, EngagementActivity>();
@@ -168,8 +168,7 @@ const linkTo = (deal: Deal): string => `[[${deal.path.replace(/\.md$/, '')}]]`;
 export interface ActivityScope { dealIds: ReadonlySet<string>; engagementIds?: ReadonlySet<string> }
 
 /** 每篇笔记应有的派生属性值(路径 → 键 → 值)。 */
-export function derivedFields(vault: VaultFiles, scope?: ActivityScope): Map<string, Frontmatter> {
-  const a = deriveActivity(vault);
+export function derivedFields(vault: VaultFiles, scope?: ActivityScope, a: Activity = deriveActivity(vault)): Map<string, Frontmatter> {
   const deals = listDeals(vault);
   const dealById = new Map(deals.map(d => [d.id, d] as const));
   const es = listEngagements(vault);
@@ -241,7 +240,8 @@ export function activityPlan(vault: VaultFiles, scope?: ActivityScope): Activity
   const edits: NoteEdit[] = [];
   const skipped: string[] = [];
   const conflicts: KeyConflict[] = [];
-  for (const [path, want] of derivedFields(vault, scope)) {
+  const a = deriveActivity(vault); // 只解析一次全库:派生值与归属冲突都取自它(审计 r2 M3)
+  for (const [path, want] of derivedFields(vault, scope, a)) {
     const content = vault.get(path);
     if (content === undefined) continue;
     // 用一个不可能存在的键探测整篇:混用换行、frontmatter 没闭合时任何键都无法安全改
@@ -264,7 +264,10 @@ export function activityPlan(vault: VaultFiles, scope?: ActivityScope): Activity
     try { applyNoteEdit(content, edit); } catch { skipped.push(path); continue; }
     edits.push(edit);
   }
-  return { edits, skipped, conflicts, attribution: deriveActivity(vault).conflicts };
+  // 给了 scope(保存时)只报涉及它的归属冲突:事件写的项目、跟进所属的项目或这条跟进在 scope 里;全库重建报全部(审计 r2 low)
+  const inScope = (c: AttributionConflict): boolean => !scope
+    || scope.dealIds.has(c.eventDealId) || c.engagementDealIds.some(d => scope.dealIds.has(d)) || (scope.engagementIds?.has(c.engagementId) ?? false);
+  return { edits, skipped, conflicts, attribution: a.conflicts.filter(inScope) };
 }
 
 export const activityEdits = (vault: VaultFiles, scope?: ActivityScope): NoteEdit[] => activityPlan(vault, scope).edits;
@@ -281,23 +284,22 @@ export function describeActivityProblems(p: Pick<ActivityPlan, 'skipped' | 'conf
 
 /**
  * 新建跟进,并把派生属性一并算好:新跟进笔记直接带上项目链接与超期起算日(起始日 + 31 天),
- * 项目笔记除了并行摘要再补上它的派生属性。仍然只改项目笔记上列出的那几个键;无法安全改的键跳过并在 warnings 里说明。
+ * 项目笔记的并行摘要与派生属性都由 activityPlan 生成:与重建同一套归属检查(用户自己的同名属性、无法安全定位的写法跳过并在
+ * warnings 里说明,不写重复键),每个键带守卫——调用方用 applyNoteEdit 写,读与写之间被改过就不覆盖(审计 r2 M1)。
  * vault 必须包含事件目录,否则会把项目的「最近一次」算成空。
  */
 export function createEngagementWithActivity(
   vault: VaultFiles, input: NewEngagementInput, random: () => string, today: string,
-): ReturnType<typeof createEngagement> & { warnings: string[] } {
+): { engagement: Engagement; writes: Write[]; edits: NoteEdit[]; dealPath: string; warnings: string[] } {
   const r = createEngagement(vault, input, random, today);
   const after = new Map(vault);
   for (const w of r.writes) after.set(w.path, w.content);
-  for (const p of r.patches) after.set(p.path, setFrontmatterKey(after.get(p.path) ?? '', p.key, p.value));
   const writes = r.writes.map(w => ({ ...w }));
-  const patches: FieldPatch[] = [...r.patches];
+  const edits: NoteEdit[] = [];
   const plan = activityPlan(after, { dealIds: new Set([r.engagement.dealId]), engagementIds: new Set([r.engagement.id]) });
   for (const e of plan.edits) {
     const w = writes.find(x => x.path === e.path);
-    if (w) { w.content = applyNoteEdit(w.content, e); continue; }
-    for (const p of e.patches) patches.push({ path: e.path, key: p.key, value: p.value });
+    if (w) w.content = applyNoteEdit(w.content, e); else edits.push(e);
   }
-  return { engagement: r.engagement, writes, patches, warnings: describeActivityProblems(plan) };
+  return { engagement: r.engagement, writes, edits, dealPath: r.patches[0]!.path, warnings: describeActivityProblems(plan) };
 }

@@ -340,6 +340,16 @@ describe('template hardening (audit M6) and the managed-view check (audit M2)', 
     for (const path of [BOARD_BASE_PATH, STALE_BASE_PATH]) expect(spec(path).content).toContain("'!note.engagement_id.isEmpty()'");
   });
 
+  it('跟进.base v2 also only takes engagements, and no formula relies on && short-circuiting (audit r2 M4)', () => {
+    expect(spec(ENGAGEMENT_BASE_PATH).content).toContain("'!note.engagement_id.isEmpty()'");
+    expect(spec(ENGAGEMENT_BASE_PATH).content).toContain('stale: \'if(!note.outcome.isEmpty(), "", if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), "超期", "")))\'');
+    // date(空值) 不能被求值:所有模板的公式里都不用 && / ||,一律嵌套 if
+    for (const s of BASE_SPECS) {
+      const formulas = s.content.split('\n').filter(l => /^\s+\w+: '/.test(l) && /formulas:/.test(s.content));
+      for (const f of formulas) expect(f, `${s.path}: ${f}`).not.toMatch(/&&|\|\|/);
+    }
+  });
+
   it('the project 超期 column falls back to plain 「超期」 when stale_next is empty', () => {
     expect(spec(PROJECT_BASE_PATH).content).toContain('if(note.stale_next.isEmpty(), "超期", "超期:" + note.stale_next)');
   });

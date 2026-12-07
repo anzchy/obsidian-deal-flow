@@ -91,12 +91,15 @@ views:
 `;
 
 // 第 2 版(#12):项目页内嵌的跟进表加「最近一次」与「超期」两列,指出这个项目的哪条跟进超期。
+// 公式用嵌套 if 而不是 &&(不确定 && 是否短路,避免对空的 stale_from 求 date());只列带 engagement_id 的笔记。
+// 第 2 版尚未发布,这两处加固直接改在第 2 版里(审计 r2 M4,依 VIEW-12)。
 const ENGAGEMENT_BASE_BODY_V2 = `filters:
   and:
     - file.inFolder("${FOLDERS.engagements}")
+    - '!note.engagement_id.isEmpty()'
     - 'deal_id == this.deal_id'
 formulas:
-  stale: 'if(note.outcome.isEmpty() && !note.stale_from.isEmpty() && date(note.stale_from) <= today(), "超期", "")'
+  stale: 'if(!note.outcome.isEmpty(), "", if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), "超期", "")))'
 properties:
   note.last_activity:
     displayName: 最近一次

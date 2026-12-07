@@ -217,11 +217,26 @@ export function frontmatterKeyState(content: string, key: string): 'absent' | 'o
   }
   const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const setterRe = new RegExp(`^(?:${esc}|"${esc}"|'${esc}'):(\\s|$)`);
-  const hits = (f.block === '' ? [] : f.block.split('\n')).filter(line => {
+  const lines = f.block === '' ? [] : f.block.split('\n');
+  const hits: number[] = [];
+  lines.forEach((line, i) => {
     const m = /^("[^"]*"|'[^']*'|[^\s:#-][^:]*):(?:\s+(.*)|\s*)$/.exec(line);
-    return m !== null && unquoteKey((m[1] ?? '').trim()) === key;
+    if (m !== null && unquoteKey((m[1] ?? '').trim()) === key) hits.push(i);
   });
   if (hits.length === 0) return 'absent';
   if (hits.length > 1) return 'unsafe';
-  return setterRe.test(hits[0]!) ? 'ok' : 'unsafe';
+  const at = hits[0]!;
+  if (!setterRe.test(lines[at]!)) return 'unsafe';
+  // 往后看到下一个顶格的键为止(审计 r2 H2):值底下有缩进的子行(嵌套映射)、缩进的续行(多行标量)——
+  // 只要不是块列表项、空行或注释,就说明这个键的值不止这一行,替换会把这些子行吞掉,不安全。
+  const value = lines[at]!.replace(setterRe, '').trim();
+  for (let j = at + 1; j < lines.length; j++) {
+    const l = lines[j]!;
+    if (l.trim() === '' || /^\s*#/.test(l)) continue;
+    if (/^-(\s|$)/.test(l)) { if (value === '') continue; return 'unsafe'; } // 顶格的块列表项只能接在空值后面
+    if (!/^\s/.test(l)) break; // 下一个顶格的键
+    if (value === '' && /^\s+-(\s|$)/.test(l)) continue; // 缩进的块列表项
+    return 'unsafe';
+  }
+  return 'ok';
 }

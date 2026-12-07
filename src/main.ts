@@ -4,7 +4,7 @@ import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
 import { BASE_SPECS, BOARD_BASE_PATH, STALE_BASE_PATH, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
-import { describeRebuild, loadSavedReport, openBase, readManagedBases, rebuildActivity, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
+import { describeRebuild, loadSavedReport, openBase, readManagedBases, rebuildActivity, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, stageDecisionNotices, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
 import { StageChangeModal } from './shell/StageChangeModal';
 import { BaselineModal } from './shell/BaselineModal';
 import { baselineCandidates, findStageViolations, type StageViolation } from './core/stages';
@@ -176,9 +176,9 @@ export default class DealFlowPlugin extends Plugin {
         const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
         new StageChangeModal(this.app, deals, engagements, active?.id ?? null, remembered, async (engagementId, change, author) => {
           // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开、输入保留。
-          const summary = await saveStageDecision(this.app, { engagementId, change, author, day: localToday() });
+          const { summary, warnings } = await saveStageDecision(this.app, { engagementId, change, author, day: localToday() });
           try { await this.patchData(base => ({ ...base, author: authorKey(author) })); } catch { /* 记不住作者名不影响已保存的变更 */ }
-          new Notice(`已记录:${summary}`);
+          for (const n of stageDecisionNotices(summary, warnings)) new Notice(n.message, n.timeout);
         }).open();
       }),
     });

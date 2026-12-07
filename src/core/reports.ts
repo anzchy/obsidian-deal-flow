@@ -393,8 +393,7 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
   for (const i of items) {
     if (!i.change || i.engagementId === null) continue;
     const e = working.find(x => x.id === i.engagementId)!;
-    const deal = deals.find(d => d.id === i.dealId)!;
-    edits.push(...stageChangeEdits(working, e, i.change, deal.path));
+    edits.push(...stageChangeEdits(e, i.change));
     changes.push(`${i.dealName} · ${e.fund}:${i.change.kind === 'outcome' ? `${i.change.from} → 结局「${i.change.outcome}」` : `${i.change.from} → ${i.change.toStage}`}`);
     working = working.map(x => (x.id === e.id ? { ...x, stage: i.change!.kind === 'outcome' ? null : i.change!.toStage, outcome: i.change!.kind === 'outcome' ? i.change!.outcome : null } : x));
   }
@@ -438,6 +437,7 @@ function withActivity(vault: VaultFiles, writes: readonly Write[], replaces: rea
     const c = after.get(e.path);
     if (c !== undefined) after.set(e.path, applyNoteEdit(c, e));
   }
+  // 阶段变化总伴随一条决策事件(新建或替换),所以它的项目已在 touched 里:并行摘要随派生属性一起由 activityPlan 重算(审计 r2 M1)
   if (touched.size === 0) return { edits: [...edits], warnings: [], scope: null };
   // 跟进只动这次事件指向(改前或改后)的那几条;同项目的其他跟进不碰(它们的派生值由启动时的重建维护)
   const scope: ActivityScope = { dealIds: touched, engagementIds: engs };
@@ -485,7 +485,7 @@ export function buildStageDecision(vault: VaultFiles, input: StageDecisionInput,
   }) + `${body}\n`;
   const summary = res.change.kind === 'outcome' ? `${res.change.from} → 结局「${res.change.outcome}」` : `${res.change.from} → ${res.change.toStage}`;
   const writes: Write[] = [{ path: `${FOLDERS.events}/${id}.md`, content }];
-  const act = withActivity(vault, writes, [], [], stageChangeEdits(engagements, e, res.change, deal.path));
+  const act = withActivity(vault, writes, [], [], stageChangeEdits(e, res.change));
   return {
     writes,
     edits: act.edits,
