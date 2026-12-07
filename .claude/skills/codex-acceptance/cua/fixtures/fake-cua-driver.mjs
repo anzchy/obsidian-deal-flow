@@ -1,68 +1,98 @@
 #!/usr/bin/env node
 // 假的 cua-driver,仅测试用。状态放在 FAKE_CUA_STATE 指向的 JSON 文件里,每次调用都记进 calls。
+// 输出形状照真机(cua-driver 0.73.1):status 在跑时写 stdout、退出 0;没在跑时 stderr 一行「Cua Driver daemon is not running」、退出 1。
 // 状态字段:
-//   permissions: { accessibility, screen_recording }
-//   daemons: { "<socket 路径或 default>": { mode, manifestValid, sha } }
-//   statusMode: { "<socket 或 default>": "timeout" | "error" | "garbled" }   status 判断不了的三种情况
-//   serve: { mode, manifestValid, sha, fail, alsoDefault, hang }   serve 起来后守护进程报告的样子;hang = 一直不监听也不退出
-//   windows: [...] 或 listError: "..."(写进 stderr,并在 stdout 也放一份)   call list_windows 的结果
-//   windowsShape: "array" | "structured"
-//   stopFails: ["<socket>"]                                  这些 socket 上 stop 不生效
-import { readFileSync, writeFileSync, mkdirSync, rmdirSync } from 'node:fs';
+//   permissions: { accessibility, screen_recording, exitCode }
+//   daemons: { "<socket 路径或 default>": { mode, manifestValid, sha, stopAt } }   stopAt:stop 之后延迟退出的时刻
+//   statusMode: { "<socket 或 default>": "timeout" | "error" | "garbled" | "stdout-not-running" | "noisy-stderr" | "conflict" }
+//   serve: { mode, manifestValid, sha, fail, alsoDefault, hang, lateBind, breakManifest }
+//     hang:一直不监听、忽略 SIGTERM(只有 SIGKILL 杀得掉);lateBind:看到第一次 stop 之后才开始监听,然后退出
+//     breakManifest:起来后把清单改成不可读(让脚本之后读清单失败)
+//   stopDelayMs:stop 后守护进程延迟多久才真正退出(默认 300)
+//   windows / listError / windowsShape: call list_windows 的结果
+//   stopFails: ["<socket>"]   这些 socket 上 stop 不生效
+import { readFileSync, writeFileSync, mkdirSync, rmdirSync, chmodSync } from 'node:fs';
 
 const file = process.env.FAKE_CUA_STATE;
 // 脚本会把 serve 放到后台、同时轮询 status:读改写状态文件要加锁,否则互相覆盖
-const lock = `${file}.lock`;
-for (let i = 0; ; i++) {
-  try { mkdirSync(lock); break; } catch { if (i > 2000) throw new Error('fake lock timeout'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2); }
+const lockDir = `${file}.lock`;
+let locked = false;
+function lock() {
+  for (let i = 0; ; i++) {
+    try { mkdirSync(lockDir); locked = true; return; } catch { if (i > 2000) throw new Error('fake lock timeout'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2); }
+  }
 }
-let locked = true;
-const unlock = () => { if (locked) { locked = false; try { rmdirSync(lock); } catch {} } };
+function unlock() { if (locked) { locked = false; try { rmdirSync(lockDir); } catch {} } }
 process.on('exit', unlock);
-const st = JSON.parse(readFileSync(file, 'utf8'));
+const load = () => {
+  const st = JSON.parse(readFileSync(file, 'utf8'));
+  st.daemons ??= {};
+  for (const [k, d] of Object.entries(st.daemons)) if (d.stopAt && Date.now() >= d.stopAt) delete st.daemons[k];
+  return st;
+};
+
+lock();
+let st = load();
 const argv = process.argv.slice(2);
 st.calls = [...(st.calls ?? []), argv];
 const save = () => writeFileSync(file, JSON.stringify(st, null, 2));
 const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
 const key = opt('--socket') ?? 'default';
-st.daemons ??= {};
+const NOT_RUNNING = 'Cua Driver daemon is not running';
 const hangForever = () => { unlock(); setInterval(() => {}, 1000); };
+const runningText = (d) => ['Cua Driver daemon is running', `  socket: ${key}`, '  pid: 4242',
+  `  permission mode: ${d.mode}${d.mode === 'bounded' ? ' (trusted_startup_configuration)' : ''}`,
+  `  capability manifest: configured=${d.mode === 'bounded'}, approved_at_startup=true, ${d.manifestValid === false ? 'valid=false' : 'valid=true'}`,
+  `  capability manifest sha256: ${d.sha ?? 'f00d'}`].join('\n');
 
 const [cmd, sub] = argv;
 if (cmd === 'permissions' && sub === 'status') {
   save();
-  console.log(JSON.stringify({ accessibility: st.permissions?.accessibility ?? true, screen_recording: st.permissions?.screen_recording ?? true, daemon_running: false }, null, 2));
-  process.exit(0);
-}
-if (cmd === 'status') {
+  const p = st.permissions ?? {};
+  console.log(JSON.stringify({ accessibility: p.accessibility ?? true, screen_recording: p.screen_recording ?? true, daemon_running: false }, null, 2));
+  process.exit(p.exitCode ?? 0);
+} else if (cmd === 'status') {
   save();
   const sm = st.statusMode?.[key];
-  // 超时前先打印「not running」:只有按超时(退出码为空)判成 unknown 才不会被骗
-  if (sm === 'timeout') { console.log('Cua Driver daemon is not running'); hangForever(); }
+  const d = st.daemons[key];
+  // 超时前先在 stderr 打印「not running」:只有按超时(退出码为空)判成 unknown 才不会被骗
+  if (sm === 'timeout') { console.error(NOT_RUNNING); hangForever(); }
   else if (sm === 'error') { console.error('internal error'); process.exit(3); }
   else if (sm === 'garbled') { console.log('¿qué?'); process.exit(0); }
-  else {
-    const d = st.daemons[key];
-    if (!d) { console.log('Cua Driver daemon is not running'); process.exit(1); }
-    const m = d.manifestValid === false ? 'valid=false' : 'valid=true';
-    console.log(['Cua Driver daemon is running', `  socket: ${key}`, '  pid: 4242',
-      `  permission mode: ${d.mode}${d.mode === 'bounded' ? ' (trusted_startup_configuration)' : ''}`,
-      `  capability manifest: configured=${d.mode === 'bounded'}, approved_at_startup=true, ${m}`,
-      `  capability manifest sha256: ${d.sha ?? 'f00d'}`].join('\n'));
-    process.exit(0);
-  }
+  else if (sm === 'stdout-not-running') { console.log(NOT_RUNNING); process.exit(1); }
+  else if (sm === 'noisy-stderr') { console.error(`${NOT_RUNNING}\nwarning: socket permission denied`); process.exit(1); }
+  else if (sm === 'conflict') { console.log(runningText(d ?? { mode: 'bounded' })); console.error(NOT_RUNNING); process.exit(0); }
+  else if (!d) { console.error(NOT_RUNNING); process.exit(1); }
+  else { console.log(runningText(d)); process.exit(0); }
 } else if (cmd === 'stop') {
-  if (!(st.stopFails ?? []).includes(key)) delete st.daemons[key];
+  const d = st.daemons[key];
+  if (d && !(st.stopFails ?? []).includes(key)) d.stopAt ??= Date.now() + (st.stopDelayMs ?? 300);
   save();
   console.log('stopped');
   process.exit(0);
 } else if (cmd === 'serve') {
   const s = st.serve ?? {};
+  const pidFile = opt('--pid-file');
   st.servePid = process.pid;
-  if (s.hang) { save(); hangForever(); }
-  else {
+  if (pidFile) writeFileSync(pidFile, `${process.pid}\n`);
+  const bind = () => {
     if (!s.fail) st.daemons[key] = { mode: s.mode ?? 'bounded', manifestValid: s.manifestValid ?? true, sha: s.sha ?? 'f00d' };
     if (s.alsoDefault) st.daemons.default = { mode: 'standard' };
+    if (s.breakManifest) chmodSync(opt('--capability-manifest'), 0o000);
+  };
+  if (s.hang) { process.on('SIGTERM', () => {}); save(); hangForever(); }
+  else if (s.lateBind) {
+    process.on('SIGTERM', () => {});
+    save();
+    unlock();
+    setInterval(() => {
+      lock();
+      st = load();
+      if ((st.calls ?? []).some((c) => c[0] === 'stop' && c.includes(key))) { bind(); st.lateBound = true; save(); unlock(); process.exit(0); }
+      unlock();
+    }, 50);
+  } else {
+    bind();
     save();
     process.exit(s.fail ? 1 : 0);
   }

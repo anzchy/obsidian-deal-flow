@@ -36,7 +36,9 @@ description: Run a real-device acceptance test by driving a fixed Codex pane (Or
 
 ## 下拉框与键盘输入(Cua)
 Computer Use 驱动不了 Obsidian 的原生下拉框;Codex 改用 Cua Driver 的 MCP 工具(`list_windows`、`get_window_state`、`set_value`、`click`、`press_key`、`type_text`、`hotkey`),权限由受限守护进程限定在 Obsidian。说明、配置片段、踩过的坑、怎么撤销见 `cua/README.md`。
-- **验收前** `node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start`(先预检权限、清单、默认 socket 上没有守护进程 → 起受限守护进程并确认 bounded → 经受限 socket 确认只开着临时 vault `vault` 一个 Obsidian 窗口 → 再查一次默认 socket;任何一步不过或状态判断不了,就把两个 socket 都停掉并失败。冷启动时窗口检查在起守护进程**之后**,所以开 Codex 前先开好窗口);**验收后** `… stop`。
+- **验收前** `node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start`(先预检权限、清单、默认 socket 上没有守护进程 → 起受限守护进程并确认 bounded → 经受限 socket 确认只开着临时 vault `vault` 一个 Obsidian 窗口 → 再查一次默认 socket;启动开始后任何一步不过、出错、状态判断不了或被中断,就把两个 socket 都停掉、杀掉子进程并复查。冷启动时窗口检查在起守护进程**之后**,所以开 Codex 前先开好窗口);**Codex 开始前**再跑一次 `… check`(经受限 socket 用同一判据查窗口,必须退出 0);**验收后** `… stop`。
+- `start` 启动**之前**就拒绝的情况(默认 socket 上已有守护进程、或状态判断不了)不会替你停它:运行验收的人确认没有别的会话在用 Cua 后跑 `… stop` 清理,再 `start`。
+- **只开着 `vault` 一个 Obsidian 窗口是规程,不是技术强制**:沙箱按应用划分,不按库划分;脚本只在 `start` 与 `check` 两个时间点按标题检查。验收期间不要打开别的库。
 - Codex 验收窗格启动命令:`codex -c features.memories=false --sandbox read-only --ask-for-approval on-request -C <spike vault 目录>`。MCP 只在启动时加载,改配置后重启。
 - `set_value` 总是报「没选中」但值已改:清单里要求**读回**(`get_window_state`)。
 - 仍然**不要**给 Codex 配置无限制的 Cua(MCP 必须带 `--embedded` 与受限 socket)。

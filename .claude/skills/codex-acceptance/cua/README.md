@@ -12,16 +12,21 @@ Codex 验收窗格
 ```
 
 ## 文件
-- `obsidian-bounded.yaml`:能力清单(版本 3)。`expires_after: 6h`、`idle_timeout: 60m`:过期后调用返回 `authorization context expired`,`stop` 再 `start`。`desktop.display: true` 是因为不开它 `list_windows` 本身会被拒;整屏截图仍由「工具不在 `allow.tools` 里」挡住。
+- `obsidian-bounded.yaml`:能力清单(版本 3)。正式使用**固定用这份**:脚本核对它的 sha256 等于 `cua-bounded.mjs` 里的 `PINNED_MANIFEST_SHA256`,不等就拒绝(改清单要同时改这个常量,并重新审计)。`expires_after: 6h`、`idle_timeout: 60m`:过期后调用返回 `authorization context expired`,`stop` 再 `start`。`desktop.display: true` 是因为不开它 `list_windows` 本身会被拒;整屏截图仍由「工具不在 `allow.tools` 里」挡住。
 - `cua-bounded.mjs`:`check`(只读预检)/`start`/`stop`/`status`。只调用 `cua-driver` 的 `status`、`stop`、`serve`、`permissions status`、`call list_windows`。退出码 0 通过、1 不通过或状态无法确认、2 用法错误。守护进程状态查询超时、出错、输出认不出都按失败处理;失败时不回显 `cua-driver` 的输出(可能含窗口标题)。
-- `CUA_DRIVER_BIN` 只给测试用:设了就必须显式给非默认的 `--state-dir`,输出会标 `driver: custom`;正式使用不要设置。
+- `cua-driver` 的位置:先找 `~/.local/bin/cua-driver`,没有再按 `PATH` 找。
+- 只给测试用的开关:`CUA_DRIVER_BIN`(设了就必须显式给非默认的 `--state-dir`,输出会标 `driver: custom`)、`--manifest`(必须同时显式给 `--state-dir`)。正式使用两者都不要用。
 
 ## 用法
 ```bash
 node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start    # 验收前:预检 → 起受限守护进程 → 确认 bounded、只开着 vault 一个窗口
+node .claude/skills/codex-acceptance/cua/cua-bounded.mjs check    # Codex 开始前再核对一次(同一判据,经受限 socket 查窗口)
 node .claude/skills/codex-acceptance/cua/cua-bounded.mjs status   # 随时:受限 socket 应为 bounded,默认 socket 应为 not running
 node .claude/skills/codex-acceptance/cua/cua-bounded.mjs stop     # 验收后:两个 socket 都停掉并确认 not running
 ```
+- `start` 在启动**之前**发现默认 socket 上已有守护进程(或状态判断不了)时只拒绝,**不会替你停它**(它可能是别人正在用的)。由运行验收的人(device-tester 或调度者)确认没有别的会话在用 Cua 后,运行 `stop` 清理(它停两个 socket),再 `start`。
+- 启动开始之后,任何失败、异常或 Ctrl-C/SIGTERM 都会回滚:停两个 socket、杀掉本次起的 `serve` 子进程,再重新查一遍两边,确认都停了才说「已确认停掉」。
+- `stop` 的等待上限:先杀子进程(最多约 5 秒),之后最多 `--stop-timeout-s`(默认 5 秒)反复查询,每次查询的超时被剩余时间截短(最少 0.2 秒)。
 Codex 验收窗格启动(MCP 在会话**启动时**才加载,改配置后要重启):
 ```bash
 codex -c features.memories=false --sandbox read-only --ask-for-approval on-request -C <spike vault 目录>
@@ -40,7 +45,7 @@ enabled_tools = ["list_windows", "get_window_state", "set_value", "click", "doub
 **不要**给 Codex 配置无限制的 Cua(不带 `--embedded`、不带受限 socket、或 `serve` 不带 `--permission-mode bounded`)。
 
 ## 使用前提
-- 只开着临时 vault `vault` 一个 Obsidian 窗口。沙箱**按应用划分,不按 vault 划分**,分不清临时 vault 与真实库;`start` 起守护进程后检查:恰好 1 个窗口、标题以 ` - vault - Obsidian[ 版本]` 结尾、不含真实库名;不过就把守护进程停掉。只报窗口数量,不输出标题。
+- **验收期间只允许打开临时 vault `vault` 一个 Obsidian 窗口。这是规程,不是技术强制**:沙箱按应用(`md.obsidian`)划分,不按库划分,守护进程本身分不清临时 vault 与真实库;验收途中有人打开真实库,Codex 就能操作它。脚本只在两个时间点按窗口标题检查(`start` 起守护进程之后、Codex 开始前的 `check`):恰好 1 个窗口、标题以 ` - vault - Obsidian[ 版本号]` 结尾、任何一段都不包含已知真实库名;只报窗口数量,不输出标题。
 - 辅助功能与屏幕录制已授予 Cua Driver(`cua-driver permissions status`;没有就 `cua-driver permissions grant`)。
 
 ## 踩过的坑
