@@ -37,6 +37,8 @@ Obsidian 插件:把投资例会/周报与项目台账连成一条时间线(Base 
 - **监听器**(`.claude/skills/delegator-listener/`):每次派工(实施、审计、真机验收)都**先登记监听事件、再启动对方**;结果由已脱离的 worker 写进 `~/.deal-flow/listeners/<事件>/`,调度者后台 `wait` 被唤醒。真机跑过的只有 `exit-notify` + `codex-rollout`(t09-diag-d1、t09-e1 是第 1 轮修复之前的版本;第 2 轮修复后的版本于 2026-12-06 跑通一次短任务 lsn-probe-1;第 3、4、5 轮改动未真机复验);`report` 信号还没在真实的实施或审计里用过;`orca-terminal`、`orca-idle` 是实验性的(需 `--experimental`)。
 - 实施与审计的完成信号:原子发布的报告文件里恰有一行 `Report-Task: <回合 ID>`;验收脚本自动以 Run ID 登记。每轮跑 `listen-notify.mjs status`,退出码 3 表示有事要处理;通知不是验收结论,核对后 `ack`,定期 `prune`。
 - 起因:T09 的等待者会话被中止,`ALL PASS` 没人接收(见技能 SKILL.md 的事故复盘)。
+- **审计者**:运行器用 `ls -d ~/.claude/plugins/cache/xiaolai/cc-suite/*/scripts/<codex|agy>-runner.mjs | sort -V | tail -1` 取最新版,找不到就报「运行器不存在」并 FAIL,不改成自己读代码;报告头部写明 `审计者: …`,Claude 静态阅读的标「非独立审计」。给 Agy 的提示写「只读文件,不要运行任何命令」并先把 diff 写进文件。沙箱跑不了变异验证就标「没验证」,不声称已跑。
+- **真机下拉框与键盘(Cua)**:Codex 通过 MCP 用受限的 Cua Driver 守护进程(只放行 Obsidian),说明见 `.claude/skills/codex-acceptance/cua/README.md`。验收前 `node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start`、验收后 `stop`;只开着临时 vault `vault` 一个 Obsidian 窗口;Codex 窗格带 `-c features.memories=false` 启动;不要给 Codex 配置无限制的 Cua。脚本只用假 `cua-driver` 测过,真机全流程未验证。
 
 ## Agent skills
 

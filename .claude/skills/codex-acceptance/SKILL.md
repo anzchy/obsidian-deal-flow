@@ -34,6 +34,13 @@ description: Run a real-device acceptance test by driving a fixed Codex pane (Or
    | 6 | 配置错误(窗格不存在、找不到会话、监听器登记失败);或任务发送**没得到确认** | 看 stderr:写着「事件 <ID> 仍在等待,取回命令:…」时**不要重跑**——Codex 可能已经收到,照那条命令(已做 shell 引用,可原样复制)后台取回;orca 给了请求 ID 的,记在事件目录 `task-send.json`(只有确认 Codex 没收到时才用 `orca terminal send … --retry-request <ID>` 重放;提示写「窗格已换代」时**不要**重放,先人工核对窗格)。只有 orca 能证明没送达(`terminal_handle_stale`、`terminal_not_found`、runtime 身份核对失败,或错误数据里 `requestSent:false`/`effectsApplied:false`)**且没有**标 `deliveryOutcome:'unknown'`/`retrySafe:false` 时才会取消事件;发送只到 `input_accepted`(没看到 `turn_started`)不算失败,脚本照常等;其余情况修配置再跑 |
 5. **永远独立核对**:Codex 说 PASS 的关键步骤,你自己读文件确认(校验和、deal_id、文件数)。Codex 的报告是证据之一,不是唯一证据。
 
+## 下拉框与键盘输入(Cua)
+Computer Use 驱动不了 Obsidian 的原生下拉框;Codex 改用 Cua Driver 的 MCP 工具(`list_windows`、`get_window_state`、`set_value`、`click`、`press_key`、`type_text`、`hotkey`),权限由受限守护进程限定在 Obsidian。说明、配置片段、踩过的坑、怎么撤销见 `cua/README.md`。
+- **验收前** `node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start`(预检权限、默认 socket 没有无限制守护进程、只开着临时 vault `vault` 一个 Obsidian 窗口,再起受限守护进程并确认 bounded);**验收后** `… stop`。
+- Codex 验收窗格启动命令:`codex -c features.memories=false --sandbox read-only --ask-for-approval on-request -C <spike vault 目录>`。MCP 只在启动时加载,改配置后重启。
+- `set_value` 总是报「没选中」但值已改:清单里要求**读回**(`get_window_state`)。
+- 仍然**不要**给 Codex 配置无限制的 Cua(MCP 必须带 `--embedded` 与受限 socket)。
+
 ## 调用者被杀了怎么办
 脚本或调用它的会话(如 device-tester)被杀,worker 照样等,结果写进 `~/.deal-flow/listeners/<Run ID>/notification.txt`。调度者每轮跑 `listen-notify.mjs status`:看到 `attention … <Run ID> … why=no-waiter`,就后台跑 `listen-notify.mjs wait --event <Run ID>` 取回。**不要**因为等待者死了就重跑验收。
 
@@ -44,3 +51,4 @@ description: Run a real-device acceptance test by driving a fixed Codex pane (Or
 - 只适用于 Orca 管理的 Codex 窗格(herdr 管不到 Orca 窗格;herdr 自己的窗格另有 `herdr agent wait`)。
 - `/clear` 是否生效通过"出现新会话文件且只含本次提示"判断。
 - 超时/停滞只能发现,不能替用户点授权。
+- `cua-bounded.mjs` 只用假的 `cua-driver` 测过,真机全流程没跑过(见 `cua/README.md`「没验证」)。
