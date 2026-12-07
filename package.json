@@ -11,9 +11,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:scripts": "node --test 'scripts/**/*.test.mjs'",
-    "check": "npm run typecheck && npm run test && npm run test:scripts && npm run build",
+    "check": "npm run typecheck && npm run test && npm run test:scripts && npm run test:skills && npm run build",
     "check:pr": "node scripts/ci/check-pr-rules.mjs",
-    "install-dev": "node scripts/install-dev.mjs"
+    "install-dev": "node scripts/install-dev.mjs",
+    "test:skills": "node --test \".claude/skills/**/*.test.mjs\""
   },
   "license": "UNLICENSED",
   "devDependencies": {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyNoteEdit, describeStageChange, engagementPatches, findStageViolations, isLockedEvent, parseStageChoice, resolveStageChange, stageChangeEdits, stageEventFields, stageOptions, STAGES, type StageChange } from '../../src/core/stages';
+import { applyNoteEdit, describeStageChange, engagementPatches, findStageViolations, isLockedEvent, isProtectedEvent, parseStageChoice, resolveStageChange, stageChangeEdits, stageEventFields, stageOptions, STAGES, type StageChange } from '../../src/core/stages';
 import { buildSave, validateRows, PROJECT_ONLY, type Row } from '../../src/core/reports';
 import { listEngagements } from '../../src/core/engagements';
 import { parseFrontmatter } from '../../src/core/frontmatter';
@@ -112,7 +112,7 @@ describe('what a change writes', () => {
   });
 });
 
-describe('isLockedEvent (WEEK-10 lock)', () => {
+describe('isLockedEvent (an edge in the stage history: has stage_to or outcome)', () => {
   it('locks events that carry a stage change or an outcome, and only those', () => {
     expect(isLockedEvent({ type: '决策', stage_to: '初聊' })).toBe(true);
     expect(isLockedEvent({ type: '决策', outcome: '放弃' })).toBe(true);
@@ -340,5 +340,21 @@ describe('findStageViolations (property edits cannot silently bypass the rules)'
   it('on the same day, any of that day\'s events may explain the state (order within a day is not recorded)', () => {
     const v = vault(eng('eng-a', 'd-1', { stage: '初聊' }), ev('ev-1', 'eng-a', '2026-12-03', 'stage_from: 线索\nstage_to: 初聊\n'), ev('ev-2', 'eng-a', '2026-12-03', 'stage_from: 初聊\nstage_to: 深入\n'), ev('ev-3', 'eng-a', '2026-12-03', 'stage_from: 深入\nstage_to: 初聊\nreason: 回头看\n'));
     expect(findStageViolations(v)).toEqual([]);
+  });
+});
+
+describe('isProtectedEvent (WEEK-10: may not be removed or modified in the weekly report)', () => {
+  it('protects an event with any of stage_from, stage_to, outcome, reason', () => {
+    for (const k of ['stage_from', 'stage_to', 'outcome', 'reason']) expect(isProtectedEvent({ type: '决策', [k]: '某值' })).toBe(true);
+    expect(isProtectedEvent(stageEventFields(ok(at('线索'), { toStage: '初聊' })))).toBe(true);
+  });
+  it('does not protect a plain event, or one whose four keys are empty', () => {
+    expect(isProtectedEvent({ event_id: 'ev-1', type: '进展' })).toBe(false);
+    expect(isProtectedEvent({ stage_from: null, stage_to: '  ', outcome: [], reason: false })).toBe(false);
+  });
+  it('protects malformed non-text values too (a list or true), rather than letting them be deleted', () => {
+    expect(isProtectedEvent({ stage_to: ['初聊'] })).toBe(true);
+    expect(isProtectedEvent({ outcome: true })).toBe(true);
+    expect(isLockedEvent({ stage_to: ['初聊'] })).toBe(false); // 阶段历史只认文字,两个谓词用途不同
   });
 });

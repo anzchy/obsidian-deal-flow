@@ -178,3 +178,24 @@ export function setFrontmatterKey(content: string, key: string, value: Value): s
   }
   return crlf ? out.replace(/\n/g, '\r\n') : out;
 }
+
+/**
+ * 只替换正文:frontmatter(含 BOM、围栏、注释、用户加的属性)逐字节保留。原文用 CRLF 时新正文也写成 CRLF;混用两种换行时停下。
+ * 没有 frontmatter 时整篇换成新正文(保留 BOM)。
+ */
+export function setNoteBody(content: string, rawBody: string): string {
+  const body = rawBody.replace(/\r\n/g, '\n'); // 先统一成 LF,下面按原文的风格再转一次,不会出现 \r\r\n
+  const crlf = content.includes('\r\n');
+  if (crlf && /(^|[^\r])\n/.test(content)) throw new Error('这篇笔记里混用了两种换行符(Windows 与 Unix),为避免改动正文,已停止。请先统一换行再试。');
+  const text = crlf ? content.replace(/\r\n/g, '\n') : content;
+  const f = locate(text);
+  let out: string;
+  if (!f) {
+    const rest = text.startsWith(BOM) ? text.slice(BOM.length) : text;
+    if (/^---[ \t]*(\n|$)/.test(rest)) throw new Error('这篇笔记开头有 frontmatter 标记但没有闭合(缺少单独一行的 ---),为避免改动正文,已停止。请先修好它。');
+    out = `${text.startsWith(BOM) ? BOM : ''}${body}`;
+  } else {
+    out = `${text.slice(0, text.length - f.rest.length)}\n${body}`;
+  }
+  return crlf ? out.replace(/\n/g, '\r\n') : out;
+}

@@ -34,6 +34,9 @@ Obsidian 插件:把投资例会/周报与项目台账连成一条时间线(Base 
 - **Agy**:读 `.agent/agents/`(软链接指向 `../.claude/agents`);它不读 `.claude/agents`。agy 的 `model` 只认 `inherit/flash/pro`,写 `model: opus` 整份文件会被**静默跳过**,所以钉模型的 `planner`、`delegator` 只在 Claude 里可见,其余 `model: inherit`。工具限制用 Claude 的 `disallowedTools`,**不写 `tools`**(agy 的工具名与 Claude 不同,写了会报错)。
 - **Codex**:只认 `.codex/agents/*.toml`,由 `node scripts/sync-agents.mjs` 生成;改了源文件要重跑,`--check` 可检查是否过期。Codex 的沙箱由父会话决定,agent 文件里不设。
 - 实施者用 `claude --agent implementor` 起独立会话;主会话只调度与核对,不编码。
+- **监听器**(`.claude/skills/delegator-listener/`):每次派工(实施、审计、真机验收)都**先登记监听事件、再启动对方**;结果由已脱离的 worker 写进 `~/.deal-flow/listeners/<事件>/`,调度者后台 `wait` 被唤醒。真机跑过的只有 `exit-notify` + `codex-rollout`(t09-diag-d1、t09-e1 是第 1 轮修复之前的版本;第 2 轮修复后的版本于 2026-12-06 跑通一次短任务 lsn-probe-1;第 3、4、5 轮改动未真机复验);`report` 信号还没在真实的实施或审计里用过;`orca-terminal`、`orca-idle` 是实验性的(需 `--experimental`)。
+- 实施与审计的完成信号:原子发布的报告文件里恰有一行 `Report-Task: <回合 ID>`;验收脚本自动以 Run ID 登记。每轮跑 `listen-notify.mjs status`,退出码 3 表示有事要处理;通知不是验收结论,核对后 `ack`,定期 `prune`。
+- 起因:T09 的等待者会话被中止,`ALL PASS` 没人接收(见技能 SKILL.md 的事故复盘)。
 
 ## Agent skills
 

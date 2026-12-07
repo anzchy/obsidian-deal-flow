@@ -98,7 +98,20 @@ export function describeStageChange(c: StageChange): string {
   return `结局:${c.outcome}${why}`;
 }
 
-/** 已记录阶段变化或结局的事件:不可被删除,只能用新事件更正。 */
+/**
+ * 编辑周报时**不可删除、不可修改**的事件(只表示这一点,不表示「这条事件发生过阶段变化」——那是 isLockedEvent)。
+ * 规则:stage_from、stage_to、outcome、reason 四个键里任何一个有值就受保护。阶段变化决策写入时总会带这四个键;
+ * 属性被手工改坏、只剩其中一两个的,也可能原本记录过阶段变化,宁可锁住,不在周报编辑里删除或改写它。
+ * 「有值」:非空白的文字、非空的列表、布尔值 true(都不是插件会写的形状,说明被手改过,一律从严锁住);
+ * null、缺失、空白文字、空列表、false 算没有值。普通记录不会带这四个键,所以只带 reason 的也锁(从严)。
+ */
+export function isProtectedEvent(data: Frontmatter): boolean {
+  const has = (v: unknown): boolean =>
+    (typeof v === 'string' && v.trim() !== '') || (Array.isArray(v) && v.length > 0) || v === true;
+  return has(data.stage_from) || has(data.stage_to) || has(data.outcome) || has(data.reason);
+}
+
+/** 已记录阶段变化或结局的事件(有 stage_to 或 outcome):是阶段历史上的一条边;不可被删除,只能用新事件更正。 */
 export function isLockedEvent(data: Frontmatter): boolean {
   const has = (v: unknown): boolean => typeof v === 'string' && v.trim() !== '';
   return has(data.stage_to) || has(data.outcome);

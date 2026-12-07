@@ -8,7 +8,7 @@ import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
 import { applyNoteEdit, baselineCandidates, baselineEdit, candidateKey, findStageViolations, relatedEventsOf, type BaselineCandidate } from '../core/stages';
-import { buildSave, buildStageDecision, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
+import { buildSave, buildStageDecision, loadReport, type LoadedReport, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
 import { FOLDERS } from '../core/paths';
 import { runReportSave, writeAtomicallyUnlocked } from './journal';
 import { ChangeWatcher } from './change-watcher';
@@ -86,17 +86,39 @@ export function registerFolder(app: App, dealId: string, rawPath: string, port: 
   });
 }
 
-/** 保存周报:整个 读取 → 构建 → 原子写入 都在共享保存锁内执行,完成后打开周报。返回保存预览里的计划。 */
-export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string }> {
-  const { plan, path, note } = await runReportSave(async () => {
+/**
+ * 保存周报:整个 读取 → 构建 → 原子写入 都在共享保存锁内执行,完成后打开周报。返回保存预览里的计划与周报路径。
+ * 编辑已存周报时(input.base),改动的事件笔记与周报整篇替换,移除的事件先移到暂存区,全部与新建一起全有或全无;
+ * 提交之前再读一遍盘,确认这份周报载入出来正好是写进去的样子(没有同步冲突出的副本、没有别处插进来的改动)。
+ */
+export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
+  const warnings: string[] = [];
+  const { plan, path } = await runReportSave(async () => {
     const files = await readVaultFiles(app, true);
-    const { writes, plan, edits } = buildSave(files, input, random);
-    const created = await writeAtomicallyUnlocked(app, writes, edits); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
-    const path = plan.files[0]!; // 以 buildSave 为准,不另行重算
-    return { plan, path, note: created.find(f => f.path === path) };
+    const { writes, plan, edits, replaces, removes } = buildSave(files, input, random);
+    const path = plan.report!;
+    const expected = new Map<string, string>([...writes.map(w => [w.path, w.content] as const), ...replaces.map(r => [r.path, r.after] as const)]);
+    const revalidate = async (phase: 'before-write' | 'before-commit'): Promise<void> => {
+      if (phase !== 'before-commit' || !input.base) return;
+      const now = await readVaultFiles(app, true);
+      for (const [p, c] of expected) if (now.get(p) !== c) throw new Error(`「${p}」在保存过程中被改动过,为避免覆盖,已取消保存。`);
+      let again: LoadedReport | null;
+      try { again = loadReport(now, input.author, input.week); } catch (e) { throw new Error(`保存过程中这份周报的事件被别处改动过(${e instanceof Error ? e.message : String(e)}),已取消保存。`); }
+      const got = (again?.rows ?? []).map(r => r.eventId!).sort().join(',');
+      const want = [...plan.keep, ...plan.add].map(i => i.id).sort().join(',');
+      if (again === null || got !== want) throw new Error('保存过程中这份周报的事件被别处改动过,已取消保存。');
+    };
+    await writeAtomicallyUnlocked(app, writes, edits, { replaces, removes, revalidate, warn: m => warnings.push(m) }); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
+    return { plan, path };
   });
-  if (note) await app.workspace.getLeaf(false).openFile(note);
-  return { plan, path };
+  const note = asFile(app, path);
+  if (note && !plan.noop) { try { await app.workspace.getLeaf(false).openFile(note); } catch { /* 已保存;打开失败不算保存失败 */ } }
+  return { plan, path, warnings };
+}
+
+/** 读出这位作者这一周已存的周报(没有返回 null;数据对不上抛出 ReportError,消息可直接给用户看)。只读。 */
+export async function loadSavedReport(app: App, author: string, week: string): Promise<LoadedReport | null> {
+  return loadReport(await readVaultFiles(app, true), author, week);
 }
 
 /**
@@ -189,7 +211,7 @@ async function verifyWritten(app: App, shown: readonly BaselineCandidate[]): Pro
 
 /** 保存前的预览:不写任何文件。 */
 export async function previewReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<SavePlan> {
-  return buildSave(await readVaultFiles(app, true), input, random).plan;
+  return buildSave(await readVaultFiles(app, true), input, random, { preview: true }).plan;
 }
 
 export async function openLedger(app: App): Promise<void> {
