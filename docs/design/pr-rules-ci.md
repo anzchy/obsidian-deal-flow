@@ -48,7 +48,7 @@
 - `check.yml`:`pull_request` 与对 `main` 的 `push`;`npm ci` → `npm run check` → `node scripts/sync-agents.mjs --check`。`cancel-in-progress` 只对 PR 生效,对 main 的 push 每次都跑完。
 - Node 版本:仓库原来没有 `engines` 与 `.nvmrc`;新增 `.nvmrc` 写 `22`(本机开发用 22.x,依赖里最严的要求是 vite 的 `^20.19.0 || >=22.12.0`)。`check` 用 `node-version-file: .nvmrc` 与 setup-node 的 npm 缓存;`pr-rules` 写死 `22`(见上)。
 - 第三方 action 按提交 SHA 固定,注释写版本号:`actions/checkout` v7.0.1、`actions/setup-node` v7.2.0(SHA 用 `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` 取得,两个都是指向提交的轻量标签)。不用 `secrets`。
-- 测试的平台依赖:现有 vitest 测试只用 `os.tmpdir()`,没有依赖 macOS 的部分,CI 里不跳过任何测试。
+- 测试的平台依赖:vitest 测试只用 `os.tmpdir()`,不跳过任何一条。`test:skills` 里 `delegator-listener` 有一条断言依赖 macOS 的 pid 上限(`ps -p 999999` 在 macOS 报「process id too large」,Linux 上 999999 在范围内),只在 macOS 上断言,其它平台用 `t.diagnostic` 明确说明跳过;同一测试的其余断言照常运行。
 
 ## 已知限制
 
