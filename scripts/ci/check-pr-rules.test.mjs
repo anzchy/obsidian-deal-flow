@@ -911,3 +911,77 @@ test('decorated headers (**ID**, `状态`) are still recognised', () => {
   const m = parseLedger(LEDGER().replace('| ID | 能力 | 状态 |', '| **ID** | 能力 | `状态` |'));
   assert.equal(m.status.get('DEMO-01'), 'Partial');
 });
+
+// =====================================================================
+// 第 3 轮复核(FIX-ci-r3):表格遇到不含竖线的行就结束;说明表也校验;围栏按字符与长度关闭
+// =====================================================================
+
+// 说明表后面不空行,直接跟标题与新功能表(AI 写 markdown 常这样)
+const NEW_TABLE = '## 新功能\n| ID | 能力 | 状态 |\n|---|---|---|\n| ZZ-01 | 新能力 | Shipped |\n';
+const glued = (base) => base.replace('| `Partial` | 有限制 |\n', `| \`Partial\` | 有限制 |\n${NEW_TABLE}`);
+
+test('r3-1a: a feature table right after the status table and a heading (no blank lines) is recognised', () => {
+  const m = parseLedger(glued(LEDGER()));
+  assert.equal(m.status.get('ZZ-01'), 'Shipped');
+  assert.equal(m.status.get('DEMO-01'), 'Partial');
+});
+
+test('r3-1b: code PR adding a glued Shipped row while deleting another Shipped word (count unchanged) is rejected', () => {
+  const text = glued(LEDGER()).replace('| `Shipped` | 真机验过 |\n', '');
+  assert.equal(shippedCount(text), shippedCount(LEDGER()), '计数持平,兜底不起作用');
+  const r = codePrWithLedger(text);
+  assert.deepEqual(rules(r), ['shipped-outside-validation']);
+  assert.match(r.violations[0].message, /ZZ-01/);
+});
+
+test('r3-1c: validation-record PR that only renames an old record and adds a glued Shipped row is rejected', () => {
+  const cwd = makeRepo();
+  renameSync(join(cwd, 'docs/validation/OLD-2026-01-01.md'), join(cwd, 'docs/validation/ZZ-2026-02-02.md'));
+  write(cwd, 'docs/feature-ledger.md', glued(LEDGER()));
+  commit(cwd, `docs: 改名凑记录${VAL}`);
+  const r = run(cwd);
+  assert.equal(r.category, 'validation-record');
+  assert.deepEqual(rules(r), ['shipped-outside-validation']);
+});
+
+test('r3-1: a delimiter row inside a table body (two tables glued together) fails closed', () => {
+  const twoTables = LEDGER().replace('| `Partial` | 有限制 |\n', '| `Partial` | 有限制 |\n| ID | 状态 |\n|---|---|\n| ZZ-01 | Shipped |\n');
+  assert.throws(() => parseLedger(twoTables), /分隔行/);
+});
+
+test('r3-1: a pipe row cut off from its table by a plain line fails closed', () => {
+  assert.throws(() => parseLedger(LEDGER().replace('| DEMO-02 |', '一行正文\n| DEMO-02 |')), /不在任何表格里/);
+});
+
+test('r3-1: rows of the status definition table are validated (enum values, no duplicates, widths)', () => {
+  assert.throws(() => parseLedger(LEDGER().replace('| `Partial` | 有限制 |', '| `Partial` | 有限制 |\n| ZZ-01 | 新能力 |')), /状态定义表/);
+  assert.throws(() => parseLedger(LEDGER().replace('| `Partial` | 有限制 |', '| `Partial` | 有限制 |\n| `Partial` | 又一次 |')), /重复/);
+  assert.throws(() => parseLedger(LEDGER().replace('| `Partial` | 有限制 |', '| `Partial` | 有限制 | 多一格 |')), /格/);
+});
+
+test('r3-1: other ID-less tables also get row width checks', () => {
+  assert.throws(() => parseLedger(`${LEDGER()}\n| 版本 | 门槛 |\n|---|---|\n| v1 | 甲 | 乙 |\n`), /3 格,表头有 2 格/);
+});
+
+// ---------- r3-2 围栏按字符与长度关闭 ----------
+
+test('r3-2: a shorter fence or a fence with an info string does not close a longer fence', () => {
+  // 用 ~~~~md 开的块里,~~~text 与 ~~~ 都不能关闭它;块里的「表格」不算
+  const inner = '~~~~md\n~~~text\n| ID | 状态 |\n|---|---|\n| ZZ-01 | Shipped |\n~~~\n~~~~\n';
+  const m = parseLedger(`${LEDGER()}\n${inner}`);
+  assert.equal(m.status.has('ZZ-01'), false);
+  assert.throws(() => parseLedger(`${LEDGER()}\n~~~~md\n~~~text\n`), /未闭合/);
+  assert.throws(() => parseLedger(`${LEDGER()}\n\`\`\`\`\n\`\`\`\n`), /未闭合/);
+  assert.throws(() => parseLedger(`${LEDGER()}\n\`\`\`\n~~~\n`), /未闭合/);
+});
+
+test('r3-2: a fence closed by the same character with an equal or longer run and nothing after it', () => {
+  assert.equal(parseLedger(`${LEDGER()}\n\`\`\`js\ncode\n\`\`\`\`\n`).status.size, 3);
+  assert.equal(parseLedger(`${LEDGER()}\n~~~\ncode\n~~~  \n`).status.size, 3);
+});
+
+test('r3-2: a same-length fence line with an info string does not close the block', () => {
+  // ``` 开的块里,```js 不是关闭行;块里的表不算,之后的 ``` 才关闭
+  const m = parseLedger(`${LEDGER()}\n\`\`\`\n\`\`\`js\n| ID | 状态 |\n|---|---|\n| ZZ-01 | Shipped |\n\`\`\`\n`);
+  assert.equal(m.status.has('ZZ-01'), false);
+});

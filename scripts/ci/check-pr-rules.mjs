@@ -150,10 +150,71 @@ export function normalizeStatus(cell, where) {
 }
 
 /**
+ * 读出账簿里的所有表格(不做内容校验)。
+ * - 表头:含 `|` 的行,下一行是分隔行(格数必须相同)。
+ * - 表体:从分隔行之后开始,**遇到第一行不含 `|` 的行就结束**(空行、标题、正文都算),这一行交回外层重新判断;
+ *   表体里再出现分隔行 → 两张表之间缺少分隔,失败。
+ * - 代码围栏里的行不算;围栏只在「同一字符、长度不小于开启长度、后面没有其它文字」的行关闭。
+ */
+function readTables(lines) {
+  const tables = [];
+  let fence = null; // { ch, len }
+  for (let i = 0; i < lines.length; i++) {
+    const fm = lines[i].match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence === null && fm) { fence = { ch: fm[1][0], len: fm[1].length }; continue; }
+    if (fence !== null) {
+      if (fm && fm[1][0] === fence.ch && fm[1].length >= fence.len && fm[2].trim() === '') fence = null;
+      continue;
+    }
+    if (!lines[i].includes('|')) continue;
+    if (!isDelimiter(lines[i + 1] ?? '')) {
+      // 以 | 开头却不属于任何表格(比如被一行正文或标题从上一张表切开):不猜,失败
+      if (lines[i].trim().startsWith('|')) throw new Error(`第 ${i + 1} 行像表格行,但不在任何表格里(上面缺表头,或被正文/标题与表格隔开)`);
+      continue;
+    }
+    const header = splitRow(lines[i]).map(clean);
+    if (splitRow(lines[i + 1]).length !== header.length) throw new Error(`第 ${i + 1} 行的表头与分隔行格数不同`);
+    const rows = [];
+    let j = i + 2;
+    for (; j < lines.length && lines[j].includes('|'); j++) {
+      if (isDelimiter(lines[j])) throw new Error(`第 ${j + 1} 行在表格中间又出现分隔行:两张表之间要用空行或标题隔开`);
+      rows.push({ n: j + 1, cells: splitRow(lines[j]) });
+    }
+    tables.push({ n: i + 1, header, rows });
+    i = j - 1;
+  }
+  if (fence !== null) throw new Error('有未闭合的代码块');
+  return tables;
+}
+
+function checkRowWidths(t) {
+  const bad = t.rows.find((r) => r.cells.length !== t.header.length);
+  if (bad) throw new Error(`第 ${bad.n} 行有 ${bad.cells.length} 格,表头有 ${t.header.length} 格`);
+}
+
+/** 没有「ID」列的表:状态定义表的每行第一格必须是不重复的状态值;其它表不得有「状态」列或状态值。 */
+function checkNonIdTable(t) {
+  const isEnumTable = t.header.length === ENUM_TABLE.length && t.header.every((h, k) => h === ENUM_TABLE[k]);
+  if (isEnumTable) {
+    const seen = new Set();
+    for (const r of t.rows) {
+      const v = normalizeStatus(r.cells[0], `第 ${r.n} 行(状态定义表)`);
+      if (seen.has(v)) throw new Error(`第 ${r.n} 行:状态定义表里 ${v} 重复`);
+      seen.add(v);
+    }
+    return;
+  }
+  if (t.header.includes('状态')) throw new Error(`第 ${t.n} 行的表有「状态」列但没有「ID」列`);
+  const bad = t.rows.find((r) => r.cells.some(looksLikeStatus));
+  if (bad) throw new Error(`第 ${bad.n} 行有状态值,但所在的表没有「ID」列`);
+}
+
+/**
  * 返回 { status: Map<ID, 状态>, ids: Set<ID> }。无法可靠解析就抛错(fail-closed)。
- * - 表头有「ID」与「状态」:功能表;每行格数必须与表头相同,状态必须是枚举值,ID 不得重复。
+ * - 每张表每行格数必须等于表头;表头里「ID」「状态」各最多一次。
+ * - 表头有「ID」与「状态」:功能表;状态必须是枚举值,ID 不得重复。
  * - 有「ID」无「状态」(如「不做」):只记 ID(「—」除外);有任何一格像状态值就失败。
- * - 无「ID」:除状态枚举表(表头正好是「状态 | 含义」)外,有「状态」列或任何一格像状态值就失败。
+ * - 无「ID」:见 checkNonIdTable。
  */
 export function parseLedger(text) {
   const lines = text.split('\n');
@@ -164,33 +225,16 @@ export function parseLedger(text) {
   const status = new Map();
   const ids = new Set();
   let featureTables = 0;
-  let fence = null;
-  for (let i = 0; i < lines.length; i++) {
-    const fm = lines[i].match(/^\s{0,3}(`{3,}|~{3,})/);
-    if (fm) { fence = fence === null ? fm[1][0] : (fm[1][0] === fence ? null : fence); continue; }
-    if (fence !== null || !lines[i].includes('|') || !isDelimiter(lines[i + 1] ?? '')) continue;
-    const header = splitRow(lines[i]).map(clean);
-    if (splitRow(lines[i + 1]).length !== header.length) throw new Error(`第 ${i + 1} 行的表头与分隔行格数不同`);
-    const rows = [];
-    let j = i + 2;
-    for (; j < lines.length && lines[j].trim() !== ''; j++) rows.push({ n: j + 1, cells: splitRow(lines[j]) });
-    i = j - 1;
+  for (const t of readTables(lines)) {
+    checkRowWidths(t);
     for (const name of ['ID', '状态']) {
-      if (header.filter((h) => h === name).length > 1) throw new Error(`第 ${i + 1} 行附近的表头里「${name}」出现了不止一次`);
+      if (t.header.filter((h) => h === name).length > 1) throw new Error(`第 ${t.n} 行的表头里「${name}」出现了不止一次`);
     }
-    const idCol = header.indexOf('ID');
-    const statusCol = header.indexOf('状态');
-    const isEnumTable = header.length === ENUM_TABLE.length && header.every((h, k) => h === ENUM_TABLE[k]);
-    if (idCol === -1) {
-      if (isEnumTable) continue;
-      if (statusCol !== -1) throw new Error(`第 ${i + 1} 行附近的表有「状态」列但没有「ID」列`);
-      const bad = rows.find((r) => r.cells.some(looksLikeStatus));
-      if (bad) throw new Error(`第 ${bad.n} 行有状态值,但所在的表没有「ID」列`);
-      continue;
-    }
+    const idCol = t.header.indexOf('ID');
+    const statusCol = t.header.indexOf('状态');
+    if (idCol === -1) { checkNonIdTable(t); continue; }
     if (statusCol !== -1) featureTables++;
-    for (const r of rows) {
-      if (r.cells.length !== header.length) throw new Error(`第 ${r.n} 行有 ${r.cells.length} 格,表头有 ${header.length} 格`);
+    for (const r of t.rows) {
       const id = clean(r.cells[idCol]);
       if (statusCol === -1) {
         if (r.cells.some(looksLikeStatus)) throw new Error(`第 ${r.n} 行有状态值,但所在的表没有「状态」列`);
@@ -203,7 +247,6 @@ export function parseLedger(text) {
       ids.add(id);
     }
   }
-  if (fence !== null) throw new Error('有未闭合的代码块');
   if (featureTables === 0) throw new Error('没有找到任何带「ID」与「状态」列的功能表');
   return { status, ids };
 }
