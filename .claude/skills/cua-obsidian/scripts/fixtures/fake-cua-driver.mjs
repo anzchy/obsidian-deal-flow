@@ -67,7 +67,7 @@ switch (tool) {
       els = els.filter((e) => qs.some((q) => JSON.stringify([e.role, e.label, e.value]).toLowerCase().includes(q)));
     }
     if (truncated) els = els.slice(0, Math.max(1, Math.floor(els.length / 2)));
-    out({
+    const reply = {
       app_name: 'Obsidian', pid: win.pid, window_id: win.window_id, window_title: scenario.stateTitle ?? win.title,
       snapshot_id: sid, ui_tree_revision: 1000 + state.snapshotCounter, truncated,
       returned_element_count: els.length, total_element_count: state.elements.length,
@@ -76,7 +76,9 @@ switch (tool) {
         ? { elements: els }
         : { tree_markdown: els.map((e) => `- [${e.element_index}] ${e.role}`).join('\n') }),
       ...(scenario.stateOverrides ?? {}),
-    });
+    };
+    for (const k of scenario.stateOmit ?? []) delete reply[k];
+    out(reply);
     break;
   }
   case 'set_value': {
@@ -93,6 +95,11 @@ switch (tool) {
       const ea = state.elements[ia]; const eb = state.elements[ib];
       state.elements[ia] = { ...eb, element_index: a };
       state.elements[ib] = { ...ea, element_index: b };
+    }
+    if (scenario.mutateAfterSet) {
+      // 模拟应用重绘:删掉一些控件、加上新的
+      const { remove = [], add = [] } = scenario.mutateAfterSet;
+      state.elements = [...state.elements.filter((e) => !remove.includes(e.element_index)), ...add];
     }
     if (!fresh) stale();
     if (mode.startsWith('error')) fail(readFileSync(new URL('./set-value-error.real.txt', import.meta.url), 'utf8').trim());
