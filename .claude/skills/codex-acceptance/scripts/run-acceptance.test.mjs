@@ -218,6 +218,8 @@ test("Orca 自己标了「送达未知」(deliveryOutcome:'unknown' / retrySafe:
   assert.equal(sendFailure(err({ ...stale, data: { deliveryOutcome: "unknown" } })).kind, "unknown", "只有 deliveryOutcome");
   assert.equal(sendFailure(err({ ...stale, deliveryOutcome: "unknown" })).kind, "unknown", "标记在 error 对象上");
   assert.equal(sendFailure(err(stale, { retrySafe: false })).kind, "unknown", "标记在顶层");
+  assert.equal(sendFailure(err(stale, { data: { deliveryOutcome: "unknown" } })).kind, "unknown", "标记在顶层的 data 里");
+  assert.equal(sendFailure(err(stale, { data: { retrySafe: false } })).kind, "unknown", "顶层 data 里的 retrySafe:false");
   assert.equal(sendFailure(err({ code: "terminal_not_found", data: { requestSent: false, deliveryOutcome: "unknown" } })).kind, "unknown", "requestSent:false 与标记同时出现:标记优先");
   assert.equal(sendFailure(err({ code: "x", data: { requestSent: false } })).kind, "rejected", "只有 requestSent:false 才算没发");
   assert.equal(sendFailure(err({ code: "x", data: { requestSent: false, retrySafe: true } })).kind, "rejected", "retrySafe:true 不是标记");
@@ -291,6 +293,18 @@ test("发送只到 input_accepted(没看到 turn_started):不取消、不退出,
   assert.equal(code, 0, child.errText);
   assert.equal(h.has("acc-t97ia", "cancel.json"), false);
   assert.match(child.errText, /turn start not observed yet \(orca request req-demo-ia\)/);
+});
+
+test("Orca 报告窗格已换代(incarnation_replaced):不取消、退出 6;不提示 --retry-request 重放,改为先人工核对", T, async (t) => {
+  const { h, child } = acceptance(t, "acc-t97ir", [], { sendObservation: "incarnation_replaced", sendRequestId: "req-demo-ir" });
+  const { code } = await child.done;
+  assert.equal(code, 6, child.errText);
+  assert.equal(h.has("acc-t97ir", "cancel.json"), false, "没有取消");
+  assert.match(child.errText, /窗格已换代/);
+  assert.match(child.errText, /先人工核对/);
+  assert.doesNotMatch(child.errText, /--retry-request req-demo-ir/, "不给重放命令");
+  assert.match(child.errText, /事件 acc-t97ir 仍在等待,取回命令:/);
+  assert.equal(h.json("acc-t97ir", "task-send.json").retryRequest, "req-demo-ir", "请求 ID 仍记下,供核对");
 });
 
 test("监听器总时限先到、一直没找到会话:退出 6(与原版一致),不是 2", T, async (t) => {

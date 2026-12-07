@@ -589,7 +589,8 @@ export function eventLines(stateRoot, { all = false } = {}) {
     const ws = workerState(dir);
     const workerNeeded = ACTIVE_STATES.has(state) && !(state === 'notification-ready' && config.route === 'exit-notify')
       && !(state === 'deferred-user-typing' && st.retrying === false);
-    if (breakerStuck(F(dir, 'worker.lock'))) reasons.push('lock-breaker-stuck');
+    // worker.lock 与 spawn.lock 各有自己的拆锁短锁;报出卡住的是哪一个文件
+    for (const l of ['worker.lock', 'spawn.lock']) if (breakerStuck(F(dir, l))) reasons.push(`lock-breaker-stuck:${l}.break`);
     if (workerNeeded && ws !== 'alive' && ws !== 'starting') reasons.push(ws === 'foreign' || ws === 'unknown' ? `worker-${ws}` : 'worker-stopped');
     if (config.route === 'exit-notify' && state !== 'delivered' && state !== 'cancelled' && liveWaiters(dir) === 0) reasons.push('no-waiter');
     const level = reasons.length ? 'attention' : (state === 'delivered' || state === 'ready' || state === 'cancelled') ? 'unacked' : 'pending';

@@ -152,7 +152,10 @@ function sendTask(ctx) {
   const r = trySend(ctx, "task", prompt, 25);
   if (!r) return;
   if (r.kind === "rejected") cancelAndDie(ctx, `orca proved the task was not delivered (${r.code})`);
-  const retry = r.retryRequest ? `\norca 报告的请求 ID:${r.retryRequest}(已记在 ${join(ctx.dir, "task-send.json")};只有确认 Codex 没收到时,才用 orca terminal send … --retry-request ${r.retryRequest} 重放,它不会发两次)` : "";
+  // 窗格已换代(incarnation_replaced):Orca 的 terminal-format.js 明说不要用这个请求 ID 重试——不给重放提示
+  const replaced = r.observation === "incarnation_replaced";
+  const retry = replaced ? `\n窗格已换代(orca 报告 incarnation_replaced):不要用 --retry-request 重放;先人工核对窗格里的 Codex 是否收到了任务${r.retryRequest ? `(请求 ID ${r.retryRequest} 已记在 ${join(ctx.dir, "task-send.json")},仅供核对)` : ""}`
+    : r.retryRequest ? `\norca 报告的请求 ID:${r.retryRequest}(已记在 ${join(ctx.dir, "task-send.json")};只有确认 Codex 没收到时,才用 orca terminal send … --retry-request ${r.retryRequest} 重放,它不会发两次)` : "";
   // 输入已被接受、但还没看到回合开始(--wait-submit 超时):Orca 说这是「未证实」不是「失败」——不取消,照常等;
   // 之后任何提前退出的提示里都带上 requestId
   if (r.kind === "accepted") {

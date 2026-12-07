@@ -189,7 +189,13 @@ test('锁:拆锁短锁从不强拆——持有者活着算被持有;持有者已
   assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, 'dead-worker', '陈旧锁也没动');
   const st = h.cli(['status']);
   assert.equal(st.code, 3, st.out);
-  assert.match(st.out, /ev-breaker.*why=.*lock-breaker-stuck/);
+  assert.match(st.out, /ev-breaker.*why=.*lock-breaker-stuck:worker\.lock\.break/);
+  assert.doesNotMatch(st.out, /spawn\.lock\.break/);
+  // spawn.lock 的短锁卡住也报,并写明是哪个文件
+  writeFileSync(join(dir, 'spawn.lock.break'), JSON.stringify({ ...live, pid: 999997, token: 'dead-spawn-breaker' }));
+  utimesSync(join(dir, 'spawn.lock.break'), old, old);
+  assert.match(h.cli(['status']).out, /ev-breaker.*why=.*lock-breaker-stuck:spawn\.lock\.break/);
+  rmSync(join(dir, 'spawn.lock.break'));
   // 人删掉短锁后照常接管
   rmSync(breaker);
   const me = selfOwner('worker');

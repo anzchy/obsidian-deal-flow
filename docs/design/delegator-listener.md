@@ -9,7 +9,7 @@ T09 真机验收:Codex 窗格已出 `ALL PASS`,但「等结果」的 device-test
 ## 验证范围(如实)
 | 组合 | 状态 |
 |---|---|
-| `exit-notify` + `codex-rollout` | 真机跑过两次(t09-diag-d1、t09-e1),是**第 1 轮审计修复之前**的版本;第 2 轮修复后的版本(1603da9)于 2026-12-06 真机跑通一次短任务(lsn-probe-1,调度者执行);长报告真机复验没做成;第 3 轮改动没有真机复验 |
+| `exit-notify` + `codex-rollout` | 真机跑过两次(t09-diag-d1、t09-e1),是**第 1 轮审计修复之前**的版本;第 2 轮修复后的版本(1603da9)于 2026-12-06 真机跑通一次短任务(lsn-probe-1,调度者执行);长报告真机复验没做成;第 3、4、5 轮改动没有真机复验 |
 | `none`/`exit-notify` + `report` | 只有离线测试(纯文件);**从未在真实的实施或审计里用过** |
 | `orca-terminal` 路线 | **实验性**,真机未验证,默认拒绝,需 `--experimental` |
 | `orca-idle` 轮询 | **实验性**,辅助信号,默认拒绝,需 `--experimental` |
@@ -37,7 +37,7 @@ T09 真机验收:Codex 窗格已出 `ALL PASS`,但「等结果」的 device-test
 
 **幂等**:身份字段与已登记的不同 → 退出 2;相同 → 复用(worker 活着就不再拉起,死了且未完成就续跑)。
 
-**所有权**:拉起 worker 在 `spawn.lock` 里做(锁内再查一次 worker 状态),并发的 `start` 实际只拉起一个进程;即使拉起了多个,也只有先用 `link()` 建好 `worker.lock` 的那个继续,其余**在任何副作用之前**退出。锁的所有者三态:`alive`(pid 存在、同一用户、不是僵尸、启动时间与锁里记的相同)、`dead`(不存在、僵尸、启动时间不符)、`foreign`(EPERM,别的用户的进程,判断不了)、`unknown`(进程在,但 `ps` 失败——任何非零退出、超时、被杀、stderr 有字、输出读不懂都算;只有「退出 1 且 stdout、stderr 都为空」才算进程不在;锁里没有启动时间的活 pid 也算)。只有 `dead` 才是陈旧锁;`foreign`/`unknown` 当作仍被持有。自己的启动时间只缓存**读成功**的值。拆陈旧锁的协议是**保守**的:先用 `link()` 独占拿短锁 `worker.lock.break`;拿到后**重新读锁**,令牌不再是刚才看到的陈旧令牌、或持有者不再判为 `dead`,就**什么也不移**(返回 changed);否则 rename 移开。持有短锁期间,令牌仍是陈旧令牌的锁只能由短锁持有者移走,所以不会移开别人的新锁。**短锁从不强拆**:它的持有者已死且超过 10 秒时,`status` 报 attention `lock-breaker-stuck`,由人核对后删掉。被杀的写入者留下的 `*.tmp-<pid>-*`,下一个 worker 在 pid 已死时删掉;已有的目录、文件在复用登记和 worker 启动时收紧到 0700/0600。
+**所有权**:拉起 worker 在 `spawn.lock` 里做(锁内再查一次 worker 状态),并发的 `start` 实际只拉起一个进程;即使拉起了多个,也只有先用 `link()` 建好 `worker.lock` 的那个继续,其余**在任何副作用之前**退出。锁的所有者三态:`alive`(pid 存在、同一用户、不是僵尸、启动时间与锁里记的相同)、`dead`(不存在、僵尸、启动时间不符)、`foreign`(EPERM,别的用户的进程,判断不了)、`unknown`(进程在,但 `ps` 失败——任何非零退出、超时、被杀、stderr 有字、输出读不懂都算;只有「退出 1 且 stdout、stderr 都为空」才算进程不在;锁里没有启动时间的活 pid 也算)。只有 `dead` 才是陈旧锁;`foreign`/`unknown` 当作仍被持有。自己的启动时间只缓存**读成功**的值。拆陈旧锁的协议是**保守**的:先用 `link()` 独占拿短锁 `worker.lock.break`;拿到后**重新读锁**,令牌不再是刚才看到的陈旧令牌、或持有者不再判为 `dead`,就**什么也不移**(返回 changed);否则 rename 移开。持有短锁期间,令牌仍是陈旧令牌的锁只能由短锁持有者移走,所以不会移开别人的新锁。**短锁从不强拆**:它的持有者已死且超过 10 秒时,`status` 报 attention `lock-breaker-stuck`,由人核对后删掉;`spawn.lock` 的短锁 `spawn.lock.break` 同样处理,`status` 的原因写成 `lock-breaker-stuck:<卡住的文件>`。被杀的写入者留下的 `*.tmp-<pid>-*`,下一个 worker 在 pid 已死时删掉;已有的目录、文件在复用登记和 worker 启动时收紧到 0700/0600。
 
 ## 完成信号(`--poll`)
 都只读,都要求**新鲜**:
@@ -76,8 +76,8 @@ worker 启动失败 → launch-failed;worker 内部异常 → worker-error
 ## 与 `run-acceptance.mjs` 的关系
 - 顺序:校验监听参数(纯函数)→ 检查窗格 → **登记事件**(ID = Run ID;登记不了就什么也不发,连 `/clear` 也不发)→ `/clear`(失败则取消事件、退出 6,任务还没发)→ 拉起 worker → 发任务 → 用共用的 `awaitEvent` 等结果。
 - 发任务的结果(`orca.mjs` 的 `sendFailure`/`sendOutcome`,依据本机 Orca CLI 源码 `terminals/terminal-send.js`、`terminal-format.js`、`connection/terminal-prompt-mutation-recovery.js`):
-  - **Orca 自己标了送达未知**——顶层、`error` 或 `error.data` 里有 `deliveryOutcome:'unknown'` 或 `retrySafe:false`——**一律算不知道**,优先于下面的错误码白名单与 `requestSent:false`(Orca 的恢复逻辑会保留原错误码,例如 `terminal_handle_stale`,再加这两个标记)。
-  - 退出码 0 的成功回应看 `result.send`:`accepted:true` 且 `prompt.stages` 含 `turn_started` → 回合已开始;只到 `input_accepted`(`--wait-submit` 超时,Orca 说「未证实」不是「失败」)→ **不取消、照常等**,`prompt.requestId` 记进 `task-send.json` 并出现在之后的取回提示里(`unsupported-old-host` 占位符不算);`accepted` 不是 true、没有阶段、观察结果是 `permission`/`incarnation_replaced`、读不懂 → 不知道。
+  - **Orca 自己标了送达未知**——JSON 顶层、顶层的 `data`、`error` 或 `error.data` 里有 `deliveryOutcome:'unknown'` 或 `retrySafe:false`——**一律算不知道**,优先于下面的错误码白名单与 `requestSent:false`(Orca 的恢复逻辑会保留原错误码,例如 `terminal_handle_stale`,再加这两个标记)。
+  - 退出码 0 的成功回应看 `result.send`:`accepted:true` 且 `prompt.stages` 含 `turn_started` → 回合已开始;只到 `input_accepted`(`--wait-submit` 超时,Orca 说「未证实」不是「失败」)→ **不取消、照常等**,`prompt.requestId` 记进 `task-send.json` 并出现在之后的取回提示里(`unsupported-old-host` 占位符不算;观察结果是 `incarnation_replaced` 时**不**提示用这个 ID 重放——Orca 的 `terminal-format.js` 说这种情况不要重试——改为提示「窗格已换代,先人工核对」);`accepted` 不是 true、没有阶段、观察结果是 `permission`/`incarnation_replaced`、读不懂 → 不知道。
   - 发送出错时:**能证明没送达**——退出码非 0、输出 `{ok:false}`,没有送达未知标记,且错误码是 `terminal_handle_stale`/`terminal_not_found`/`runtime_source_unverifiable`/`runtime_source_mismatch`,或错误数据里 `requestSent:false`/`effectsApplied:false`(依据本机 orca CLI 的帮助与源码;调度者实测失效句柄返回退出 1 + `terminal_handle_stale`),或 orca 起不来 → 取消事件、退出 6;**其余一切**(退出码 0 的 `ok:false`、`runtime_timeout`/`runtime_unavailable`/`operation_unknown` 这类 orca 自己说「可能已被接受」的、`terminal_gone`、未知错误码、超时、信号、读不懂)→ 不取消,worker 继续等,退出 6 并打印「事件 <ID> 仍在等待,取回命令:…」(shell 引用过);orca 给的请求 ID 记进事件目录 `task-send.json`,提示里写明只有确认 Codex 没收到时才用 `orca terminal send … --retry-request <ID>` 重放。曾经真实发生过:发送超时,但 Codex 已经收到了提示词。
 - 输出顺序:完整报告先写 `<spec>.result.md`(事件目录里 worker 已写 `poll-result.json`)→ 写 stdout 并等它写完 → 才写送达回执。stdout 被提前关掉时不写回执、退出 6,报告仍在两个文件里,`wait` 能取回。
 - 新参数:`--run-id`、`--notify-route/--notify-terminal/--notify-cwd/--notify-experimental`(默认 `exit-notify`:脚本自己就是等待者)、`--state-root`、`--locate-s`、`--poll-s`、`--listen-max-min`、`--send-timeout-s`。任务提示改为 `Run ID: <ID> | Read the file …`;旧格式 `Run ID: <ID>. Read …` 仍然认得。
@@ -86,3 +86,11 @@ worker 启动失败 → launch-failed;worker 内部异常 → worker-error
 
 ## 不做的事
 监听器只读完成信号、只写自己的事件目录、只往目的地发一行令牌;不判定验收通过、不启动实施或审计、不合并。Orca 的 `send` 没有「输入框为空才发送」的条件发送,闸门读到发送之间仍有毫秒级竞态,无法消除。
+
+## 已知限制
+第 5 轮复核留下的 medium,决定不改代码,记在这里:
+- `task-send.json` 里可能没有 `requestId`:Orca 标了送达未知时,它的恢复逻辑会删掉错误里的 `orchestrationRequestId`;而且这个文件是尽力写的,写失败时整份记录都没有(只留在提示里)。
+- 候选时间下限取在 Orca 查询之后、暂存目录原子发布之前,两者之间还有毫秒级空隙,这段时间里写下的用户消息仍可能被当成候选。
+- 三方争锁测试是按顺序摆出竞态的各个状态,不是真正的并发进程;并发下的安全性靠协议推理(短锁独占 + 短锁下重新核对)。
+- `registerEvent` 约 41 行,超过通常的函数长度建议;拆开会把「查询 → 定时间下限 → 发布」的顺序分散到几处,所以保留。
+- 测试用的 SIGKILL 注入开关(`DEAL_FLOW_LISTENER_TEST_CRASH_BEFORE_RENAME`)留在生产代码的 `atomicWrite` 里;只在设了这个环境变量时生效,正常运行不设。

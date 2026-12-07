@@ -42,7 +42,8 @@ const retryIdOf = (err) => (typeof obj(obj(err).data).orchestrationRequestId ===
 function classifyError(top, err) {
   const d = obj(obj(err).data);
   const base = { code: obj(err).code ?? null, retryRequest: retryIdOf(err) };
-  if (deliveryUnknownMarked(top, err, d)) return { ...base, kind: 'unknown', why: 'orca marked the delivery outcome unknown (retrySafe:false)' };
+  // 四层都看:JSON 顶层、顶层的 data、error、error.data
+  if (deliveryUnknownMarked(top, obj(top).data, err, d)) return { ...base, kind: 'unknown', why: 'orca marked the delivery outcome unknown (retrySafe:false)' };
   const provenNotSent = d.requestSent === false || d.effectsApplied === false || NOT_SENT_CODES.has(base.code);
   return { ...base, kind: provenNotSent ? 'rejected' : 'unknown', why: obj(err).message ?? '' };
 }

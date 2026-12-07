@@ -11,7 +11,7 @@ description: Before launching an implementor, auditor or real-device acceptance 
 ## 哪些验证过、哪些没有
 | 组合 | 状态 |
 |---|---|
-| `--route exit-notify` + `--poll codex-rollout`(验收脚本自动登记) | 真机跑过两次(t09-diag-d1、t09-e1),是**第 1 轮修复之前**的版本;第 2 轮修复后的版本(1603da9)于 2026-12-06 真机跑通一次短任务(lsn-probe-1);长报告真机复验没做成;**第 3 轮改动没有真机复验** |
+| `--route exit-notify` + `--poll codex-rollout`(验收脚本自动登记) | 真机跑过两次(t09-diag-d1、t09-e1),是**第 1 轮修复之前**的版本;第 2 轮修复后的版本(1603da9)于 2026-12-06 真机跑通一次短任务(lsn-probe-1);长报告真机复验没做成;**第 3、4、5 轮改动没有真机复验** |
 | `--route none` / `exit-notify` + `--poll report` | 只有离线测试;**还没在任何一次真实的实施或审计里用过**;纯文件,推荐用于实施与审计 |
 | `--route orca-terminal` | **实验性**,真机未验证:要显式加 `--experimental` |
 | `--poll orca-idle` | **实验性**,辅助信号:要显式加 `--experimental`;通知一律写「需要检查」;游标必须是非负整数,输出被截断时报 `interim-output-truncated` |
@@ -37,7 +37,7 @@ T09 真机验收:Codex 窗格已出 `ALL PASS`(Run `acc-mxbeyr7c-8mf7`),但「�
 ## 每一轮都要看 `status`
 `LN status` 每个未 ack 的事件一行(已取消的列为 `unacked cancelled`,ack 后消失):`<level> <state> <event> task=… route=… [outcome=…] [input=…] [why=…] dir=…`。
 - `level`:`pending`(还在等)、`unacked`(已送达、已就绪或已取消,等你核对)、`attention`(要你处理)。有 `attention` 时退出码 3。
-- 常见 `why`:`lock-breaker-stuck`(拆锁短锁 `worker.lock.break` 的持有者已死且超过 10 秒;监听器**不自动拆**——确认没有进程在用后删掉它,再重跑 `start`);`root-insecure`(状态根目录权限不是 0700,收紧失败的细节在 `<state-root>/attention.log`);`no-waiter`(exit-notify 事件没有活着的等待者 → 后台跑 `LN wait --event <ID>`);`worker-stopped`(重跑同样的 `start` 续跑);`interim-stalled` / `interim-no-session`(Codex 可能在等授权弹窗 → 让用户去批准;worker 仍在等);`deferred`(窗格一直有人在输入,发送被保持);`delivery-failed`(什么也没发:窗格身份变了或 Orca 一直调不通);`delivery-uncertain`(令牌与 Enter **可能已经发出** → **不要重发**;`start`/`wait` 都会拒绝,退出 4;人工核对窗格后用新事件 ID)。
+- 常见 `why`:`lock-breaker-stuck:<文件>`(拆锁短锁 `worker.lock.break` 或 `spawn.lock.break` 的持有者已死且超过 10 秒,冒号后是卡住的那个文件;监听器**不自动拆**——确认没有进程在用后删掉它,再重跑 `start`);`root-insecure`(状态根目录权限不是 0700,收紧失败的细节在 `<state-root>/attention.log`);`no-waiter`(exit-notify 事件没有活着的等待者 → 后台跑 `LN wait --event <ID>`);`worker-stopped`(重跑同样的 `start` 续跑);`interim-stalled` / `interim-no-session`(Codex 可能在等授权弹窗 → 让用户去批准;worker 仍在等);`deferred`(窗格一直有人在输入,发送被保持);`delivery-failed`(什么也没发:窗格身份变了或 Orca 一直调不通);`delivery-uncertain`(令牌与 Enter **可能已经发出** → **不要重发**;`start`/`wait` 都会拒绝,退出 4;人工核对窗格后用新事件 ID)。
 - `sending` 是送前的闸门读,不是警报。
 - 需要人看的事也会追加到 `<state-root>/attention.log`(根目录本身的问题也写在这里)。
 
