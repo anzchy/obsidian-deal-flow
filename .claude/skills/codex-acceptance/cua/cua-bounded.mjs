@@ -6,12 +6,14 @@
 //   status / stop / serve / permissions status / call list_windows,绝不调用会动界面的工具。
 // 安全原则:判断不了就当失败(守护进程状态 unknown、停止未确认、窗口不确定都不放行);不回显 cua-driver 的输出(可能含窗口标题)。
 // CUA_DRIVER_BIN 仅测试用(指向假的 cua-driver):设置后必须显式给一个非默认的 --state-dir,且每次输出都带「driver: custom」。
-// --manifest 也只给测试用:只在显式给了 --state-dir 时允许;正式使用固定用仓库里的清单,并核对它的 sha256(PINNED_MANIFEST_SHA256)。
+// --manifest 也只给测试用:只在设置了 CUA_DRIVER_BIN、且 --state-dir 与正式状态目录(realpath 后)互不包含时允许;
+//   正式使用固定用仓库里的清单,并核对它的 sha256(PINNED_MANIFEST_SHA256)。
+// 中断:start 期间收到 SIGINT/SIGTERM 会先完整回滚,再以 130/143 退出。
 import { spawnSync, spawn } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, openSync, closeSync, renameSync, rmSync, accessSync, lstatSync, chmodSync, constants } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, openSync, closeSync, renameSync, rmSync, accessSync, lstatSync, chmodSync, realpathSync, constants } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join, dirname, resolve, delimiter } from 'node:path';
+import { join, dirname, resolve, delimiter, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -24,7 +26,10 @@ export const PINNED_MANIFEST_SHA256 = '47fb15f1a313d8cd80fed835ede7bfe18518158cc
 const VAULT_TITLE = / - vault - Obsidian(?: v?\d+(?:\.\d+)*)?$/;
 // 已知真实库名:标题任一段包含它们(不区分大小写)就拒绝
 const REAL_VAULTS = ['obsidian_2026', 'obsidian-vault'];
-const USAGE = '用法:node cua-bounded.mjs <check|start|stop|status> [--state-dir <目录>] [--manifest <清单>] [--start-timeout-s <秒>] [--stop-timeout-s <秒>] [--driver-timeout-s <秒>]';
+// permission mode 只打印这些已知值(cua-driver 0.73.1 serve --help 列出的三种;真机实测见过 bounded),其余一律显示「未知」
+const KNOWN_MODES = ['bounded', 'standard', 'unrestricted'];
+const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 };
+const USAGE = '用法:node cua-bounded.mjs <check [--strict]|start|stop|status> [--state-dir <目录>] [--manifest <清单>] [--start-timeout-s <秒>] [--stop-timeout-s <秒>] [--driver-timeout-s <秒>]';
 
 class UsageError extends Error {}
 class Interrupted extends Error {}
@@ -50,8 +55,14 @@ function pathArg(k, v) {
 export function parseArgs(argv, env = process.env) {
   const [cmd, ...rest] = argv;
   if (!['check', 'start', 'stop', 'status'].includes(cmd)) throw new UsageError(`不认识的子命令:${cmd ?? '(空)'}`);
-  const o = { cmd, stateDir: DEFAULT_STATE_DIR, stateDirGiven: false, manifest: REPO_MANIFEST, manifestPinned: true, startTimeoutS: 15, stopTimeoutS: 5, driverTimeoutS: 30 };
+  const o = { cmd, strict: false, stateDir: DEFAULT_STATE_DIR, stateDirGiven: false, manifest: REPO_MANIFEST, manifestPinned: true, startTimeoutS: 15, stopTimeoutS: 5, driverTimeoutS: 30 };
   for (let i = 0; i < rest.length; i += 2) {
+    if (rest[i] === '--strict') {
+      if (cmd !== 'check') throw new UsageError('--strict 只能用于 check');
+      o.strict = true;
+      i -= 1;
+      continue;
+    }
     const [k, v] = [rest[i], rest[i + 1]];
     if (v === undefined) throw new UsageError(`${k} 缺少值`);
     if (k === '--state-dir') { o.stateDir = pathArg(k, v); o.stateDirGiven = true; }
@@ -61,11 +72,12 @@ export function parseArgs(argv, env = process.env) {
     else if (k === '--driver-timeout-s') o.driverTimeoutS = seconds(k, v);
     else throw new UsageError(`不认识的参数:${k}`);
   }
-  if (env.CUA_DRIVER_BIN && (!o.stateDirGiven || o.stateDir === DEFAULT_STATE_DIR)) {
-    throw new UsageError('设置了 CUA_DRIVER_BIN(仅测试用)时必须显式给一个非默认的 --state-dir');
+  const isolated = o.stateDirGiven && !overlaps(o.stateDir, DEFAULT_STATE_DIR);
+  if (env.CUA_DRIVER_BIN && !isolated) {
+    throw new UsageError('设置了 CUA_DRIVER_BIN(仅测试用)时必须显式给 --state-dir,且它与正式状态目录 ~/.deal-flow/cua 互不包含');
   }
-  if (!o.manifestPinned && !o.stateDirGiven) {
-    throw new UsageError('--manifest 只给测试用,必须同时显式给 --state-dir;正式使用固定用仓库里的清单');
+  if (!o.manifestPinned && !(env.CUA_DRIVER_BIN && isolated)) {
+    throw new UsageError('--manifest 只给测试用:必须同时设置 CUA_DRIVER_BIN(假驱动)并给一个与正式状态目录互不包含的 --state-dir;正式使用固定用仓库里的清单');
   }
   const m = lstatOrNull(o.manifest);
   if (m && !m.isFile()) throw new UsageError(`清单路径不是普通文件:${o.manifest}`);
@@ -76,6 +88,28 @@ export function parseArgs(argv, env = process.env) {
 }
 
 // ---------- 文件 ----------
+
+/** 规范化路径:最近的已存在祖先取 realpath,再接上还不存在的部分(处理符号链接别名) */
+export function canonical(p) {
+  const rest = [];
+  let cur = resolve(p);
+  for (;;) {
+    try { return join(realpathSync(cur), ...rest.reverse()); } catch (e) {
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw e;
+      const parent = dirname(cur);
+      if (parent === cur) return resolve(p);
+      rest.push(basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/** 两个路径(规范化后)相等,或一个是另一个的祖先 */
+export function overlaps(a, b) {
+  const [x, y] = [canonical(a), canonical(b)];
+  const under = (c, parent) => c.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+  return x === y || under(x, y) || under(y, x);
+}
 
 function lstatOrNull(p) {
   try { return lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
@@ -190,21 +224,30 @@ function makeDriver(bin, o) {
 }
 
 const isBounded = (s) => s.state === 'running' && s.mode === 'bounded' && s.manifestValid && !!s.sha;
-const describe = (s) => (s.state === 'running' ? `running,mode=${s.mode ?? '未知'},清单有效=${s.manifestValid}` : s.state);
+const safeMode = (s) => (KNOWN_MODES.includes(s.mode) ? s.mode : '未知');
+const describe = (s) => (s.state === 'running' ? `running,mode=${safeMode(s)},清单有效=${s.manifestValid}` : s.state);
 
-// 启动期间收到的 SIGINT/SIGTERM:记下来,在检查点抛 Interrupted,由 cmdStart 统一回滚
+// 启动期间收到的 SIGINT/SIGTERM:记下来(只记第一个),在检查点抛 Interrupted,由 cmdStart 统一回滚;
+// 回滚进行中再收到信号只记录,不提前退出,回滚结束后按第一个信号的退出码退出
 let interruptedBy = null;
-function checkpoint() {
+let rollingBack = false;
+// 信号经事件循环送达,而启动步骤多是同步调用(spawnSync):先让出一次事件循环,处理器才有机会把信号记下来
+const flushSignals = () => sleep(20);
+async function checkpoint() {
+  await flushSignals();
   if (interruptedBy) throw new Interrupted(interruptedBy);
 }
 
-/** 带上限轮询(单次查询按剩余期限截短),直到 pred(status) 为真;每轮都过检查点;返回最后一次状态 */
-async function pollStatus(d, socket, pred, timeoutS) {
+/**
+ * 启动后等守护进程开始监听:单次查询按剩余期限截短,每轮过检查点;只有 not-running 才继续等,
+ * running 或 unknown 立即返回(unknown 由调用方回滚,不靠「再等等也许就好了」)。
+ */
+async function pollUntilListening(d, socket, timeoutS) {
   const deadline = Date.now() + timeoutS * 1000;
   let s = d.status(socket, deadline - Date.now());
-  while (!pred(s) && Date.now() < deadline) {
+  while (s.state === 'not-running' && Date.now() < deadline) {
     await sleep(200);
-    checkpoint();
+    await checkpoint();
     s = d.status(socket, deadline - Date.now());
   }
   return s;
@@ -225,16 +268,17 @@ async function killChild(child) {
 }
 
 /**
- * 停掉两个 socket 上的守护进程(有后台子进程也杀掉),然后在 --stop-timeout-s 内反复**新查**两个 socket:
- * 还在跑的(例如子进程在第一次 stop 之后才开始监听)再停一次;两边都 not-running 才算确认。返回 true 表示确认停掉。
- * 这里不过检查点:回滚本身不能被中断。
+ * 停掉两个 socket 上的守护进程(有后台子进程也杀掉),然后反复**新查**两个 socket:还在跑的(例如子进程在第一次 stop
+ * 之后才开始监听)再停一次;两边都 not-running 才算确认。返回 true 表示确认停掉。
+ * 时限:两个 socket 的所有 stop/status 共用一个 --stop-timeout-s 预算(每次调用按剩余时间截短,最少 0.2 秒);
+ * 杀子进程另有上限(SIGTERM 3 秒 + SIGKILL 2 秒)。这里不过检查点:回滚本身不能被中断。
  */
 async function stopAll(d, o, child) {
-  d.stop(o.socket);
-  d.stop(null);
+  const deadline = Date.now() + o.stopTimeoutS * 1000;
+  d.stop(o.socket, deadline - Date.now());
+  d.stop(null, deadline - Date.now());
   const childGone = child ? await killChild(child) : true;
   const gone = (s) => s.state === 'not-running';
-  const deadline = Date.now() + o.stopTimeoutS * 1000;
   let b;
   let def;
   for (;;) {
@@ -253,7 +297,9 @@ async function stopAll(d, o, child) {
 
 async function rollback(d, o, why, child) {
   fail(why);
-  if (await stopAll(d, o, child)) {
+  rollingBack = true;
+  const stopped = await stopAll(d, o, child).finally(() => { rollingBack = false; });
+  if (stopped) {
     removeRegular(o.pidFile);
     removeRegular(o.record);
     out('回滚:两个 socket 上的守护进程都已确认停掉');
@@ -279,7 +325,7 @@ function rulePermissions(d) {
 function ruleDefaultSocketIdle(d) {
   const s = d.status(null);
   if (s.state === 'not-running') return (pass('R3 默认 socket 上没有守护进程'), true);
-  if (s.state === 'running') return fail(`R3 默认 socket 上有守护进程在跑(模式 ${s.mode ?? '未知'}),按无限制处理;先运行 cua-bounded.mjs stop`);
+  if (s.state === 'running') return fail(`R3 默认 socket 上有守护进程在跑(模式 ${safeMode(s)}),按无限制处理;先运行 cua-bounded.mjs stop`);
   return fail('R3 无法确认默认 socket 的状态(cua-driver status 超时、出错或输出认不出),按失败处理');
 }
 
@@ -337,72 +383,109 @@ function preflight(drv, d, o) {
   return [rulePermissions(d), ruleDefaultSocketIdle(d), ruleManifest(o)].every(Boolean);
 }
 
+/**
+ * 正在跑的 bounded 守护进程是不是本流程 start 起的那个:启动记录完好,清单路径与内容哈希没变,守护进程报告的哈希与记录一致。
+ * start 的沿用分支与 check --strict 共用。没问题返回 null,否则返回原因。
+ */
+function recordProblem(o, s) {
+  const r = readRecord(o);
+  if (!r.ok) return r.missing ? '没有启动记录' : r.error;
+  if (r.rec.manifest !== o.manifest || r.rec.manifestSha256 !== sha256(o.manifest)) return '清单文件与启动记录不同';
+  if (r.rec.daemonManifestSha256 !== s.sha) return '守护进程报告的清单哈希与启动记录不同(守护进程换过)';
+  return null;
+}
+
+/**
+ * 不带 --strict:冷启动预检,受限守护进程没跑时 R5 标 SKIP、退出 0。
+ * 带 --strict(派工前用):受限守护进程必须在跑且是 bounded、启动记录核对通过、R5 实际通过、默认 socket 仍空闲。
+ */
 function cmdCheck(drv, d, o) {
   if (!preflight(drv, d, o)) return false;
   const s = d.status(o.socket);
   if (s.state === 'not-running') {
+    if (o.strict) return fail('STRICT 受限守护进程没在跑:先 start');
     out('SKIP R5 窗口检查未执行:受限守护进程没在跑(不绕过它直接调用,以免拉起无限制守护进程);start 会在启动后执行');
     return true;
   }
   if (!isBounded(s)) return fail(`R6 受限 socket 不是确认的 bounded(状态 ${describe(s)}),按失败处理`);
+  if (o.strict) {
+    const problem = recordProblem(o, s);
+    if (problem) return fail(`STRICT 受限守护进程不是 start 起的那个:${problem};请 stop 再 start`);
+    pass('STRICT 启动记录与清单哈希核对通过');
+  }
   return ruleSingleVaultWindow(d, o) && ruleDefaultSocketIdle(d);
 }
 
-/** 已在跑的 bounded 守护进程能否沿用:启动记录完好,且清单文件与守护进程哈希都没变 */
 function canReuse(o, s) {
-  const r = readRecord(o);
-  if (!r.ok) return fail(`已有受限守护进程,但${r.missing ? '没有启动记录' : r.error};将停掉重起`);
-  if (r.rec.manifest !== o.manifest || r.rec.manifestSha256 !== sha256(o.manifest)) return fail('已有受限守护进程,但清单文件与启动记录不同;将停掉重起');
-  if (r.rec.daemonManifestSha256 !== s.sha) return fail('已有受限守护进程,但它报告的清单哈希与启动记录不同;将停掉重起');
-  return true;
+  const problem = recordProblem(o, s);
+  return problem ? fail(`已有受限守护进程,但${problem};将停掉重起`) : true;
 }
 
+/**
+ * start 全程(含预检之后的所有停机分支)都在信号保护内:处理器只记录信号;启动步骤在检查点抛 Interrupted;
+ * catch 里 await 完整回滚之后 finally 才卸载处理器,所以回滚途中再收到信号也不会把进程打断。
+ */
 async function cmdStart(drv, d, o) {
-  if (!preflight(drv, d, o)) { out('拒绝启动。'); return false; }
-  let s = d.status(o.socket);
-  if (s.state === 'unknown') return fail('无法确认受限 socket 的状态,拒绝启动');
-  let reused = false;
-  if (s.state === 'running') {
-    if (!isBounded(s)) return rollback(d, o, `R6 受限 socket 上已有非 bounded 守护进程(${describe(s)}),停掉它`, null);
-    if (canReuse(o, s)) { reused = true; out('受限守护进程已在跑且与启动记录一致,只做核对'); }
-    else if (!(await stopAll(d, o, null))) return fail('停止未确认,拒绝重起');
-    else removeRegular(o.record);
-  }
-  // 从起子进程(或沿用已有守护进程)开始,任何异常或 SIGINT/SIGTERM 都走完整回滚
   const box = { child: null };
-  const onSignal = (sig) => { interruptedBy = sig; };
+  const onSignal = (sig) => {
+    interruptedBy ??= sig;
+    if (rollingBack) out(`回滚进行中,收到 ${sig}:回滚结束后再退出`);
+  };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
   try {
-    return await startOwned(d, o, s, reused, box);
+    return await startGuarded(drv, d, o, box);
   } catch (e) {
     const why = e instanceof Interrupted ? `收到 ${e.message},启动被中断` : `启动途中出错:${e.message}`;
-    return rollback(d, o, why, box.child);
+    return await rollback(d, o, why, box.child);
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
   }
 }
 
+async function startGuarded(drv, d, o, box) {
+  const pre = preflight(drv, d, o);
+  await flushSignals();
+  if (interruptedBy) { out(`收到 ${interruptedBy},还没起停任何守护进程,直接退出`); return false; }
+  if (!pre) { out('拒绝启动。'); return false; }
+  let s = d.status(o.socket);
+  if (s.state === 'unknown') return fail('无法确认受限 socket 的状态,拒绝启动');
+  let reused = false;
+  if (s.state === 'running') {
+    if (!isBounded(s)) return rollback(d, o, `R6 受限 socket 上已有非 bounded 守护进程(${describe(s)}),停掉它`, null);
+    if (canReuse(o, s)) { reused = true; out('受限守护进程已在跑且与启动记录一致,只做核对'); }
+    else {
+      rollingBack = true;
+      const stopped = await stopAll(d, o, null);
+      rollingBack = false;
+      if (!stopped) return fail('停止未确认,拒绝重起');
+      removeRegular(o.record);
+    }
+  }
+  return startOwned(d, o, s, reused, box);
+}
+
 async function startOwned(d, o, s, reused, box) {
+  await checkpoint();
   if (!reused) {
     box.child = d.startServe();
-    checkpoint();
-    s = await pollStatus(d, o.socket, (x) => x.state === 'running', o.startTimeoutS);
-    if (s.state !== 'running') return rollback(d, o, `受限守护进程 ${o.startTimeoutS}s 内没起来(状态 ${s.state}),日志见 ${join(o.stateDir, 'serve.log')}`, box.child);
+    await checkpoint();
+    s = await pollUntilListening(d, o.socket, o.startTimeoutS);
+    if (s.state !== 'running') return rollback(d, o, `受限守护进程 ${o.startTimeoutS}s 内没确认起来(状态 ${s.state}),日志见 ${join(o.stateDir, 'serve.log')}`, box.child);
   }
-  checkpoint();
+  await checkpoint();
   if (!isBounded(s)) return rollback(d, o, `R6 受限 socket 上不是 bounded(${describe(s)})`, box.child);
   pass('R6 受限 socket:permission mode bounded,清单有效');
   if (!ruleSingleVaultWindow(d, o)) return rollback(d, o, 'R5 窗口检查不通过', box.child);
-  checkpoint();
+  await checkpoint();
   if (!ruleDefaultSocketIdle(d)) return rollback(d, o, '启动后默认 socket 上不是确认空闲(可能有无限制守护进程)', box.child);
-  checkpoint();
+  await checkpoint();
   if (!reused) {
     const rec = { startedAt: new Date().toISOString(), pid: box.child.pid, socket: o.socket, manifest: o.manifest, manifestSha256: sha256(o.manifest), daemonManifestSha256: s.sha };
     atomicWrite(o.record, `${JSON.stringify(rec, null, 2)}\n`);
   }
-  checkpoint();
+  await checkpoint();
   out(`受限守护进程就绪:${o.socket}(启动记录 ${o.record})`);
   return true;
 }
@@ -444,7 +527,10 @@ async function main() {
   const d = makeDriver(drv.bin, o);
   if (o.cmd === 'check') return cmdCheck(drv, d, o) ? 0 : 1;
   if (!ruleDriverExists(drv)) return 1;
-  if (o.cmd === 'start') return (await cmdStart(drv, d, o)) ? 0 : 1;
+  if (o.cmd === 'start') {
+    const ok = await cmdStart(drv, d, o);
+    return interruptedBy ? SIGNAL_EXIT[interruptedBy] : ok ? 0 : 1;
+  }
   if (o.cmd === 'stop') return (await cmdStop(d, o)) ? 0 : 1;
   return cmdStatus(d, o) ? 0 : 1;
 }

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isTempVaultTitle, parseStatus, pinnedManifestProblem, PINNED_MANIFEST_SHA256 } from './cua-bounded.mjs';
+import { isTempVaultTitle, parseStatus, pinnedManifestProblem, PINNED_MANIFEST_SHA256, overlaps } from './cua-bounded.mjs';
 import { createHash } from 'node:crypto';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -115,6 +115,17 @@ test('固定清单:仓库清单与 PINNED_MANIFEST_SHA256 一致;内容不同、
   assert.match(pinnedManifestProblem(link), /不是普通文件/);
 });
 
+test('overlaps:规范化后相等或互为祖先才算重叠;名字前缀相同不算;符号链接别名算', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cua-ovl-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const prod = join(dir, 'home/.deal-flow/cua');
+  mkdirSync(prod, { recursive: true });
+  symlinkSync(prod, join(dir, 'alias'));
+  assert.equal(overlaps(join(dir, 'home/.deal-flow/cua-test'), prod), false);
+  assert.equal(overlaps(join(dir, 'other'), prod), false);
+  for (const p of [prod, join(dir, 'home'), join(prod, 'a/b'), join(dir, 'alias'), join(dir, 'alias/new'), `${prod}/../cua`]) assert.equal(overlaps(p, prod), true, p);
+});
+
 // ---------- 用法 ----------
 
 test('用法错误退出码 2:不认识的子命令、Infinity/0 秒、空路径、清单是目录', T, (t) => {
@@ -134,8 +145,33 @@ test('--manifest 不配 --state-dir 时用法错误;只给 --state-dir 时用仓
   assert.match(r.out, /R4 仓库清单 .*与固定哈希一致/);
 });
 
+test('--manifest 只能和假驱动、与正式状态目录互不包含的 --state-dir 一起用(realpath 比较)', T, (t) => {
+  const h = env(t);
+  const home = join(h.dir, 'home');
+  const prod = join(home, '.deal-flow/cua');
+  mkdirSync(prod, { recursive: true });
+  const alias = join(h.dir, 'alias');
+  symlinkSync(prod, alias);
+  const withHome = (args, extra = {}) => h.run(args, { HOME: home, ...extra });
+  // 没有 CUA_DRIVER_BIN(真实驱动)时拒绝 --manifest,即使给了隔离的 --state-dir
+  assert.equal(withHome(['check', '--state-dir', h.stateDir, '--manifest', h.manifest], { CUA_DRIVER_BIN: '' }).code, 2);
+  for (const dir of [prod, join(home, '.deal-flow'), home, join(prod, 'sub'), alias, join(alias, 'x'), `${prod}/../cua`]) {
+    const r = withHome(['check', '--state-dir', dir, '--manifest', h.manifest]);
+    assert.equal(r.code, 2, `${dir}: ${r.out}`);
+  }
+  assert.equal(withHome(['check', '--state-dir', h.stateDir, '--manifest', h.manifest]).code, 0, '隔离目录 + 假驱动可以');
+  assert.equal(h.read().calls.some((c) => c.join(' ').includes(prod)), false, '被拒的组合不调用驱动');
+});
+
 test('设了 CUA_DRIVER_BIN 却没给 --state-dir(或给的是默认目录)时拒绝', T, (t) => {
   const h = env(t);
+  // 不带 --manifest 的组合:只靠 CUA_DRIVER_BIN 的隔离规则拒绝(HOME 指向临时目录,万一放行也碰不到真实目录)
+  const home0 = join(h.dir, 'home0');
+  mkdirSync(join(home0, '.deal-flow/cua'), { recursive: true });
+  for (const extra of [[], ['--state-dir', join(home0, '.deal-flow/cua')], ['--state-dir', join(home0, '.deal-flow')]]) {
+    const r = h.run(['check', ...extra], { HOME: home0 });
+    assert.equal(r.code, 2, `${extra.join(' ')}: ${r.out}`);
+  }
   assert.equal(h.run(['start', '--manifest', h.manifest]).code, 2);
   const home = join(h.dir, 'home');
   mkdirSync(home);
@@ -318,7 +354,7 @@ test('start:启动超时时回滚;子进程忽略 SIGTERM 时升级到 SIGKILL �
   const h = env(t, { serve: { hang: true } });
   const r = h.cmd('start');
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /内没起来/);
+  assert.match(r.out, /内没确认起来/);
   const pid = h.read().servePid;
   assert.ok(pid, 'serve 应该被调用');
   assert.equal(alive(pid), false, '后台 serve 子进程必须被杀掉(它忽略 SIGTERM,只有 SIGKILL 有效)');
@@ -354,20 +390,28 @@ test('start:启动后读清单失败时回滚', T, (t) => {
   assert.equal(existsSync(h.record), false);
 });
 
-test('start:启动途中收到 SIGTERM / SIGINT 时回滚并杀掉子进程', T, async (t) => {
+// 后台跑 start(serve 挂起),等 serve 起来后返回进程句柄
+async function startInBackground(h) {
+  const args = h.cmdArgs('start').map((a) => (a === '2' ? '30' : a));
+  const child = spawn(process.execPath, [SCRIPT, ...args], { env: h.runEnv });
+  const box = { out: '' };
+  child.stdout.on('data', (b) => { box.out += b; });
+  child.stderr.on('data', (b) => { box.out += b; });
+  box.done = new Promise((r) => child.on('exit', (code, signal) => r({ code, signal })));
+  for (let i = 0; i < 200 && !h.read().servePid; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(h.read().servePid, 'serve 应该已经起了');
+  return { child, box };
+}
+const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 };
+
+test('start:启动途中收到 SIGTERM / SIGINT 时回滚并杀掉子进程,以信号对应的退出码退出', T, async (t) => {
   for (const sig of ['SIGTERM', 'SIGINT']) {
     const h = env(t, { serve: { hang: true } });
-    const args = h.cmdArgs('start').map((a) => (a === '2' ? '30' : a));
-    const child = spawn(process.execPath, [SCRIPT, ...args], { env: h.runEnv });
-    let outText = '';
-    child.stdout.on('data', (b) => { outText += b; });
-    child.stderr.on('data', (b) => { outText += b; });
-    const done = new Promise((r) => child.on('exit', (code) => r(code)));
-    for (let i = 0; i < 200 && !h.read().servePid; i++) await new Promise((r) => setTimeout(r, 50));
-    assert.ok(h.read().servePid, 'serve 应该已经起了');
+    const { child, box } = await startInBackground(h);
     child.kill(sig);
-    const code = await done;
-    assert.equal(code, 1, outText);
+    const { code } = await box.done;
+    const outText = box.out;
+    assert.equal(code, SIGNAL_EXIT[sig], outText);
     assert.match(outText, new RegExp(`收到 ${sig}`));
     assert.match(outText, /已确认停掉/);
     assert.equal(alive(h.read().servePid), false);
@@ -427,6 +471,124 @@ test('start:已有 bounded 守护进程但没有记录、记录损坏、清单�
   }
 });
 
+test('start:回滚途中再次收到 SIGINT/SIGTERM 时不提前退出,回滚做完后按第一个信号退出', T, async (t) => {
+  for (const [first, second] of [['SIGTERM', 'SIGINT'], ['SIGINT', 'SIGTERM']]) {
+    const h = env(t, { serve: { hang: true } });
+    const { child, box } = await startInBackground(h);
+    child.kill(first);
+    // 挂起的子进程忽略 SIGTERM,回滚要等约 3 秒才升级 SIGKILL:这段时间里再发信号
+    for (let i = 0; i < 100 && !/启动被中断/.test(box.out); i++) await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 300));
+    child.kill(second);
+    const { code, signal } = await box.done;
+    assert.equal(signal, null, `进程被信号直接杀掉了:${box.out}`);
+    assert.equal(code, SIGNAL_EXIT[first], box.out);
+    assert.match(box.out, new RegExp(`回滚进行中,收到 ${second}`));
+    assert.match(box.out, /已确认停掉/);
+    assert.equal(alive(h.read().servePid), false);
+    assert.deepEqual(h.read().daemons, {});
+  }
+});
+
+test('start:还没起停任何守护进程时收到信号,直接按信号退出码退出,不调用 stop/serve', T, async (t) => {
+  const h = env(t, { permissions: { delayMs: 1500 } });
+  h.setDaemon(h.sock, { mode: 'bounded' });
+  const child = spawn(process.execPath, [SCRIPT, ...h.cmdArgs('start')], { env: h.runEnv });
+  let outText = '';
+  child.stdout.on('data', (b) => { outText += b; });
+  const done = new Promise((r) => child.on('exit', (code, signal) => r({ code, signal })));
+  for (let i = 0; i < 100 && !(h.read().calls ?? []).some((c) => c[0] === 'permissions'); i++) await new Promise((r) => setTimeout(r, 30));
+  child.kill('SIGTERM');
+  const { code, signal } = await done;
+  assert.equal(signal, null, outText);
+  assert.equal(code, 143, outText);
+  assert.match(outText, /还没起停任何守护进程/);
+  assert.equal(h.read().calls.some((c) => c[0] === 'stop' || c[0] === 'serve'), false, '已有的受限守护进程不应被停');
+});
+
+// 实测:同步调用(spawnSync)途中父进程收到信号时,这次调用本身会失败,于是走窗口检查失败的回滚;两条路都可以,关键是回滚且不报就绪
+test('start:同步步骤(窗口检查)途中收到信号时回滚、以 143 退出,不会把启动做完', T, async (t) => {
+  const h = env(t, { listDelayMs: 1500 });
+  const child = spawn(process.execPath, [SCRIPT, ...h.cmdArgs('start')], { env: h.runEnv });
+  let outText = '';
+  child.stdout.on('data', (b) => { outText += b; });
+  const done = new Promise((r) => child.on('exit', (code, signal) => r({ code, signal })));
+  for (let i = 0; i < 200 && !(h.read().calls ?? []).some((c) => c[0] === 'call'); i++) await new Promise((r) => setTimeout(r, 30));
+  child.kill('SIGTERM');
+  const { code } = await done;
+  assert.equal(code, 143, outText);
+  assert.match(outText, /收到 SIGTERM,启动被中断|窗口检查不通过/);
+  assert.match(outText, /已确认停掉/);
+  assert.doesNotMatch(outText, /受限守护进程就绪/);
+  assert.deepEqual(h.read().daemons, {});
+  assert.equal(existsSync(h.record), false);
+});
+
+test('start:启动后第一次查询是 unknown(之后才 running)时立即回滚,不继续等', T, (t) => {
+  const h = env(t, { serve: { unknownOnce: true } });
+  const r = h.cmd('start');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /状态 unknown/);
+  assert.match(r.out, /已确认停掉/);
+  assert.equal(existsSync(h.record), false);
+});
+
+test('start/status:permission mode 不是已知值时只显示「未知」,不打印原文', T, (t) => {
+  const odd = 'Secret-Plan-Obsidian_2026';
+  const h = env(t, { daemons: { default: { mode: odd } } });
+  const r = h.cmd('start');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /模式 未知/);
+  assert.doesNotMatch(r.out, /Secret-Plan|Obsidian_2026/);
+  const s = h.cmd('status');
+  assert.match(s.out, /mode=未知/);
+  assert.doesNotMatch(s.out, /Secret-Plan/);
+  const h2 = env(t, { serve: { mode: odd } });
+  const r2 = h2.cmd('start');
+  assert.equal(r2.code, 1);
+  assert.doesNotMatch(r2.out, /Secret-Plan/);
+  h2.setDaemon(h2.sock, { mode: 'standard' });
+  assert.match(h2.cmd('status').out, /mode=standard/, '已知值照常打印');
+});
+
+// ---------- check --strict ----------
+
+test('check --strict:start 之后通过(R5 实际通过);守护进程已退出、或换成了别的守护进程时失败', T, (t) => {
+  const h = env(t);
+  assert.equal(h.cmd('start').code, 0);
+  const ok = h.cmd('check', '--strict');
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /PASS R5/);
+  assert.match(ok.out, /STRICT 启动记录与清单哈希核对通过/);
+
+  h.setDaemon(h.sock, { mode: 'bounded', sha: 'beef' });
+  const swapped = h.cmd('check', '--strict');
+  assert.equal(swapped.code, 1, swapped.out);
+  assert.match(swapped.out, /守护进程换过/);
+  assert.equal(h.cmd('check').code, 0, '不带 --strict 时不核对启动记录');
+
+  const s = h.read(); delete s.daemons[h.sock]; writeFileSync(join(h.dir, 'fake.json'), JSON.stringify(s));
+  const gone = h.cmd('check', '--strict');
+  assert.equal(gone.code, 1, gone.out);
+  assert.match(gone.out, /没在跑/);
+  const cold = h.cmd('check');
+  assert.equal(cold.code, 0, '冷启动预检行为保留');
+  assert.match(cold.out, /SKIP R5/);
+});
+
+test('check --strict:窗口检查不过、启动记录缺失时失败;--strict 只能用于 check', T, (t) => {
+  const h = env(t);
+  assert.equal(h.cmd('start').code, 0);
+  h.patch({ windows: [] });
+  assert.equal(h.cmd('check', '--strict').code, 1);
+  h.patch({ windows: [VAULT_WIN] });
+  rmSync(h.record);
+  const r = h.cmd('check', '--strict');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /没有启动记录/);
+  assert.equal(h.cmd('start', '--strict').code, 2);
+});
+
 // ---------- stop ----------
 
 test('stop:两个 socket 都停掉(延迟退出,要轮询)并确认 not running,删启动记录与 pid 文件', T, (t) => {
@@ -448,6 +610,17 @@ test('stop:状态查询挂起时,单次查询按剩余期限截短,总时长不�
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /停止未确认/);
   assert.ok(Date.now() - t0 < 5000, `用了 ${Date.now() - t0}ms:单次查询没有被剩余期限截短`);
+});
+
+test('stop:两边的 stop 都挂起时,共用 --stop-timeout-s 预算,不是各等一次 --driver-timeout-s', T, (t) => {
+  const h = env(t, { daemons: { default: { mode: 'standard' } } });
+  h.setDaemon(h.sock, { mode: 'bounded' });
+  h.patch({ stopHang: ['default', h.sock] });
+  const t0 = Date.now();
+  const r = h.run(['stop', '--state-dir', h.stateDir, '--manifest', h.manifest, '--stop-timeout-s', '1', '--driver-timeout-s', '8']);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /停止未确认/);
+  assert.ok(Date.now() - t0 < 4000, `用了 ${Date.now() - t0}ms`);
 });
 
 test('stop:守护进程延迟 3 秒才退出、上限只有 1 秒时报「停止未确认」(按剩余期限截短,不无限等)', T, (t) => {

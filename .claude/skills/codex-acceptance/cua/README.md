@@ -15,18 +15,22 @@ Codex 验收窗格
 - `obsidian-bounded.yaml`:能力清单(版本 3)。正式使用**固定用这份**:脚本核对它的 sha256 等于 `cua-bounded.mjs` 里的 `PINNED_MANIFEST_SHA256`,不等就拒绝(改清单要同时改这个常量,并重新审计)。`expires_after: 6h`、`idle_timeout: 60m`:过期后调用返回 `authorization context expired`,`stop` 再 `start`。`desktop.display: true` 是因为不开它 `list_windows` 本身会被拒;整屏截图仍由「工具不在 `allow.tools` 里」挡住。
 - `cua-bounded.mjs`:`check`(只读预检)/`start`/`stop`/`status`。只调用 `cua-driver` 的 `status`、`stop`、`serve`、`permissions status`、`call list_windows`。退出码 0 通过、1 不通过或状态无法确认、2 用法错误。守护进程状态查询超时、出错、输出认不出都按失败处理;失败时不回显 `cua-driver` 的输出(可能含窗口标题)。
 - `cua-driver` 的位置:先找 `~/.local/bin/cua-driver`,没有再按 `PATH` 找。
-- 只给测试用的开关:`CUA_DRIVER_BIN`(设了就必须显式给非默认的 `--state-dir`,输出会标 `driver: custom`)、`--manifest`(必须同时显式给 `--state-dir`)。正式使用两者都不要用。
+- 只给测试用的开关:`CUA_DRIVER_BIN`(设了就必须显式给 `--state-dir`,且它与正式状态目录 `~/.deal-flow/cua` 按 realpath 比较互不包含;输出会标 `driver: custom`)、`--manifest`(只能和 `CUA_DRIVER_BIN` 及这样的 `--state-dir` 一起用;用真实驱动时一律拒绝)。正式使用两者都不要用。
 
 ## 用法
 ```bash
 node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start    # 验收前:预检 → 起受限守护进程 → 确认 bounded、只开着 vault 一个窗口
-node .claude/skills/codex-acceptance/cua/cua-bounded.mjs check    # Codex 开始前再核对一次(同一判据,经受限 socket 查窗口)
+node .claude/skills/codex-acceptance/cua/cua-bounded.mjs check --strict   # 派工前(Codex 开始前):守护进程必须在跑、是 start 起的那个(启动记录与清单哈希核对)、R5 实际通过
+node .claude/skills/codex-acceptance/cua/cua-bounded.mjs check    # 冷启动预检(不带 --strict:守护进程没跑时 R5 标 SKIP、退出 0)
 node .claude/skills/codex-acceptance/cua/cua-bounded.mjs status   # 随时:受限 socket 应为 bounded,默认 socket 应为 not running
 node .claude/skills/codex-acceptance/cua/cua-bounded.mjs stop     # 验收后:两个 socket 都停掉并确认 not running
 ```
 - `start` 在启动**之前**发现默认 socket 上已有守护进程(或状态判断不了)时只拒绝,**不会替你停它**(它可能是别人正在用的)。由运行验收的人(device-tester 或调度者)确认没有别的会话在用 Cua 后,运行 `stop` 清理(它停两个 socket),再 `start`。
 - 启动开始之后,任何失败、异常或 Ctrl-C/SIGTERM 都会回滚:停两个 socket、杀掉本次起的 `serve` 子进程,再重新查一遍两边,确认都停了才说「已确认停掉」。
-- `stop` 的等待上限:先杀子进程(最多约 5 秒),之后最多 `--stop-timeout-s`(默认 5 秒)反复查询,每次查询的超时被剩余时间截短(最少 0.2 秒)。
+- 启动后查询结果是 `unknown`(认不出)时立即回滚,不继续等;只有 `not-running` 才继续等到 `--start-timeout-s`。
+- 中断:`start` 全程处理 SIGINT/SIGTERM,先完整回滚再以 130(SIGINT)/143(SIGTERM)退出;回滚途中再收到信号只记录「回滚进行中」,不提前退出。
+- 停机时限(`stop` 与回滚相同):两个 socket 的所有 `stop`/`status` 共用一个 `--stop-timeout-s` 预算(默认 5 秒,每次调用按剩余时间截短,最少 0.2 秒),杀子进程另有上限(SIGTERM 3 秒 + SIGKILL 2 秒)。总上限约为 `--stop-timeout-s` + 5 秒 + 1 秒余量。
+- 日志里的 `permission mode` 只打印已知值(`bounded`、`standard`、`unrestricted`),其它一律显示「未知」。
 Codex 验收窗格启动(MCP 在会话**启动时**才加载,改配置后要重启):
 ```bash
 codex -c features.memories=false --sandbox read-only --ask-for-approval on-request -C <spike vault 目录>

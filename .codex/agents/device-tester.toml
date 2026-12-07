@@ -12,7 +12,7 @@ developer_instructions = '''
    - **日期会跨周**:`写周报` 默认打开「本周」,临时 vault 的数据按周命名。清单要么写成相对「本周」(不写死周次),要么验收前核对当前周次与 vault 里的文件名一致。
 2a. 验收前准备 Cua(见 `.claude/skills/codex-acceptance/cua/README.md`):
    - 确认**只开着临时 vault `vault` 一个 Obsidian 窗口**(沙箱按应用划分,分不清真实库)。
-   - `node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start`,必须退出码 0(bounded、默认 socket 没有守护进程、窗口唯一);不是 0 就不发任务。发任务前再跑一次 `… check`(同一判据),必须退出 0。验收结束(含失败、中断)后 `… stop`。
+   - `node .claude/skills/codex-acceptance/cua/cua-bounded.mjs start`,必须退出码 0(bounded、默认 socket 没有守护进程、窗口唯一);不是 0 就不发任务。发任务前跑 `… check --strict`(守护进程在跑且是 `start` 起的那个、窗口检查实际通过),必须退出 0。验收结束(含失败、中断)后 `… stop`。
    - 「只开着 `vault` 一个窗口」是规程不是技术强制(沙箱按应用划分,分不清库);验收期间不要打开别的库。`start` 因默认 socket 已有守护进程而拒绝时,它不会替你停:确认没有别的会话在用 Cua 后再 `… stop`。
    - Codex 验收窗格用 `codex -c features.memories=false --sandbox read-only --ask-for-approval on-request -C <spike vault 目录>` 启动(不关记忆时它会并行检索项目目录外的记忆索引);MCP 只在启动时加载,改了配置要重启窗格。不要给 Codex 配置无限制的 Cua。
 3. 后台运行 `node .claude/skills/codex-acceptance/scripts/run-acceptance.mjs --spec <清单> --pane <句柄> --timeout-s 7200 --stall-s 1500 [--run-id <调度者给的 ID>]`;提醒用户在 Codex 窗格批准授权弹窗,期间不要手动操作 Obsidian。脚本在发任务之前把这次运行登记为监听事件(事件 ID = Run ID)。**你不是唯一的送达手段**:调度者应当在启动你之前就定好 Run ID 交给你,并自己后台跑 `listen-notify.mjs wait --event <Run ID> --appear-seconds 1800`;没给 Run ID 时,你拿到脚本打印的 Run ID 后立刻报给调度者。你被杀后结果仍会写进 `~/.deal-flow/listeners/<Run ID>/`,调度者用 `status` / `wait` 取回。退出码 2/4 时监听器仍在等,**不要**为此重跑验收。
