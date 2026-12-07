@@ -794,6 +794,9 @@ test('status:「sending」(闸门读,尚未发送)不是警报', T, async (t) =>
   const h = makeEnv(t);
   assert.equal(h.cli(reportArgs(h, 'ev-sending', join(h.dir, 'never.md'), ['--route', 'none', '--max-minutes', '1'])).code, 0);
   await until(() => h.workerPid('ev-sending'), 8000, 'worker');
+  // worker 启动时和第一轮轮询各写一次 polling;等它写完再改成 sending,否则会被覆盖(CI 上出现过)
+  await until(() => statusIs(h, 'ev-sending', 'polling'), 8000, 'polling');
+  await sleep(500);
   writeFileSync(h.file('ev-sending', 'status.json'), JSON.stringify({ event: 'ev-sending', state: 'sending', phase: 'gate' }));
   const s = h.cli(['status']);
   assert.equal(s.code, 0, s.out);
