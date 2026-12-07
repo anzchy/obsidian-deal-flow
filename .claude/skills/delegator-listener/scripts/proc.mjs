@@ -19,15 +19,18 @@ export function procInfo(pid) {
   return m ? { stat: m[1], start: m[2].trim() } : { error: 'unreadable ps output' };
 }
 
-// 'alive' | 'dead' | 'foreign' | 'unknown'
-export function pidStatus(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return 'dead';
-  try { process.kill(pid, 0); } catch (e) { return e.code === 'ESRCH' ? 'dead' : 'foreign'; }
+// 一次 kill(0) + 一次 ps:返回 { status: 'alive'|'dead'|'foreign'|'unknown', info }。
+// ps 失败(进程在,但读不到状态与启动时间)→ unknown,不当成死了。
+function probe(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return { status: 'dead', info: null };
+  try { process.kill(pid, 0); } catch (e) { return { status: e.code === 'ESRCH' ? 'dead' : 'foreign', info: null }; }
   const info = procInfo(pid);
-  if (!info) return 'dead';
-  if (info.error) return 'unknown';
-  return info.stat.includes('Z') ? 'dead' : 'alive';
+  if (!info) return { status: 'dead', info };
+  if (info.error) return { status: 'unknown', info };
+  return { status: info.stat.includes('Z') ? 'dead' : 'alive', info };
 }
+// 'alive' | 'dead' | 'foreign' | 'unknown'
+export const pidStatus = (pid) => probe(pid).status;
 // 严格布尔:只有 'alive' 才是 true
 export const pidAlive = (pid) => pidStatus(pid) === 'alive';
 
@@ -37,14 +40,11 @@ export function selfOwner(role) {
   return { pid: process.pid, start: selfStart, token: randomBytes(8).toString('hex'), role, at: new Date().toISOString() };
 }
 
-// 'alive' | 'dead' | 'foreign'。启动时间对不上(pid 被复用)算 dead。
+// 'alive' | 'dead' | 'foreign' | 'unknown'。启动时间对不上(pid 被复用)算 dead。用同一次 ps 的结果核对启动时间。
 export function ownerStatus(owner) {
   if (!owner || !Number.isInteger(owner.pid) || !owner.start) return 'dead';
-  const s = pidStatus(owner.pid);
-  if (s !== 'alive') return s;
-  const info = procInfo(owner.pid);
-  if (!info) return 'dead';
-  if (info.error) return 'unknown';
+  const { status, info } = probe(owner.pid);
+  if (status !== 'alive') return status;
   return info.start === owner.start ? 'alive' : 'dead';
 }
 export const ownerAlive = (owner) => ownerStatus(owner) === 'alive';
