@@ -79,7 +79,7 @@ describe('listDeals / checkNewDeal', () => {
 describe('ensureBaseFiles', () => {
   it('creates the project and event bases when missing', () => {
     const w = ensureBaseFiles(files());
-    expect(w.map(x => x.path).sort()).toEqual(['视图/事件.base', '视图/跟进.base', '视图/项目.base']);
+    expect(w.map(x => x.path).sort()).toEqual(['视图/事件.base', '视图/超期未动.base', '视图/跟进.base', '视图/跟进看板.base', '视图/项目.base'].sort());
     const eng = w.find(x => x.path === '视图/跟进.base')!.content;
     expect(eng).toContain("'deal_id == this.deal_id'");
     expect(eng).toContain('file.inFolder("跟进")');
@@ -92,11 +92,11 @@ describe('ensureBaseFiles', () => {
 
   it('never overwrites an existing base', () => {
     const w = ensureBaseFiles(files({ '视图/项目.base': '用户改过的内容' }));
-    expect(w.map(x => x.path).sort()).toEqual(['视图/事件.base', '视图/跟进.base']);
+    expect(w.map(x => x.path).sort()).toEqual(['视图/事件.base', '视图/超期未动.base', '视图/跟进.base', '视图/跟进看板.base'].sort());
   });
 
-  it('writes nothing when both exist', () => {
-    expect(ensureBaseFiles(files({ '视图/项目.base': 'x', '视图/事件.base': 'y', '视图/跟进.base': 'z' }))).toEqual([]);
+  it('writes nothing when all exist', () => {
+    expect(ensureBaseFiles(files({ '视图/项目.base': 'x', '视图/事件.base': 'y', '视图/跟进.base': 'z', '视图/跟进看板.base': 'b', '视图/超期未动.base': 's' }))).toEqual([]);
   });
 });
 

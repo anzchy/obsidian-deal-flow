@@ -129,7 +129,7 @@ export function engagementPatches(path: string, c: StageChange): FieldPatch[] {
   return [{ path, key: 'stage', value: c.toStage }];
 }
 
-/** 应用这次变化后该项目的并行摘要(项目笔记上的 engagement_summary,派生数据)。 */
+/** 应用这次变化后该项目的并行摘要(项目笔记上的 engagement_summary,派生数据)。写入时不用它:摘要与其他派生属性一起由 activityPlan 生成(带归属检查与守卫)。 */
 export function summaryAfter(all: readonly Engagement[], e: Engagement, c: StageChange): string[] {
   const updated: Engagement = { ...e, stage: c.kind === 'outcome' ? null : c.toStage, outcome: c.kind === 'outcome' ? c.outcome : null };
   return summarize(all.filter(x => x.dealId === e.dealId).map(x => (x.id === e.id ? updated : x)));
@@ -154,7 +154,11 @@ export interface NoteEdit {
   onWrite?: (phase: 'start' | 'end') => void;
 }
 
-const normValue = (v: unknown): unknown => (typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null)); // 空串、空白与 null 视为同一个「空」,与 listEngagements 一致
+// 空串、空白与 null 视为同一个「空」,与 listEngagements 一致;列表按内容比较(空列表也算「空」),供派生属性(并行摘要)的守卫用
+const normValue = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.length === 0 ? null : `\u0000list:${JSON.stringify(v)}`;
+  return typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : (v ?? null);
+};
 const sameValue = (a: unknown, b: Value): boolean => normValue(a) === normValue(b);
 
 /** 应用一次笔记修改:先核对 guards,再逐个改属性。guards 不成立时抛错(消息可直接给用户看)。 */
@@ -167,15 +171,17 @@ export function applyNoteEdit(content: string, edit: NoteEdit): string {
   return edit.patches.reduce((c, p) => setFrontmatterKey(c, p.key, p.value), content);
 }
 
-/** 一次阶段变化需要改的两篇笔记:跟进(阶段/结局/放弃原因)与项目(并行摘要,派生数据)。guards 保证跟进仍是构建时看到的状态。 */
-export function stageChangeEdits(all: readonly Engagement[], e: Engagement, c: StageChange, dealPath: string): NoteEdit[] {
+/**
+ * 一次阶段变化对跟进笔记的修改(阶段/结局/放弃原因)。guards 保证跟进仍是构建时看到的状态。
+ * 项目笔记上的并行摘要不在这里改:它是派生属性,由 activityPlan 与「最近一次」等一起生成,同样做归属检查、带守卫(审计 r2 M1)。
+ */
+export function stageChangeEdits(e: Engagement, c: StageChange): NoteEdit[] {
   return [
     {
       path: e.path,
       guards: [{ key: 'stage', equals: e.stage }, { key: 'outcome', equals: e.outcome }],
       patches: engagementPatches(e.path, c).map(({ key, value }) => ({ key, value })),
     },
-    { path: dealPath, guards: [], patches: [{ key: 'engagement_summary', value: summaryAfter(all, e, c) }] },
   ];
 }
 

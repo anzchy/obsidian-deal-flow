@@ -1,9 +1,9 @@
 import type { App } from 'obsidian';
-import { BASE_SPECS, ensureBaseFiles, nextBackupPath, PROJECT_BASE_PATH } from '../core/bases';
+import { BASE_SPECS, ensureBaseFiles, managedBaseWarning, nextBackupPath, PROJECT_BASE_PATH, type RecordedVersions } from '../core/bases';
 import { createDeal, type Deal, type NewDealInput } from '../core/deals';
-import { createEngagement, type Engagement, type NewEngagementInput } from '../core/engagements';
-import { setFrontmatterKey } from '../core/frontmatter';
-import { ensureFundsFile } from '../core/funds';
+import { type Engagement, type NewEngagementInput } from '../core/engagements';
+import { activityPlan, createEngagementWithActivity, describeActivityProblems, type ActivityPlan, type ActivityScope } from '../core/activity';
+import { ensureFundsFile, FUNDS_PATH } from '../core/funds';
 import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
@@ -12,7 +12,7 @@ import { buildSave, buildStageDecision, loadReport, type LoadedReport, type Repo
 import { FOLDERS } from '../core/paths';
 import { runReportSave, writeAtomicallyUnlocked } from './journal';
 import { ChangeWatcher } from './change-watcher';
-import { applyWrites, asFile, isStagePath, modifyNote, readStageFiles, readVaultFiles } from './vault-port';
+import { applyWrites, asFile, existingPaths, isStagePath, modifyNote, readStageFiles, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
 
 /** 8 位十六进制随机串(Web Crypto),用作 ID 的随机部分。 */
@@ -29,7 +29,8 @@ export function localToday(now: Date = new Date()): string {
 /** 确保 .base 视图和基金列表存在;已有的(哪怕被用户改过)不动。返回新建的数量。 */
 export function ensureScaffold(app: App): Promise<number> {
   return serialized(async () => {
-    const files = await readVaultFiles(app);
+    // 只检查目标路径在不在(ensureBaseFiles / ensureFundsFile 只用 has),不读任何笔记内容(审计 r2 M3)
+    const files = existingPaths(app, [...BASE_SPECS.map(s => s.path), FUNDS_PATH]);
     const writes = [...ensureBaseFiles(files), ...ensureFundsFile(files)];
     await applyWrites(app, writes);
     return writes.length;
@@ -49,28 +50,30 @@ export function createDealAndOpen(app: App, input: NewDealInput, random: () => s
 }
 
 /**
- * 新建跟进:写跟进笔记,并只改项目笔记上的 engagement_summary 一行;然后打开项目页。
- * 串行执行(避免并发时互相覆盖摘要),读磁盘上的最新内容;改项目笔记失败时回滚刚建的跟进笔记,不留孤儿。
+ * 新建跟进:写跟进笔记,并改项目笔记上的并行摘要与派生属性(「最近一次」、超期起算日);然后打开项目页。
+ * 串行执行(避免并发时互相覆盖摘要),读磁盘上的最新内容——**包括事件目录**,否则项目的「最近一次」会被算成空(审计 F1)。
+ * 项目笔记的几个键在**一次** vault.process 里写完(要么全写、要么不写);这一次失败时删掉刚建的跟进笔记,两篇都回到写前的样子。
+ * 崩溃恢复的边界:如果恰好在「跟进笔记已建、项目笔记还没写」之间崩溃,不经保存日志;下次启动的重建会按跟进与事件补上项目的摘要与派生属性。
  */
 export function createEngagementAndOpen(
   app: App, input: NewEngagementInput, random: () => string = randomHex, today: string = localToday(),
-): Promise<{ engagement: Engagement; dealPath: string }> {
+): Promise<{ engagement: Engagement; dealPath: string; warnings: string[] }> {
   return serialized(async () => {
-    const files = await readVaultFiles(app);
-    const { engagement, writes, patches } = createEngagement(files, input, random, today);
+    const files = await readVaultFiles(app, true);
+    const { engagement, writes, edits, dealPath, warnings } = createEngagementWithActivity(files, input, random, today);
     const created = await applyWrites(app, [...ensureBaseFiles(files), ...ensureFundsFile(files), ...writes]);
     try {
-      for (const p of patches) await modifyNote(app, p.path, c => setFrontmatterKey(c, p.key, p.value));
+      // 每篇一次 vault.process;applyNoteEdit 先核对守卫:读快照之后项目笔记被别处改过,就不覆盖、整个新建回滚(审计 r2 M1)
+      for (const e of edits) await modifyNote(app, e.path, c => applyNoteEdit(c, e));
     } catch (e) {
       for (const f of created) {
         if (writes.some(w => w.path === f.path)) { try { await app.vault.delete(f); } catch { /* 尽力回滚 */ } }
       }
       throw e;
     }
-    const dealPath = patches[0]?.path ?? '';
     const note = asFile(app, dealPath);
     if (note) await app.workspace.getLeaf(false).openFile(note);
-    return { engagement, dealPath };
+    return { engagement, dealPath, warnings };
   });
 }
 
@@ -86,6 +89,51 @@ export function registerFolder(app: App, dealId: string, rawPath: string, port: 
   });
 }
 
+/** 派生属性所依据的事件或笔记在写入期间被改了:这一批已取消(已回滚),基于新快照重算即可。 */
+export class ActivityChangedError extends Error {
+  constructor(message: string) { super(message); this.name = 'ActivityChangedError'; }
+}
+
+/**
+ * 派生属性(「最近一次」、超期起算日、并行摘要)的写入保护(审计 M1):
+ * - 从读快照之前起盯着 项目/跟进/事件 目录;这一批自己写的路径不算(它们由守卫与保存日志的逐字节比对保护);
+ * - 提交之前重新读这几个目录,按同一个范围重算派生值,磁盘上的必须已经全部一致(期间新增、改动、删掉的事件都会让它不一致);
+ * - 写提交标记的那一刻再查一次监听。任何一步不成立就抛 ActivityChangedError,写入器整批回滚。
+ */
+function activityProtection(app: App): {
+  start: () => void; stop: () => void;
+  bind: (own: readonly string[], scope: ActivityScope | null | 'all') => { revalidate: (phase: 'before-write' | 'before-commit') => Promise<void>; lastCheck: () => void };
+} {
+  const watcher = new ChangeWatcher(app, isStagePath);
+  return {
+    start: () => watcher.start(),
+    stop: () => watcher.stop(),
+    bind: (own, scope) => {
+      // 自己写的路径,以及为它们建出来的上级目录(例如新 vault 第一次保存时建的「事件」目录;真实 Obsidian 建目录也派发 create 事件,审计 r2 H1)。
+      // 只豁免这些目录本身;别处在监听范围里新建的其他目录或文件仍会取消。
+      const mine = new Set<string>();
+      for (const p of own) {
+        const parts = p.toLowerCase().split('/');
+        for (let i = 1; i <= parts.length; i++) mine.add(parts.slice(0, i).join('/'));
+      }
+      const quiet = (): void => {
+        const ext = [...watcher.changed].filter(p => !mine.has(p.toLowerCase()));
+        if (ext.length > 0) throw new ActivityChangedError(`保存过程中有相关笔记被别处改动、新增或移走(${ext.slice(0, 3).join('、')}${ext.length > 3 ? ' 等' : ''}),「最近一次」等派生值可能依据的是旧内容,已取消这次写入。请重试。`);
+      };
+      return {
+        lastCheck: quiet,
+        revalidate: async phase => {
+          quiet();
+          if (phase !== 'before-commit' || scope === null) return;
+          const left = activityPlan(await readStageFiles(app), scope === 'all' ? undefined : scope).edits;
+          quiet();
+          if (left.length > 0) throw new ActivityChangedError(`保存过程中事件或笔记被别处改动过,${left.map(e => e.path).slice(0, 3).join('、')} 的「最近一次」等派生值与事件对不上,已取消这次写入。请重试。`);
+        },
+      };
+    },
+  };
+}
+
 /**
  * 保存周报:整个 读取 → 构建 → 原子写入 都在共享保存锁内执行,完成后打开周报。返回保存预览里的计划与周报路径。
  * 编辑已存周报时(input.base),改动的事件笔记与周报整篇替换,移除的事件先移到暂存区,全部与新建一起全有或全无;
@@ -94,22 +142,32 @@ export function registerFolder(app: App, dealId: string, rawPath: string, port: 
 export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
   const warnings: string[] = [];
   const { plan, path } = await runReportSave(async () => {
-    const files = await readVaultFiles(app, true);
-    const { writes, plan, edits, replaces, removes } = buildSave(files, input, random);
-    const path = plan.report!;
-    const expected = new Map<string, string>([...writes.map(w => [w.path, w.content] as const), ...replaces.map(r => [r.path, r.after] as const)]);
-    const revalidate = async (phase: 'before-write' | 'before-commit'): Promise<void> => {
-      if (phase !== 'before-commit' || !input.base) return;
-      const now = await readVaultFiles(app, true);
-      for (const [p, c] of expected) if (now.get(p) !== c) throw new Error(`「${p}」在保存过程中被改动过,为避免覆盖,已取消保存。`);
-      let again: LoadedReport | null;
-      try { again = loadReport(now, input.author, input.week); } catch (e) { throw new Error(`保存过程中这份周报的事件被别处改动过(${e instanceof Error ? e.message : String(e)}),已取消保存。`); }
-      const got = (again?.rows ?? []).map(r => r.eventId!).sort().join(',');
-      const want = [...plan.keep, ...plan.add].map(i => i.id).sort().join(',');
-      if (again === null || got !== want) throw new Error('保存过程中这份周报的事件被别处改动过,已取消保存。');
-    };
-    await writeAtomicallyUnlocked(app, writes, edits, { replaces, removes, revalidate, warn: m => warnings.push(m) }); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
-    return { plan, path };
+    const guard = activityProtection(app);
+    try {
+      guard.start();
+      const files = await readVaultFiles(app, true);
+      const built = buildSave(files, input, random);
+      const { writes, plan, edits, replaces, removes } = built;
+      const path = plan.report!;
+      const expected = new Map<string, string>([...writes.map(w => [w.path, w.content] as const), ...replaces.map(r => [r.path, r.after] as const)]);
+      const protect = guard.bind([...writes.map(w => w.path), ...replaces.map(r => r.path), ...removes.map(r => r.path), ...edits.map(e => e.path)], built.activityScope);
+      const revalidate = async (phase: 'before-write' | 'before-commit'): Promise<void> => {
+        await protect.revalidate(phase);
+        if (phase !== 'before-commit' || !input.base) return;
+        const now = await readVaultFiles(app, true);
+        for (const [p, c] of expected) if (now.get(p) !== c) throw new Error(`「${p}」在保存过程中被改动过,为避免覆盖,已取消保存。`);
+        let again: LoadedReport | null;
+        try { again = loadReport(now, input.author, input.week); } catch (e) { throw new Error(`保存过程中这份周报的事件被别处改动过(${e instanceof Error ? e.message : String(e)}),已取消保存。`); }
+        const got = (again?.rows ?? []).map(r => r.eventId!).sort().join(',');
+        const want = [...plan.keep, ...plan.add].map(i => i.id).sort().join(',');
+        if (again === null || got !== want) throw new Error('保存过程中这份周报的事件被别处改动过,已取消保存。');
+      };
+      warnings.push(...built.warnings); // 没能更新派生值的笔记(审计 M3)
+      await writeAtomicallyUnlocked(app, writes, edits, { replaces, removes, revalidate, lastCheck: protect.lastCheck, warn: m => warnings.push(m) }); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
+      return { plan, path };
+    } finally {
+      guard.stop();
+    }
   });
   const note = asFile(app, path);
   if (note && !plan.noop) { try { await app.workspace.getLeaf(false).openFile(note); } catch { /* 已保存;打开失败不算保存失败 */ } }
@@ -125,13 +183,25 @@ export async function loadSavedReport(app: App, author: string, week: string): P
  * 单独记录一次阶段变化(推进、回退或给出结局):事件、跟进笔记、项目摘要一起全有或全无,与周报保存共用同一把锁。
  * 返回一句话摘要,例如「示例项目甲 · 主基金:初聊 → 深入」。
  */
-export async function saveStageDecision(app: App, input: StageDecisionInput, random: () => string = randomHex): Promise<string> {
+export async function saveStageDecision(app: App, input: StageDecisionInput, random: () => string = randomHex): Promise<{ summary: string; warnings: string[] }> {
   return runReportSave(async () => {
-    const files = await readVaultFiles(app, true);
-    const { writes, edits, summary } = buildStageDecision(files, input, random);
-    await writeAtomicallyUnlocked(app, writes, edits);
-    return summary;
+    const guard = activityProtection(app);
+    try {
+      guard.start();
+      const files = await readVaultFiles(app, true);
+      const { writes, edits, summary, warnings, activityScope } = buildStageDecision(files, input, random);
+      const protect = guard.bind([...writes.map(w => w.path), ...edits.map(e => e.path)], activityScope);
+      await writeAtomicallyUnlocked(app, writes, edits, { revalidate: protect.revalidate, lastCheck: protect.lastCheck });
+      return { summary, warnings }; // 没能更新派生值的笔记另起一条提示告诉用户(审计 M3、r2 low),不混进成功摘要
+    } finally {
+      guard.stop();
+    }
   });
+}
+
+/** 「更改跟进阶段」之后的提示:成功摘要一条;没能更新的派生值另起一条、停留 15 秒,不混进成功摘要(审计 r2 low)。 */
+export function stageDecisionNotices(summary: string, warnings: readonly string[]): Array<{ message: string; timeout?: number }> {
+  return [{ message: `已记录:${summary}` }, ...(warnings.length > 0 ? [{ message: warnings.join('\n'), timeout: 15000 }] : [])];
 }
 
 /**
@@ -209,15 +279,63 @@ async function verifyWritten(app: App, shown: readonly BaselineCandidate[]): Pro
   }
 }
 
+/**
+ * 按事件重建全部项目与跟进上的派生属性(并行摘要、「最近一次」、超期起算日、跟进上的项目链接):VIEW-06「删除事件后能重建」,
+ * 以及插件之外改了阶段之后项目摘要过时(审计 M4)。插件自己的保存已经在同一次原子写入里更新它们;这里处理插件之外的改动。
+ * 与周报保存共用同一把锁,走同一套保存日志,全有或全无;值已经对的笔记不写;只读 项目/跟进/事件 三个目录。
+ * 写入期间相关笔记被别处改了就取消(审计 M1),基于新快照重算,最多试 3 次。
+ * 返回改了几篇,以及跳过的笔记、跳过的键、归属对不上的事件。
+ */
+export async function rebuildActivity(app: App): Promise<{ updated: number } & Pick<ActivityPlan, 'skipped' | 'conflicts' | 'attribution'>> {
+  return runReportSave(async () => {
+    for (let attempt = 1; ; attempt++) {
+      const guard = activityProtection(app);
+      try {
+        guard.start();
+        const plan = activityPlan(await readStageFiles(app));
+        const protect = guard.bind(plan.edits.map(e => e.path), 'all');
+        await writeAtomicallyUnlocked(app, [], plan.edits, { revalidate: protect.revalidate, lastCheck: protect.lastCheck });
+        return { updated: plan.edits.length, skipped: plan.skipped, conflicts: plan.conflicts, attribution: plan.attribution };
+      } catch (e) {
+        if (!(e instanceof ActivityChangedError) || attempt >= 3) throw e;
+      } finally {
+        guard.stop();
+      }
+    }
+  });
+}
+
+/** 重建结果的一句话;没有改动、也没有要说明的时返回 null(启动时不打扰)。 */
+export function describeRebuild(r: { updated: number } & Pick<ActivityPlan, 'skipped' | 'conflicts' | 'attribution'>): string | null {
+  const parts: string[] = [];
+  if (r.updated > 0) parts.push(`已按事件更新 ${r.updated} 篇笔记的并行状态、「最近一次」与超期起算日。`);
+  parts.push(...describeActivityProblems(r));
+  return parts.length > 0 ? parts.join('\n') : null;
+}
+
 /** 保存前的预览:不写任何文件。 */
 export async function previewReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<SavePlan> {
   return buildSave(await readVaultFiles(app, true), input, random, { preview: true }).plan;
 }
 
 export async function openLedger(app: App): Promise<void> {
+  await openBase(app, PROJECT_BASE_PATH);
+}
+
+/**
+ * 打开插件管理的某个视图文件(不存在就先按模板建出来;已有的不动)。
+ * 打开前检查它是否仍是插件的受管模板(审计 M2);不是就先通过 warn 提示,再打开——不静默打开。
+ */
+export async function openBase(app: App, path: string, warn?: (message: string) => void, recorded: RecordedVersions = {}): Promise<void> {
   await ensureScaffold(app);
-  const base = asFile(app, PROJECT_BASE_PATH);
-  if (base) await app.workspace.getLeaf(false).openFile(base);
+  const base = asFile(app, path);
+  if (!base) return;
+  const spec = BASE_SPECS.find(s => s.path === path);
+  if (spec && warn) {
+    const msg = managedBaseWarning(spec, await app.vault.read(base), recorded);
+    if (msg !== null) warn(msg);
+  }
+  await app.workspace.getLeaf(false).openFile(base);
 }
 
 /** 只读检查 vault 中是否有版本低于默认模板的 `.base` 文件;绝不改动任何文件。 */

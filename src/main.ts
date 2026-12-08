@@ -2,9 +2,9 @@ import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
-import { BASE_SPECS, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
+import { BASE_SPECS, BOARD_BASE_PATH, STALE_BASE_PATH, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
-import { loadSavedReport, readManagedBases, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
+import { describeRebuild, loadSavedReport, openBase, readManagedBases, rebuildActivity, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, stageDecisionNotices, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
 import { StageChangeModal } from './shell/StageChangeModal';
 import { BaselineModal } from './shell/BaselineModal';
 import { baselineCandidates, findStageViolations, type StageViolation } from './core/stages';
@@ -20,6 +20,7 @@ import { addAliasToDeal, renameDealNote } from './shell/deal-identity';
 import { NewEngagementModal } from './shell/NewEngagementModal';
 import { readStageFiles, readVaultFiles } from './shell/vault-port';
 import { reportErrors } from './shell/report';
+import { WritesPausedError } from './shell/lock';
 
 export default class DealFlowPlugin extends Plugin {
   private dataChain: Promise<unknown> = Promise.resolve();
@@ -101,8 +102,9 @@ export default class DealFlowPlugin extends Plugin {
         const activePath = this.app.workspace.getActiveFile()?.path;
         const preselect = deals.find(d => d.path === activePath)?.id ?? null;
         new NewEngagementModal(this.app, deals, parseFunds(files), preselect, async (dealId, fund) => {
-          const { engagement } = await createEngagementAndOpen(this.app, { dealId, fund });
+          const { engagement, warnings } = await createEngagementAndOpen(this.app, { dealId, fund });
           new Notice(`已为「${dealLabels(deals)[dealId] ?? dealId}」新建跟进:${engagement.fund} · ${engagement.stage ?? '线索'}`);
+          for (const w of warnings) new Notice(w, 15000);
         }, listEngagements(files)).open();
       }),
     });
@@ -174,9 +176,9 @@ export default class DealFlowPlugin extends Plugin {
         const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
         new StageChangeModal(this.app, deals, engagements, active?.id ?? null, remembered, async (engagementId, change, author) => {
           // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开、输入保留。
-          const summary = await saveStageDecision(this.app, { engagementId, change, author, day: localToday() });
+          const { summary, warnings } = await saveStageDecision(this.app, { engagementId, change, author, day: localToday() });
           try { await this.patchData(base => ({ ...base, author: authorKey(author) })); } catch { /* 记不住作者名不影响已保存的变更 */ }
-          new Notice(`已记录:${summary}`);
+          for (const n of stageDecisionNotices(summary, warnings)) new Notice(n.message, n.timeout);
         }).open();
       }),
     });
@@ -184,7 +186,7 @@ export default class DealFlowPlugin extends Plugin {
       id: 'check-stages',
       name: '检查跟进数据',
       callback: () => reportErrors(async () => {
-        const v = findStageViolations(await readVaultFiles(this.app, true));
+        const v = findStageViolations(await readStageFiles(this.app));
         new Notice(v.length === 0 ? '跟进数据一致:每条跟进的阶段与结局都能由决策事件解释。' : describeViolations(v, 8), v.length === 0 ? 5000 : 15000);
       }),
     });
@@ -197,10 +199,26 @@ export default class DealFlowPlugin extends Plugin {
           // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开。
           const n = await acceptStageBaseline(this.app, shown);
           new Notice(`已把 ${n} 条跟进的当前状态记作起点。`);
+          // 起点确认的就是手工改过的现状:项目的并行摘要可能还是旧的,按跟进重建一次(审计 M4)。不产生事件,所以不重置任何计时。
+          try { const msg = describeRebuild(await rebuildActivity(this.app)); if (msg !== null) new Notice(msg, 10000); }
+          catch (e) { new Notice(`起点已记录,但没能同步项目的并行状态:${e instanceof Error ? e.message : String(e)}。可用命令「重建「最近一次」与超期」重试。`, 15000); }
         }).open();
       }),
     });
     this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openLedger(this.app)) });
+    // 打开前检查同名文件是否仍是插件的受管模板,不是就先提示(审计 M2)
+    const openManaged = async (path: string): Promise<void> =>
+      openBase(this.app, path, msg => new Notice(msg, 15000), readRecordedBaseVersions(await this.loadData()));
+    this.addCommand({ id: 'open-board', name: '打开跟进看板', callback: () => reportErrors(() => openManaged(BOARD_BASE_PATH)) });
+    this.addCommand({ id: 'open-stale', name: '打开超期未动', callback: () => reportErrors(() => openManaged(STALE_BASE_PATH)) });
+    this.addCommand({
+      id: 'rebuild-activity',
+      name: '重建「最近一次」与超期',
+      callback: () => reportErrors(async () => {
+        const r = await rebuildActivity(this.app);
+        new Notice(describeRebuild(r) ?? '「最近一次」与超期起算日都和事件一致,没有要改的。');
+      }),
+    });
 
     this.app.workspace.onLayoutReady(() => {
       void reportErrors(async () => {
@@ -209,9 +227,17 @@ export default class DealFlowPlugin extends Plugin {
         await ensureScaffold(this.app);
         // 阶段只能经校验动作变化;但用户仍可能在 Obsidian 里直接改属性。启动时核对一次,对不上就说清楚(不自动改回)。检查失败不阻塞启动。
         try {
-          const bad = findStageViolations(await readVaultFiles(this.app, true));
+          const bad = findStageViolations(await readStageFiles(this.app));
           if (bad.length > 0) new Notice(describeViolations(bad, 3), 15000);
         } catch { /* 只是提示 */ }
+        // 「最近一次」与超期起算日是按事件算出的派生属性:插件自己的保存会一并更新;插件之外的改动(删了事件笔记、同步带来的事件)
+        // 在启动时按事件重建一次(VIEW-06)。失败不阻塞启动,可用命令「重建「最近一次」与超期」重试。
+        try {
+          const msg = describeRebuild(await rebuildActivity(this.app));
+          if (msg !== null) new Notice(msg, 8000);
+        } catch (e) {
+          if (!(e instanceof WritesPausedError)) new Notice(`启动时没能重建「最近一次」与超期:${e instanceof Error ? e.message : String(e)}`, 10000);
+        }
         const files = await readManagedBases(this.app);
         const data = await this.loadData();
         // 让记录跟上磁盘上能确认的事实。Obsidian 的 Bases 编辑器重写文件时会丢掉首行标记(真机验收 B9),

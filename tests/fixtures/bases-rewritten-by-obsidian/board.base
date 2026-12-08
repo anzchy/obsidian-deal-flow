@@ -1,0 +1,28 @@
+filters:
+  and:
+    - file.inFolder("跟进")
+    - "!note.engagement_id.isEmpty()"
+    - note.outcome.isEmpty()
+formulas:
+  stage_column: if(note.stage == "线索", "1 线索", if(note.stage == "初聊", "2 初聊", if(note.stage == "深入", "3 深入", if(note.stage == "立项", "4 立项", if(note.stage == "尽调", "5 尽调", if(note.stage == "投决", "6 投决", "? 阶段无法识别"))))))
+  stale: if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), "超期", ""))
+properties:
+  note.deal:
+    displayName: 项目
+  note.fund_id:
+    displayName: 基金
+  note.last_activity:
+    displayName: 最近一次
+  formula.stale:
+    displayName: 超期
+views:
+  - type: kanban
+    name: 跟进看板
+    groupBy:
+      property: formula.stage_column
+      direction: ASC
+    order:
+      - deal
+      - fund_id
+      - last_activity
+      - formula.stale

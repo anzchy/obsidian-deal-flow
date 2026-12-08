@@ -286,6 +286,8 @@ export interface ExtraOps {
   warn?: (message: string) => void;
   /** 与 NoteEdit.revalidate 相同的两个时点再整体验证一次(写前、提交标记之前);抛错就整批取消并回滚 */
   revalidate?: (phase: 'before-write' | 'before-commit') => Promise<void>;
+  /** 整批的最后一道检查:在写提交标记的那次写入里(同步、最后一刻)执行一次,**不论有没有 edits**;抛错就取消并回滚(审计 r2 M2) */
+  lastCheck?: () => void;
 }
 
 /** 内部无锁版本,供已在 runReportSave / serialized 内的调用方使用。 */
@@ -380,7 +382,7 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     }
     // 写「已提交」标记。这次写入的回调里的检查是**最后一个可以取消的点**:标记一旦落盘就是提交,之后不再有取消(否则取消过程中一次崩溃,
     // 重启时会把半截回滚当成功)。标记写完之后到达的外部编辑,就是操作完成之后的正常编辑,与任何实现都无法区分。
-    const lastChecks = [...new Set(edits.map(e => e.lastCheck))];
+    const lastChecks = [...new Set([...edits.map(e => e.lastCheck), extra.lastCheck])];
     try {
       await app.vault.process(journal, () => { for (const fn of lastChecks) fn?.(); return meta(true); });
     } catch (me) {

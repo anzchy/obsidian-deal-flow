@@ -37,7 +37,8 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
         if ([...store.keys()].some(k => k.toLowerCase() === path.toLowerCase())) throw new Error('File already exists.');
         store.set(path, content); emit('create', path); return new TFile(path);
       },
-      createFolder: async (path: string) => { folders.add(path); },
+      // 与真机一致:新建文件夹也会派发 vault 的 create 事件(参数是 TFolder)
+      createFolder: async (path: string) => { folders.add(path); emit('create', path); },
       // 与真机一致:删文件夹时不传 force 一律报 EISDIR(空的也一样);传 force 才连里面一起删
       delete: async (f: TFile, force?: boolean) => {
         const err = failOn.delete?.(f.path); if (err) throw err;
@@ -46,8 +47,8 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
           if (!force) throw eisdir(f.path);
           for (const h of [...hiddenFiles]) if (inside(h)) hiddenFiles.delete(h);
           for (const d of [...folders]) if (inside(d)) folders.delete(d);
-          for (const k of [...store.keys()]) if (inside(k)) store.delete(k);
-          folders.delete(f.path); return;
+          for (const k of [...store.keys()]) if (inside(k)) { store.delete(k); emit('delete', k); }
+          folders.delete(f.path); emit('delete', f.path); return; // 与真机一致:删文件夹也派发 delete 事件
         }
         store.delete(f.path); if (lag.tree) ghosts.add(f.path); emit('delete', f.path);
       },

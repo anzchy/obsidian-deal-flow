@@ -17,6 +17,17 @@ export async function readVaultFiles(app: App, withReports = false): Promise<Map
   return out;
 }
 
+/**
+ * 只看这些路径有没有文件,不读内容(审计 r2 M3:脚手架只需要知道视图与基金列表在不在)。
+ * 返回值与 readVaultFiles 同形(存在的路径 → 空串),可以直接交给只用 has() 的核心函数。
+ */
+export function existingPaths(app: App, paths: readonly string[]): Map<string, string> {
+  const want = new Set(paths);
+  const out = new Map<string, string>();
+  for (const f of app.vault.getFiles()) if (want.has(f.path)) out.set(f.path, '');
+  return out;
+}
+
 const STAGE_ROOTS = [`${FOLDERS.deals}/`, `${FOLDERS.engagements}/`, `${FOLDERS.events}/`];
 
 /**

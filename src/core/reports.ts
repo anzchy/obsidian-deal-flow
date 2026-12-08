@@ -1,7 +1,8 @@
 import { parseFrontmatter, serializeFrontmatter, setFrontmatterKey, setNoteBody, type Frontmatter } from './frontmatter';
 import { listDeals, type Deal } from './deals';
 import { attributableEngagements, listEngagements, type Engagement } from './engagements';
-import { describeStageChange, isLockedEvent, isProtectedEvent, resolveStageChange, stageChangeEdits, stageEventFields, type NoteEdit, type StageChange, type StageChangeInput } from './stages';
+import { activityPlan, describeActivityProblems, type ActivityScope } from './activity';
+import { applyNoteEdit, describeStageChange, isLockedEvent, isProtectedEvent, resolveStageChange, stageChangeEdits, stageEventFields, type NoteEdit, type StageChange, type StageChangeInput } from './stages';
 import { EV_MARK, firstDifference, groupByDeal, oneLine, parseBody, renderBody, sourcePointsTo } from './report-format';
 import { FOLDERS } from './paths';
 import { addDays, authorKey, isValidDate, mondayOf, reportPath } from './weeks';
@@ -50,7 +51,11 @@ export interface SavePlan {
 export interface Replace { path: string; before: string; after: string }
 /** 移除一篇事件笔记;before 是载入时的原文。 */
 export interface Remove { path: string; before: string }
-export interface BuiltSave { writes: Write[]; plan: SavePlan; edits: NoteEdit[]; replaces: Replace[]; removes: Remove[] }
+export interface BuiltSave {
+  writes: Write[]; plan: SavePlan; edits: NoteEdit[]; replaces: Replace[]; removes: Remove[];
+  /** 派生属性(「最近一次」等)里没能写的笔记或键,保存仍然进行,提示用户 */ warnings: string[];
+  /** 这次保存会更新哪些项目与跟进的派生属性:外壳在提交前按它重新核对磁盘上的派生值(审计 M1) */ activityScope: ActivityScope | null;
+}
 
 export type ReportErrorCode = 'rows-invalid' | 'empty' | 'report-exists' | 'id-exhausted' | 'load-mismatch' | 'stale' | 'locked' | 'confirm-removal';
 export class ReportError extends Error {
@@ -388,8 +393,7 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
   for (const i of items) {
     if (!i.change || i.engagementId === null) continue;
     const e = working.find(x => x.id === i.engagementId)!;
-    const deal = deals.find(d => d.id === i.dealId)!;
-    edits.push(...stageChangeEdits(working, e, i.change, deal.path));
+    edits.push(...stageChangeEdits(e, i.change));
     changes.push(`${i.dealName} · ${e.fund}:${i.change.kind === 'outcome' ? `${i.change.from} → 结局「${i.change.outcome}」` : `${i.change.from} → ${i.change.toStage}`}`);
     working = working.map(x => (x.id === e.id ? { ...x, stage: i.change!.kind === 'outcome' ? null : i.change!.toStage, outcome: i.change!.kind === 'outcome' ? i.change!.outcome : null } : x));
   }
@@ -406,7 +410,40 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
     report: existing ?? rpath,
     ...(writes.length + replaces.length + removes.length + merged.length === 0 ? { noop: true } : {}),
   };
-  return { writes, plan, edits: merged, replaces, removes };
+  const act = withActivity(vault, writes, replaces, removes, merged);
+  return { writes, plan, edits: act.edits, replaces, removes, warnings: act.warnings, activityScope: act.scope };
+}
+
+/**
+ * 在这次保存的修改之外,追加涉及的项目与其跟进上的派生属性(「最近一次」、超期起算日,VIEW-04/06):
+ * 按「保存之后」的样子重新算(新建、替换、移除的事件与阶段变化都算进去),与它们在同一次原子写入里提交,
+ * 所以事件与「最近一次」不会一个写进去、另一个没写。只动这次保存涉及的项目(事件改前或改后所属的项目)。
+ */
+function withActivity(vault: VaultFiles, writes: readonly Write[], replaces: readonly Replace[], removes: readonly Remove[], edits: readonly NoteEdit[]): { edits: NoteEdit[]; warnings: string[]; scope: ActivityScope | null } {
+  const after = new Map(vault);
+  const touched = new Set<string>();
+  const engs = new Set<string>();
+  const noteDeal = (text: string | undefined, path: string): void => {
+    if (text === undefined || !path.startsWith(`${FOLDERS.events}/`)) return;
+    const { data } = parseFrontmatter(text);
+    const id = strOf(data.deal_id), eng = strOf(data.engagement_id);
+    if (id !== null) touched.add(id);
+    if (eng !== null) engs.add(eng);
+  };
+  for (const w of writes) { noteDeal(w.content, w.path); after.set(w.path, w.content); }
+  for (const r of replaces) { noteDeal(r.before, r.path); noteDeal(r.after, r.path); after.set(r.path, r.after); }
+  for (const r of removes) { noteDeal(r.before, r.path); after.delete(r.path); }
+  for (const e of edits) {
+    const c = after.get(e.path);
+    if (c !== undefined) after.set(e.path, applyNoteEdit(c, e));
+  }
+  // 阶段变化总伴随一条决策事件(新建或替换),所以它的项目已在 touched 里:并行摘要随派生属性一起由 activityPlan 重算(审计 r2 M1)
+  if (touched.size === 0) return { edits: [...edits], warnings: [], scope: null };
+  // 跟进只动这次事件指向(改前或改后)的那几条;同项目的其他跟进不碰(它们的派生值由启动时的重建维护)
+  const scope: ActivityScope = { dealIds: touched, engagementIds: engs };
+  const plan = activityPlan(after, scope);
+  // 跳过的笔记与键不挡住保存,但要告诉用户(审计 M3);归属对不上的事件也在这里说
+  return { edits: mergeEdits([...edits, ...plan.edits]), warnings: describeActivityProblems(plan), scope };
 }
 
 /** 同一篇笔记的多次修改合并成一次(同一项目有几条阶段变化时,项目笔记只改一次摘要,取最后一次算出的值;guards 保留第一次的)。 */
@@ -430,7 +467,7 @@ export interface StageDecisionInput { engagementId: string; change: StageChangeI
  * 单独记录一次阶段变化(不经周报):一条「决策」事件 + 跟进笔记与项目摘要的修改。校验与周报里的阶段变化完全相同。
  * 事件没有 source(它不属于任何周报)。核心不读系统时钟,日期由调用方给。
  */
-export function buildStageDecision(vault: VaultFiles, input: StageDecisionInput, random: () => string): { writes: Write[]; edits: NoteEdit[]; change: StageChange; summary: string } {
+export function buildStageDecision(vault: VaultFiles, input: StageDecisionInput, random: () => string): { writes: Write[]; edits: NoteEdit[]; change: StageChange; summary: string; warnings: string[]; activityScope: ActivityScope | null } {
   if (!isValidDate(input.day)) throw new ReportError('rows-invalid', '日期无效。');
   const author = authorKey(input.author); // 空作者在这里抛错
   const engagements = listEngagements(vault);
@@ -447,9 +484,13 @@ export function buildStageDecision(vault: VaultFiles, input: StageDecisionInput,
     event_id: id, deal_id: e.dealId, engagement_id: e.id, type: '决策', week, day: input.day, author, ...stageEventFields(res.change),
   }) + `${body}\n`;
   const summary = res.change.kind === 'outcome' ? `${res.change.from} → 结局「${res.change.outcome}」` : `${res.change.from} → ${res.change.toStage}`;
+  const writes: Write[] = [{ path: `${FOLDERS.events}/${id}.md`, content }];
+  const act = withActivity(vault, writes, [], [], stageChangeEdits(e, res.change));
   return {
-    writes: [{ path: `${FOLDERS.events}/${id}.md`, content }],
-    edits: stageChangeEdits(engagements, e, res.change, deal.path),
+    writes,
+    edits: act.edits,
+    warnings: act.warnings,
+    activityScope: act.scope,
     change: res.change,
     summary: `${deal.name} · ${e.fund}:${summary}`,
   };

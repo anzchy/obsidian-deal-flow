@@ -1,4 +1,5 @@
 import { FOLDERS, pathSet } from './paths';
+import { groupByProperties, sameBaseMeaning } from './base-yaml';
 
 export interface Write { path: string; content: string }
 export type VaultFiles = ReadonlyMap<string, string>;
@@ -6,6 +7,8 @@ export type VaultFiles = ReadonlyMap<string, string>;
 export const PROJECT_BASE_PATH = `${FOLDERS.views}/项目.base`;
 export const EVENT_BASE_PATH = `${FOLDERS.views}/事件.base`;
 export const ENGAGEMENT_BASE_PATH = `${FOLDERS.views}/跟进.base`;
+export const BOARD_BASE_PATH = `${FOLDERS.views}/跟进看板.base`;
+export const STALE_BASE_PATH = `${FOLDERS.views}/超期未动.base`;
 
 /**
  * 版本标记采用 `.base` 文件首行的 YAML 注释(`# deal-flow-base-version: <整数>`)。
@@ -13,8 +16,9 @@ export const ENGAGEMENT_BASE_PATH = `${FOLDERS.views}/跟进.base`;
  * 1) `.base` 本质是 YAML,首行 `#` 注释不影响 Obsidian Base 的解析与任何默认视图语义;
  * 2) 版本号随文件本身流转,不需要在 `视图/` 下维护额外元数据文件,避免不同步或污染视图目录;
  * 3) 没有该注释的旧文件(升级前生成)按版本 0 处理,走相同的安全提示与备份流程。
- * 4) 但 Obsidian 自带的 Bases 编辑器重写文件时会丢掉这行注释(真机验收 B9),所以插件还会在自己的数据里记录每个视图的版本,
- *    标记丢了而又不是原样旧模板时,以记录为准,见 effectiveBaseVersion。
+ * 4) 但 Obsidian 的 Bases 在打开、使用视图后会重写文件(真机验收 B9、#12 r3):丢掉这行注释,改引号风格,把列里的 `note.xxx` 写成 `xxx`。
+ *    所以「是不是某一版模板」按语义比较(base-yaml.ts:忽略注释、引号、键顺序、空白),标记丢了时按语义认出是哪一版;
+ *    认不出(用户改过)时,以插件数据里记录的版本为准,见 effectiveBaseVersion。打开看板/超期视图前的受管检查也按语义比较。
  */
 const VERSION_LINE_RE = /^#\s*deal-flow-base-version:\s*(\d+)\s*$/;
 const versionHeader = (v: number): string => `# deal-flow-base-version: ${v}\n`;
@@ -46,6 +50,33 @@ views:
       - note.engagement_summary
 `;
 
+// 第 2 版(#12):并行状态(没有跟进显示「未接触」)、最近一次、超期。第 2 版还没有发布过(#12 合并前),审计 M6 的加固直接改在第 2 版里,不再递增。
+// 「最近一次」「stale_from」「stale_next」是插件按事件写的派生属性(src/core/activity.ts);超期依赖今天,所以只在视图里用 today() 比较,不存成属性。
+const PROJECT_BASE_BODY_V2 = `filters:
+  and:
+    - file.hasTag("deal")
+formulas:
+  parallel_status: 'if(note.engagement_summary.isEmpty(), "未接触", note.engagement_summary)'
+  stale: 'if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), if(note.stale_next.isEmpty(), "超期", "超期:" + note.stale_next), ""))'
+properties:
+  formula.parallel_status:
+    displayName: 并行状态
+  note.last_activity:
+    displayName: 最近一次
+  formula.stale:
+    displayName: 超期
+views:
+  - type: table
+    name: 项目
+    order:
+      - file.name
+      - note.deal_id
+      - note.aliases
+      - formula.parallel_status
+      - note.last_activity
+      - formula.stale
+`;
+
 const ENGAGEMENT_BASE_BODY = `filters:
   and:
     - file.inFolder("${FOLDERS.engagements}")
@@ -59,6 +90,100 @@ views:
       - note.stage
       - note.outcome
       - note.started
+`;
+
+// 第 2 版(#12):项目页内嵌的跟进表加「最近一次」与「超期」两列,指出这个项目的哪条跟进超期。
+// 公式用嵌套 if 而不是 &&(不确定 && 是否短路,避免对空的 stale_from 求 date());只列带 engagement_id 的笔记。
+// 第 2 版尚未发布,这两处加固直接改在第 2 版里(审计 r2 M4,依 VIEW-12)。
+const ENGAGEMENT_BASE_BODY_V2 = `filters:
+  and:
+    - file.inFolder("${FOLDERS.engagements}")
+    - '!note.engagement_id.isEmpty()'
+    - 'deal_id == this.deal_id'
+formulas:
+  stale: 'if(!note.outcome.isEmpty(), "", if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), "超期", "")))'
+properties:
+  note.last_activity:
+    displayName: 最近一次
+  formula.stale:
+    displayName: 超期
+views:
+  - type: table
+    name: 跟进
+    order:
+      - file.name
+      - note.fund_id
+      - note.stage
+      - note.outcome
+      - note.started
+      - note.last_activity
+      - formula.stale
+`;
+
+// 跟进看板(VIEW-03):一张卡片一条进行中的跟进,按阶段分列。
+// 必须按**公式**分组:S0 真机验证(C3a/C3b)按 stage 属性直接分组时拖动卡片会改写甚至删掉 stage,按公式分组则不能拖动。
+// 列名前加序号,让列按阶段顺序而不是按字母排。阶段只能经「更改跟进阶段」或周报里的决策变化。
+const BOARD_BASE_BODY = `filters:
+  and:
+    - file.inFolder("${FOLDERS.engagements}")
+    - '!note.engagement_id.isEmpty()'
+    - 'note.outcome.isEmpty()'
+formulas:
+  stage_column: 'if(note.stage == "线索", "1 线索", if(note.stage == "初聊", "2 初聊", if(note.stage == "深入", "3 深入", if(note.stage == "立项", "4 立项", if(note.stage == "尽调", "5 尽调", if(note.stage == "投决", "6 投决", "? 阶段无法识别"))))))'
+  stale: 'if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), "超期", ""))'
+properties:
+  note.deal:
+    displayName: 项目
+  note.fund_id:
+    displayName: 基金
+  note.last_activity:
+    displayName: 最近一次
+  formula.stale:
+    displayName: 超期
+views:
+  - type: kanban
+    name: 跟进看板
+    groupBy:
+      property: formula.stage_column
+      direction: ASC
+    order:
+      - note.deal
+      - note.fund_id
+      - note.last_activity
+      - formula.stale
+`;
+
+// 超期未动(VIEW-04):进行中、超期起算日已到的跟进,最久没动的在最前。起算日由插件按归属于该跟进的进展与决策算出(src/core/activity.ts)。
+const STALE_BASE_BODY = `filters:
+  and:
+    - file.inFolder("${FOLDERS.engagements}")
+    - '!note.engagement_id.isEmpty()'
+    - 'note.outcome.isEmpty()'
+    - '!note.stale_from.isEmpty()'
+    - 'date(note.stale_from) <= today()'
+properties:
+  note.deal:
+    displayName: 项目
+  note.fund_id:
+    displayName: 基金
+  note.stage:
+    displayName: 阶段
+  note.last_activity:
+    displayName: 最近一次
+  note.stale_from:
+    displayName: 超期起算日
+views:
+  - type: table
+    name: 超期未动
+    order:
+      - note.deal
+      - note.fund_id
+      - note.stage
+      - note.last_activity
+      - note.stale_from
+    sort:
+      - property: note.stale_from
+        direction: ASC
 `;
 
 // 历史无标记模板(版本 0):#26、#28 生成的时间线最后一列是 note.engagement_id;#36 起改为作者、来源两列。
@@ -106,18 +231,34 @@ export const BASE_SPECS: readonly BaseSpec[] = [
   {
     path: PROJECT_BASE_PATH,
     label: '项目.base',
-    version: 1,
-    content: versionHeader(1) + PROJECT_BASE_BODY,
-    whatsNew: '新增跟进汇总列(note.engagement_summary),并加入模板版本标记',
-    historical: { 0: [PROJECT_BASE_V0_INITIAL, PROJECT_BASE_BODY] },
+    version: 2,
+    content: versionHeader(2) + PROJECT_BASE_BODY_V2,
+    whatsNew: '新增「并行状态」(每条跟进的阶段或结局,没有跟进显示「未接触」)、「最近一次」「超期」三列;第 1 版加入的跟进汇总(engagement_summary)现在显示在「并行状态」里',
+    historical: { 0: [PROJECT_BASE_V0_INITIAL, PROJECT_BASE_BODY], 1: [versionHeader(1) + PROJECT_BASE_BODY] },
   },
   {
     path: ENGAGEMENT_BASE_PATH,
     label: '跟进.base',
+    version: 2,
+    content: versionHeader(2) + ENGAGEMENT_BASE_BODY_V2,
+    whatsNew: '项目页的跟进表新增「最近一次」「超期」两列,指出哪条跟进超期未动',
+    historical: { 0: [ENGAGEMENT_BASE_BODY], 1: [versionHeader(1) + ENGAGEMENT_BASE_BODY] },
+  },
+  {
+    path: BOARD_BASE_PATH,
+    label: '跟进看板.base',
     version: 1,
-    content: versionHeader(1) + ENGAGEMENT_BASE_BODY,
-    whatsNew: '为跟进视图加入模板版本标记',
-    historical: { 0: [ENGAGEMENT_BASE_BODY] },
+    content: versionHeader(1) + BOARD_BASE_BODY,
+    whatsNew: '跟进看板:按阶段分列,一张卡片一条进行中的跟进(按公式分组,不能拖动)',
+    historical: {},
+  },
+  {
+    path: STALE_BASE_PATH,
+    label: '超期未动.base',
+    version: 1,
+    content: versionHeader(1) + STALE_BASE_BODY,
+    whatsNew: '超期未动:距归属于它的最近一条进展或决策超过 30 天的进行中跟进',
+    historical: {},
   },
   {
     path: EVENT_BASE_PATH,
@@ -154,11 +295,26 @@ export function parseBaseVersion(content: string): number {
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
 }
 
-/** 判断用户是否手工改过该 `.base`(与它所记录版本的原始模板不一致)。 */
+/**
+ * 内容与模板是否「同一个视图」:逐字相同(忽略换行风格与末尾空行),或语义相同——Obsidian 的 Bases 打开视图后会重写文件
+ * (丢注释与版本标记、改引号、`note.xxx` 写成 `xxx`),这些不算用户改过(真机验收 r3,见 base-yaml.ts)。
+ */
+function sameTemplate(content: string, template: string): boolean {
+  return normalizeText(content) === normalizeText(template) || sameBaseMeaning(content, template);
+}
+
+/** 判断用户是否手工改过该 `.base`(与它所记录版本的原始模板含义不同)。 */
 export function isBaseModified(spec: BaseSpec, content: string, version: number): boolean {
   const originals = version === spec.version ? [spec.content] : (spec.historical[version] ?? []);
-  const norm = normalizeText(content);
-  return !originals.some(t => normalizeText(t) === norm);
+  return !originals.some(t => sameTemplate(content, t));
+}
+
+/** 没有版本标记时,内容与哪一版模板含义相同(取最高的一版);都不同返回 null。 */
+function semanticVersion(spec: BaseSpec, content: string): number | null {
+  const versions: Array<[number, readonly string[]]> = [[spec.version, [spec.content]], ...Object.entries(spec.historical).map(([v, ts]) => [Number(v), ts] as [number, readonly string[]])];
+  versions.sort((a, b) => b[0] - a[0]);
+  for (const [v, ts] of versions) if (ts.some(t => sameBaseMeaning(content, t))) return v;
+  return null;
 }
 
 /** 从插件持久化数据中安全读取「保留我的版本」记录。 */
@@ -199,13 +355,15 @@ function isPristineOldTemplate(spec: BaseSpec, content: string): boolean {
  * 一个视图文件现在是哪一版。优先级:
  * 1) 文件首行有版本标记 → 以标记为准;
  * 2) 没有标记,但内容是原样的旧模板 → 版本 0(防止把从备份恢复的真旧文件按记录当成新版);
- * 3) 没有标记、也不是原样旧模板(例如被 Obsidian 的 Bases 编辑器重写过)→ 用插件数据里记录的版本,没有记录才算 0。
+ * 3) 没有标记,但与某一版模板含义相同(被 Obsidian 的 Bases 重写过:丢了注释、改了引号)→ 就是那一版(几版含义相同时取最高的一版);
+ *    这样即使插件数据里没有记录(视图是会话中途新建的、或数据被重置),也不会被当成版本 0 反复提示更新、误报「你改过它」(真机验收 r3);
+ * 4) 都不是(被用户改过)→ 用插件数据里记录的版本,没有记录才算 0。
  */
 export function effectiveBaseVersion(spec: BaseSpec, content: string, recorded: RecordedVersions = {}): number {
   const marked = parseBaseVersion(content);
   if (marked > 0) return marked;
   if (isPristineOldTemplate(spec, content)) return 0;
-  return recorded[spec.path] ?? 0;
+  return semanticVersion(spec, content) ?? recorded[spec.path] ?? 0;
 }
 
 export interface RecordChanges { readonly set: Record<string, number>; readonly clear: string[] }
@@ -319,4 +477,23 @@ export function ensureBaseFiles(vault: VaultFiles): Write[] {
     if (!vault.has(spec.path)) out.push({ path: spec.path, content: spec.content });
   }
   return out;
+}
+
+/**
+ * 打开插件的看板或超期视图之前的检查(审计 M2):用户 vault 里同名的文件不一定还是插件的受管模板。
+ * - 有视图按属性直接分组(不是 formula.*):在看板里拖动卡片会直接改写该属性,绕过阶段校验——最要紧的提示;
+ * - 内容与任何一版插件模板含义都不同(手工改过):筛选口径可能与插件不同。只是被 Bases 重写过(丢注释、改引号、键的顺序)不算,按语义比较。
+ * 返回要提示的话;是受管模板时返回 null。只读,不改文件。
+ */
+export function managedBaseWarning(spec: BaseSpec, content: string, recorded: RecordedVersions = {}): string | null {
+  // 按解析出的结构取分组属性(引号已去掉);解析不了时退回按行查找,并去掉引号
+  const grouped = groupByProperties(content) ?? [...content.matchAll(/groupBy:\s*\n\s+property:\s*(\S+)/g)].map(m => m[1]!.replace(/^['"]|['"]$/g, ''));
+  const byProperty = grouped.filter(p => !p.startsWith('formula.'));
+  if (byProperty.length > 0) {
+    return `「${spec.label}」不是插件的受管版本:它按属性「${byProperty.join('、')}」直接分组,在看板里拖动卡片会直接改写这个属性(阶段不经校验就变了)。请不要拖动卡片;要恢复插件的版本,可以把这个文件改名备份后重启 Obsidian,插件会重新生成。`;
+  }
+  const v = effectiveBaseVersion(spec, content, recorded);
+  if (v > 0 && v <= spec.version && !isBaseModified(spec, content, v)) return null;
+  if (v === 0 && !isBaseModified(spec, content, 0) && (spec.historical[0] ?? []).length > 0) return null;
+  return `「${spec.label}」不是插件的受管版本(内容被改过),显示的内容和筛选口径可能与插件不同${spec.path.endsWith('看板.base') ? ',拖拽也可能改变阶段' : ''}。要恢复插件的版本,可以把这个文件改名备份后重启 Obsidian,插件会重新生成。`;
 }
