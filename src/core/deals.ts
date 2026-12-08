@@ -1,4 +1,4 @@
-import { parseFrontmatter, serializeFrontmatter, setFrontmatterKey } from './frontmatter';
+import { parseFrontmatter, serializeFrontmatter, setFrontmatterKey, type Frontmatter } from './frontmatter';
 import { FOLDERS, pathSet, sanitizeFileName, uniqueNotePath } from './paths';
 import type { VaultFiles, Write } from './bases';
 
@@ -22,6 +22,14 @@ export function singleText(v: unknown): string | null {
   return typeof x === 'string' && x.trim() !== '' ? x : null;
 }
 
+/** 项目笔记的 name:一段文字或只有一项文字的列表;没有可用的名字为 null。listDeals 与外壳的改名/加别名共用这一份口径(审计 r1 G1)。 */
+export const dealNameOf = (data: Frontmatter): string | null => singleText(data.name);
+/** 项目笔记的 aliases:列表里的非空文字;写成一段文字算一个别名。与 listDeals 同一份口径(审计 r1 G1)。 */
+export function dealAliasesOf(data: Frontmatter): string[] {
+  const raw = typeof data.aliases === 'string' ? [data.aliases] : Array.isArray(data.aliases) ? data.aliases : [];
+  return raw.filter((a): a is string => typeof a === 'string' && a.trim() !== '');
+}
+
 /**
  * 项目目录下带 deal_id 的笔记即项目;其余笔记忽略。
  * 手工编辑后的写法都容忍(DATA-03):deal_id、name、sector 写成只有一项的列表照样读;aliases 写成一段文字算一个别名。
@@ -34,10 +42,9 @@ export function listDeals(vault: VaultFiles): Deal[] {
     const { data } = parseFrontmatter(content);
     const id = singleText(data.deal_id);
     if (id === null) continue;
-    const rawAliases = typeof data.aliases === 'string' ? [data.aliases] : Array.isArray(data.aliases) ? data.aliases : [];
-    const aliases = rawAliases.filter((a): a is string => typeof a === 'string' && a.trim() !== '');
+    const aliases = dealAliasesOf(data);
     const sector = (singleText(data.sector) ?? '').trim();
-    const name = singleText(data.name);
+    const name = dealNameOf(data);
     out.push({ id, name: name ?? path, aliases, path, ...(sector !== '' ? { sector } : {}), ...(name !== null ? {} : { nameless: true as const }) });
   }
   return out;

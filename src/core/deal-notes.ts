@@ -9,6 +9,8 @@ import type { VaultFiles } from './bases';
  */
 export interface NoteProblem { path: string; /** 整篇笔记里的行号(从 1 起);说不出具体行时为 null */ line: number | null; message: string }
 
+/** 插件从项目笔记里读的属性:格式检查只管它们(审计 r1 H1)。 */
+const DEAL_KEYS = ['deal_id', 'name', 'aliases', 'sector', 'tags'] as const;
 const isBlank = (v: unknown): boolean => v === undefined || v === null || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0);
 const show = (v: unknown): string => (Array.isArray(v) ? `[${v.map(x => String(x)).join(', ')}]` : String(v));
 
@@ -30,18 +32,26 @@ export function findDealNoteProblems(vault: VaultFiles): NoteProblem[] {
   for (const [path, content] of vault) {
     if (!path.startsWith(`${FOLDERS.deals}/`) || !path.endsWith('.md')) continue;
     const deal = byPath.get(path);
-    const fp = frontmatterProblems(content);
+    const fp = frontmatterProblems(content, DEAL_KEYS);
     const { data, body } = parseFrontmatter(content);
-    // 项目目录里也可能有用户自己的普通笔记:只看项目笔记(或者属性区写坏了、但看得出原本是项目笔记的)
-    const looksLikeDeal = deal !== undefined || 'deal_id' in data || (fp.length > 0 && /^\s*["']?deal_id["']?\s*:/m.test(content));
+    // 项目目录里也可能有用户自己的普通笔记:只看项目笔记——读得出的、有 deal_id 键的、带 deal 标签的(审计 r1 M1),
+    // 或者属性区整块读不出来、但原文里看得出是项目笔记的
+    const tagged = hasDealTag(data, body) || /^\s*["']?tags?["']?\s*:.*\bdeal\b/m.test(content) || /^\s+-\s*["']?#?deal["']?\s*$/m.test(content);
+    const looksLikeDeal = deal !== undefined || 'deal_id' in data || tagged || (fp.length > 0 && /^\s*["']?deal_id["']?\s*:/m.test(content));
     if (!looksLikeDeal) continue;
     const at = (key: string): number | null => propertyLine(content, key);
     for (const p of fp) out.push({ path, line: p.line, message: p.message });
     if (deal === undefined) {
-      if (fp.length === 0 && !isBlank(data.deal_id)) {
+      if (fp.length === 0 && !('deal_id' in data)) {
+        // 带 deal 标签却没有 deal_id(多半是误删):项目从台账、联想与时间线里消失,必须点名(审计 r1 M1)
+        out.push({ path, line: at('tags'), message: '这篇笔记带 deal 标签,但缺少属性 deal_id,插件认不出这个项目,它不会出现在写周报的联想和时间线里;项目 ID 一经创建不应改动,如果是误删,请从同步历史或备份里找回原来的 deal_id 写回(写一个新的会和已有的跟进、事件对不上)' });
+      } else if (fp.length === 0 && isBlank(data.deal_id)) {
+        // deal_id: 留空或 [](审计 r1 G4):说出是哪一行,不引用并不存在的「上面的问题」
+        out.push({ path, line: at('deal_id'), message: '属性 deal_id 是空的,插件认不出这个项目,它不会出现在台账、写周报的联想和时间线里;请补回原来的项目 ID(可从同步历史或备份里找回;写一个新的会和已有的跟进、事件对不上)' });
+      } else if (fp.length === 0) {
         out.push({ path, line: at('deal_id'), message: `属性 deal_id 不是一段文字(现在是「${show(data.deal_id)}」),插件认不出这个项目;请改回一段文字,如 deal_id: d-1a2b3c4d` });
       } else {
-        out.push({ path, line: null, message: '插件读不到这篇笔记的项目 ID(deal_id),这个项目暂时不会出现在台账、写周报的联想和时间线里;改好上面的问题后会自动恢复' });
+        out.push({ path, line: null, message: '因为上面的格式问题,插件读不到这篇笔记的项目 ID(deal_id),这个项目暂时不会出现在台账、写周报的联想和时间线里;改好之后会自动恢复' });
       }
       continue;
     }

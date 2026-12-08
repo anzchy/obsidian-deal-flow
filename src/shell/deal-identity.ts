@@ -1,17 +1,20 @@
 import type { App } from 'obsidian';
-import { addAlias, applyRenameToContent, renameDeal, type Deal, type RenamePlan } from '../core/deals';
-import { parseFrontmatter, setFrontmatterKey } from '../core/frontmatter';
+import { addAlias, applyRenameToContent, dealAliasesOf, dealNameOf, renameDeal, type Deal, type RenamePlan } from '../core/deals';
+import { frontmatterKeyState, parseFrontmatter, setFrontmatterKey } from '../core/frontmatter';
 import { asFile, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
 
-const aliasesOf = (content: string): string[] => {
-  const a = parseFrontmatter(content).data.aliases;
-  return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : [];
-};
-const nameOf = (content: string): string | null => {
-  const n = parseFrontmatter(content).data.name;
-  return typeof n === 'string' && n.trim() !== '' ? n : null;
-};
+// 与 listDeals 同一份口径(审计 r1 G1):否则手改过的笔记(name 写成一项列表、aliases 写成一段文字)每次都会被误判成「期间被改动过」
+const aliasesOf = (content: string): string[] => dealAliasesOf(parseFrontmatter(content).data);
+const nameOf = (content: string): string | null => dealNameOf(parseFrontmatter(content).data);
+/**
+ * name、aliases 的写法替换器能不能安全改(多行流式列表、重复的键、冒号前有空格等不能):不能就停下说明,绝不写出半截的 YAML。
+ * 读取已经容忍这些写法(审计 r1 G3),写入不能跟着放宽。
+ */
+function assertEditable(content: string, keys: readonly string[], path: string): void {
+  const bad = keys.filter(k => frontmatterKeyState(content, k) === 'unsafe');
+  if (bad.length > 0) throw new Error(`「${path}」里属性 ${bad.join('、')} 的写法插件无法安全修改(例如写成了多行的 [ … ]、重复出现、或冒号前有空格),为避免改坏这篇笔记,已停止。请在 Obsidian 里把它改成一行(如 aliases: [甲, 乙])或块列表后再试。`);
+}
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** 给项目加一个别名:只改项目笔记的 aliases 一行(其余字节不动);重复、空别名在核心里拒绝。 */
@@ -24,6 +27,7 @@ export function addAliasToDeal(app: App, dealId: string, alias: string): Promise
     await app.vault.process(file, current => {
       // 读到写之间别处改过别名(同步、别的编辑器):停下,不拿旧快照覆盖
       if (nameOf(current) !== (r.deal.nameless ? null : r.deal.name) || !sameList(aliasesOf(current), r.deal.aliases)) { drifted = true; return current; }
+      assertEditable(current, ['aliases'], r.deal.path);
       return setFrontmatterKey(current, 'aliases', r.aliases);
     });
     if (drifted) throw new Error('这个项目的别名在你操作期间被改动过,为避免覆盖,已停止。请重新打开「为项目添加别名」。');
@@ -45,6 +49,7 @@ export function renameDealNote(app: App, dealId: string, newName: string): Promi
     let drifted = false;
     await app.vault.process(file, current => {
       if (nameOf(current) !== (plan.deal.nameless ? null : plan.oldName) || !sameList(aliasesOf(current), plan.deal.aliases)) { drifted = true; return current; }
+      assertEditable(current, ['name', 'aliases'], plan.deal.path);
       return applyRenameToContent(current, plan);
     });
     if (drifted) throw new Error('这个项目的名字或别名在你操作期间被改动过,为避免覆盖,已停止。请重新打开「重命名项目」。');

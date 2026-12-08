@@ -1,7 +1,7 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { dealSuggestionLabels, suggestDeals, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
-import { EVENT_TYPES, PROJECT_ONLY, ReportError, resolveEngagement, saveFailureText, type EventType, type LoadedReport, type ReportSnapshot, type Row, type SavePlan } from '../core/reports';
+import { EVENT_TYPES, PROJECT_ONLY, ReportError, draftText, resolveEngagement, saveFailureText, type EventType, type LoadedReport, type ReportSnapshot, type Row, type SavePlan } from '../core/reports';
 import { parseStageChoice, stageOptions } from '../core/stages';
 import { addDays, isoWeekKey } from '../core/weeks';
 import { CommitPendingError } from './journal';
@@ -51,6 +51,8 @@ export class ReportModal extends Modal {
   private loadArea: HTMLElement | null = null;
   private offerSeq = 0;
   private loadBtn: HTMLButtonElement | null = null;
+  /** 保存结果待确认或写入已暂停:草稿只在这个弹窗里,要提供整份复制(审计 r1 H2) */
+  private draftAtRisk = false;
 
   constructor(
     app: App,
@@ -281,6 +283,7 @@ export class ReportModal extends Modal {
     affairs.value = this.affairs;
     affairs.addEventListener('input', () => { if (this.busy) return; this.affairs = affairs.value; this.clearPlan(); });
     body.createDiv({ cls: 'df-msg df-error deal-flow-msg', text: msg, attr: ALERT_ATTR });
+    if (this.draftAtRisk) this.drawDraftCopy(body);
     if (this.plan) {
       const p = body.createDiv({ cls: 'df-msg df-plan deal-flow-plan', attr: STATUS_ATTR });
       this.planEl = p;
@@ -419,6 +422,25 @@ export class ReportModal extends Modal {
     }
   }
 
+  /**
+   * 整份草稿的纯文字与「复制完整草稿」按钮(审计 r1 H2)。文字框始终显示,剪贴板不可用时也能手动全选复制;
+   * 按钮不受忙碌状态影响。文字按当前表格现算,改了草稿再复制拿到的是改过的。
+   */
+  private drawDraftCopy(body: HTMLElement): void {
+    const box = body.createDiv({ cls: 'df-draft-copy draft-copy' });
+    const text = draftText({ author: this.author, week: this.week, rows: this.rows, affairs: this.affairs.split('\n') }, this.deals, this.engagements);
+    const ta = box.createEl('textarea', { cls: 'draft-text', attr: { rows: 6, readonly: 'true', 'aria-label': '完整草稿(纯文字)' } });
+    ta.value = text;
+    const btn = box.createEl('button', { text: '复制完整草稿', cls: 'copy-draft' });
+    const note = box.createDiv({ cls: 'df-note copy-note', attr: STATUS_ATTR });
+    btn.addEventListener('click', () => {
+      void (async () => {
+        try { await navigator.clipboard.writeText(ta.value); note.setText('已复制到剪贴板,可以粘贴到任意笔记里留底。'); }
+        catch { note.setText('没能自动复制,请在上面的文字框里全选后手动复制。'); (ta as { select?: () => void }).select?.(); }
+      })();
+    });
+  }
+
   /** 保存失败时弹窗保持打开、草稿保留,原因显示在弹窗里;成功才关闭。弹窗已被关掉时,失败改用提示告诉用户。 */
   private async doSave(): Promise<void> {
     if (this.busy) return;
@@ -436,7 +458,8 @@ export class ReportModal extends Modal {
       // 说清发生了什么、数据现在的状态、下一步(issue #11);表格或数据本身的问题(ReportError)原话已经说清楚,原样显示
       const kind = e instanceof ReportError ? 'invalid' : e instanceof CommitPendingError ? 'pending' : e instanceof WritesPausedError ? 'paused' : 'failed';
       if (this.closed) new Notice(`${e instanceof CommitPendingError ? '周报保存的结果待确认' : '周报没有保存成功'}:${msg}`, 10000);
-      else this.draw(saveFailureText(kind, msg));
+      this.draftAtRisk = kind === 'pending' || kind === 'paused';
+      if (!this.closed) this.draw(saveFailureText(kind, msg));
     }
   }
 

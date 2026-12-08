@@ -162,3 +162,65 @@ describe('hand-edited deal notes keep the ledger and timeline right (DATA-03)', 
     expect(findDealNoteProblems(new Map(writes.map(w => [w.path, w.content])))).toEqual([]);
   });
 });
+
+// ───── 审计 r1 ─────
+describe('r1 H1 / M1', () => {
+  it('valid user properties (name starting with -, name with a colon, Tab in multi-line text) raise no warning and keep the deal', () => {
+    const r = readAll(vault(note('deal_id: d-1\nname: 示例项目甲\ntags: [deal]\n-备注: 合法属性\n回访:二期: 值\n多行: |\n  第一行\t带 Tab\n  \t以 Tab 开头\nurl:https://不是插件的键')));
+    expect(r.deal?.name).toBe('示例项目甲');
+    expect(r.problems).toEqual([]);
+  });
+
+  it('deal tag kept but deal_id deleted: the note is named, with what to do, and the text is not touched', () => {
+    const v = vault(note('name: 示例项目甲\ntags: [deal]'));
+    const before = v.get(P);
+    const r = readAll(v);
+    expect(r.deal).toBeUndefined();
+    expect(r.problems).toEqual([expect.objectContaining({ path: P, line: 3, message: expect.stringMatching(/带 deal 标签,但缺少属性 deal_id.*找回原来的 deal_id/) })]);
+    expect(v.get(P)).toBe(before);
+    // 标签写成块列表或一段文字也认得出
+    expect(readAll(vault(note('name: 示例项目甲\ntags:\n  - deal'))).problems).toHaveLength(1);
+    expect(readAll(vault(note('name: 示例项目甲\ntags: deal'))).problems).toHaveLength(1);
+  });
+
+  it('a blank line inserted above the fence: the fence line is named and the project is said to be missing', () => {
+    const r = readAll(vault(`\n${note('deal_id: d-1\nname: 示例项目甲\ntags: [deal]')}`));
+    expect(r.deal).toBeUndefined();
+    expect(r.problems.map(p => [p.line, p.message])).toEqual([
+      [null, expect.stringMatching(/读不到.*deal_id/)],
+      [2, expect.stringContaining('属性区上面多了 1 个空行')],
+    ]);
+  });
+});
+
+describe('r1b G2 / G3 / G4 on deal notes', () => {
+  const fm = 'deal_id: d-1\nname: 示例项目甲\ntags: [deal]';
+  for (const [label, text, line] of [
+    ['blank line before', `\n---\n${fm}\n---\n# 甲\n`, 2],
+    ['missing opening ---', `${fm}\n---\n# 甲\n`, 1],
+    ['---- opening', `----\n${fm}\n---\n# 甲\n`, 1],
+    ['leading spaces', ` ---\n${fm}\n---\n# 甲\n`, 1],
+  ] as const) {
+    it(`${label}: the deal is named with the fence line and said to be missing`, () => {
+      const r = readAll(vault(text));
+      expect(r.deal).toBeUndefined();
+      expect(r.problems.find(p => p.line === line)?.message).toMatch(/---/);
+      expect(r.problems.some(p => p.line === null && /读不到.*deal_id/.test(p.message))).toBe(true);
+    });
+  }
+  it('an ordinary note in the project folder with dash lines is not reported', () => {
+    expect(readAll(vault(note(fm), [['项目/说明.md', '# 说明\n\n----\n一段文字\n---\n'], ['项目/草稿.md', '\n---\n只是分隔线\n---\n']])).problems).toEqual([]);
+  });
+  it("G3: '' escapes, quotes in a map, multi-line flow tags (still counts as the deal tag), Tab in block text: no warning", () => {
+    const r = readAll(vault(note("deal_id: d-1\nname: 'O''Reilly #1'\ntags: [\n\n  deal,\n  重点\n]\nsector: {\"a #b\": 1}\nmeta: {\n  a: 1\n}\nnotes: |\n  \t内容带 Tab")));
+    expect(r.deal?.name).toBe("O'Reilly #1");
+    expect(r.problems).toEqual([]);
+  });
+  it('G4: deal_id empty or [] -> its line, and no reference to problems above', () => {
+    for (const v of ['deal_id:', 'deal_id: []']) {
+      const r = readAll(vault(note(`${v}\nname: 示例项目甲\ntags: [deal]`)));
+      expect(r.problems).toEqual([{ path: P, line: 2, message: expect.stringContaining('属性 deal_id 是空的') }]);
+      expect(r.problems[0]!.message).not.toContain('上面');
+    }
+  });
+});

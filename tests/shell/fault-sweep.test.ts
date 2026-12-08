@@ -54,7 +54,38 @@ async function editInput(fake: Fake, dealId: string) {
 
 /** 设置目录(保存日志、暂存区)之外的全部笔记:这是用户看得见的状态。 */
 const visible = (store: Map<string, string>) => new Map([...store].filter(([k]) => !k.startsWith('设置/')).sort(([a], [b]) => a.localeCompare(b)));
-const settingsLeftovers = (store: Map<string, string>) => [...store.keys()].filter(k => k === JOURNAL_PATH || k.startsWith(`${STAGE_ROOT}/`));
+/** 设置目录里的残留:保存日志、暂存的笔记,以及暂存区下的批次目录(空的也算,审计 r1 M3) */
+const settingsLeftovers = (fake: Fake) => [
+  ...[...fake.store.keys()].filter(k => k === JOURNAL_PATH || k.startsWith(`${STAGE_ROOT}/`)),
+  ...[...fake.folders].filter(d => d.startsWith(`${STAGE_ROOT}/`)).map(d => `${d}/`),
+];
+
+/**
+ * 参照保存应有的写盘序列(批次目录名随时间变,换成 <批次>)。写入步骤增减时这里先失败,
+ * 而不是让逐次注入的循环跟着少测(审计 r1 M3)。
+ */
+const EXPECTED_WRITES = [
+  'create:设置/保存日志.json', // 建日志
+  'create:事件/ev-20000000.md', 'create:事件/ev-20000001.md', // 新建事件(新插入的待办、推进阶段的决策)
+  'process:跟进/eng-11111111.md', 'process:项目/示例项目甲.md', // 阶段变化与派生属性改跟进、项目笔记
+  'process:事件/ev-10000000.md', 'process:周报/2026-W49-作者甲.md', // 整篇替换改过的事件与周报
+  'createFolder:设置/保存暂存', 'createFolder:设置/保存暂存/<批次>', // 建暂存目录
+  'rename:事件/ev-10000001.md', // 把移除的事件移入暂存区
+  'process:设置/保存日志.json', // 写提交标记
+  'delete:设置/保存暂存/<批次>/0-ev-10000001.md', 'rmdir:设置/保存暂存/<批次>', 'delete:设置/保存日志.json', // 提交后清理
+];
+const normLog = (log: readonly string[]) => log.map(l => l.replace(/^\d+:/, '').replace(/保存暂存\/[0-9a-z]+-[0-9a-z]+/, '保存暂存/<批次>'));
+
+/** 恢复之后在当前状态上**真的改一笔**再保存,并读盘确认它落盘了:恢复没有留下暂停或残留,写入链路照常可用 */
+async function saveARealChange(fake: Fake): Promise<void> {
+  const l = (await loadSavedReport(fake.app as never, '作者甲', W))!;
+  const first = l.rows[0]!;
+  const rows = l.rows.map((r, i) => (i === 0 ? { ...r, text: `${r.text}(恢复后再改)` } : r));
+  await saveReport(fake.app as never, { author: '作者甲', week: W, rows, base: l.snapshot }, rng(30000000));
+  expect(fake.store.get(`事件/${first.eventId}.md`)).toContain('(恢复后再改)');
+  expect(fake.store.get('周报/2026-W49-作者甲.md')).toContain('(恢复后再改)');
+  expect(settingsLeftovers(fake)).toEqual([]);
+}
 
 const WRITE_OPS = ['create', 'createFolder', 'delete', 'rename', 'process'] as const;
 
@@ -63,7 +94,7 @@ const WRITE_OPS = ['create', 'createFolder', 'delete', 'rename', 'process'] as c
  * 读盘(read、getFiles、adapter.list/exists)不计数、不失败:它们不改变磁盘。
  */
 function instrument(fake: Fake) {
-  const ctl = { count: 0, at: -1, mode: 'error' as Mode, dead: false, log: [] as string[] };
+  const ctl = { count: 0, at: -1, mode: 'error' as Mode, dead: false, log: [] as string[], hit: false };
   const v = fake.app.vault as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
   const wrap = (name: string, target: Record<string, (...a: unknown[]) => Promise<unknown>>, key: string) => {
     const orig = target[key]!.bind(target);
@@ -74,6 +105,7 @@ function instrument(fake: Fake) {
       ctl.log.push(`${n}:${name}:${typeof p === 'string' ? p : p?.path ?? ''}`);
       if (ctl.dead) throw new Error('进程已退出(模拟)');
       if (n === ctl.at) {
+        ctl.hit = true;
         if (ctl.mode === 'error') throw new Error('磁盘错误(模拟)');
         if (ctl.mode === 'crash') { ctl.dead = true; throw new Error('进程已退出(模拟)'); }
         const r = await orig(...args);
@@ -95,6 +127,8 @@ async function restart(fake: Fake, ctl: ReturnType<typeof instrument>): Promise<
   unblockWrites();
   const warned: string[] = [];
   await recoverPending(fake.app as never, m => warned.push(m));
+  // 没有任何外部改动,恢复不该有「没有自动还原」之类的说明(审计 r1 G6)
+  expect(warned).toEqual([]);
 }
 
 /** 参照:一次完整成功的保存之后的状态,以及这次保存一共做了几次写盘。 */
@@ -108,13 +142,10 @@ async function reference() {
 }
 
 describe('fault injection at every write of an edit save (WEEK-11, issue #11)', () => {
-  it('the reference save touches every kind of write (create, replace, move aside, note edits, commit marker, cleanup)', async () => {
+  it('the reference save does exactly the expected writes, in order (a step added or dropped fails here first)', async () => {
     const r = await reference();
-    const kinds = new Set(r.log.map(l => l.split(':')[1]));
-    for (const k of ['create', 'process', 'rename', 'delete']) expect(kinds.has(k), `${k} in ${r.log.join(' ')}`).toBe(true);
-    expect(r.log.some(l => l.includes(JOURNAL_PATH) && l.includes(':process:'))).toBe(true); // 提交标记
-    expect(r.log.some(l => l.includes(':process:跟进/'))).toBe(true); // 阶段变化改跟进笔记
-    expect(r.ops).toBeGreaterThan(8);
+    expect(normLog(r.log)).toEqual(EXPECTED_WRITES);
+    expect(r.ops).toBe(EXPECTED_WRITES.length);
   });
 
   for (const mode of ['error', 'error-after', 'crash', 'crash-after'] as const) {
@@ -129,6 +160,8 @@ describe('fault injection at every write of an edit save (WEEK-11, issue #11)', 
         ctl.at = k; ctl.mode = mode;
         let failed = false;
         try { await saveReport(fake.app as never, input, rng(20000000)); } catch { failed = true; }
+        expect(ctl.hit, `${mode} at ${k}: injection did not fire`).toBe(true);
+        expect(normLog(ctl.log).slice(0, k), `${mode} at ${k}: writes before the fault differ from the reference`).toEqual(EXPECTED_WRITES.slice(0, k));
         await restart(fake, ctl);
         const now = visible(fake.store);
         const isOld = JSON.stringify([...now]) === JSON.stringify([...ref.before]);
@@ -136,12 +169,11 @@ describe('fault injection at every write of an edit save (WEEK-11, issue #11)', 
         expect(isOld || isNew, `${mode} at write ${k} (${ref.log[k - 1]}): neither old nor new;\n${[...now.keys()].join('\n')}`).toBe(true);
         // 保存报告失败时,磁盘上不能是「已经完整保存」以外的任何东西;报告成功时一定是新版本
         if (!failed) expect(isNew, `${mode} at ${k}: save reported success but vault is not the new version`).toBe(true);
-        expect(settingsLeftovers(fake.store), `${mode} at ${k}`).toEqual([]);
+        expect(settingsLeftovers(fake), `${mode} at ${k}`).toEqual([]);
         outcomes.push(isNew ? 'N' : 'O');
-        // 恢复之后可以正常再保存(不被遗留的暂停卡住):在当前状态上载入并原样保存一次
-        const again = (await loadSavedReport(fake.app as never, '作者甲', W))!;
-        await expect(saveReport(fake.app as never, { author: '作者甲', week: W, rows: again.rows, base: again.snapshot }, rng(30000000))).resolves.toBeDefined();
+        await saveARealChange(fake);
       }
+      expect(outcomes).toHaveLength(EXPECTED_WRITES.length);
       // 一定同时覆盖到「回到旧版本」和「完整新版本」两种结局(提交标记前后)
       if (mode.startsWith('crash')) expect(new Set(outcomes)).toEqual(new Set(['O', 'N']));
     }, 60_000);
@@ -163,7 +195,8 @@ describe('fault injection at every write of an edit save (WEEK-11, issue #11)', 
       await recoverPending(fake.app as never, () => undefined);
       recoverySizes.push({ k, steps: ctl.count - start });
     }
-    expect(recoverySizes.length).toBeGreaterThan(3);
+    // 恢复要做事的崩溃点与每个点恢复的写盘次数也钉死:恢复步骤增减时这里先失败,而不是让下面的循环少测(审计 r1 M3)
+    expect(recoverySizes).toEqual([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 7], [9, 8], [10, 9], [11, 3], [12, 2], [13, 1]].map(([k, steps]) => ({ k, steps })));
     let checked = 0;
     for (const { k, steps } of recoverySizes) {
       for (let j = 1; j <= steps; j++) {
@@ -175,17 +208,19 @@ describe('fault injection at every write of an edit save (WEEK-11, issue #11)', 
           try { await saveReport(fake.app as never, input, rng(20000000)); } catch { /* 预期 */ }
           // 第一次重启:恢复做到第 j 次写盘时死掉
           ctl.dead = false; unblockWrites();
-          ctl.at = ctl.count + j; ctl.mode = mode;
+          ctl.at = ctl.count + j; ctl.mode = mode; ctl.hit = false;
           try { await recoverPending(fake.app as never, () => undefined); } catch { /* 预期 */ }
+          expect(ctl.hit, `save crash at ${k}, recovery ${mode} at ${j}: injection did not fire`).toBe(true);
           // 第二次重启:恢复完成
           await restart(fake, ctl);
           const now = JSON.stringify([...visible(fake.store)]);
           expect(now === JSON.stringify([...ref.before]) || now === JSON.stringify([...ref.after]), `save crash at ${k}, recovery ${mode} at ${j}`).toBe(true);
-          expect(settingsLeftovers(fake.store), `save crash at ${k}, recovery ${mode} at ${j}`).toEqual([]);
+          expect(settingsLeftovers(fake), `save crash at ${k}, recovery ${mode} at ${j}`).toEqual([]);
+          await saveARealChange(fake);
           checked++;
         }
       }
     }
-    expect(checked).toBeGreaterThan(10);
+    expect(checked).toBe(2 * (1 + 2 + 3 + 4 + 5 + 6 + 7 + 7 + 8 + 9 + 3 + 2 + 1));
   }, 120_000);
 });

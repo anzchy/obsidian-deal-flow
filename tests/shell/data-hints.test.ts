@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import DealFlowPlugin from '../../src/main';
 import { Notice, __setApiVersion, type Command } from '../mocks/obsidian';
 import { makeFakeApp } from '../fakes/fake-app';
@@ -9,6 +9,12 @@ import { ReportError, type Row } from '../../src/core/reports';
 import { ReportModal } from '../../src/shell/ReportModal';
 import { CommitPendingError } from '../../src/shell/journal';
 import type { FakeEl } from '../mocks/obsidian';
+
+const failNotes = vi.hoisted(() => ({ on: false, calls: 0 }));
+vi.mock('../../src/core/deal-notes', async orig => {
+  const m = await orig<typeof import('../../src/core/deal-notes')>();
+  return { ...m, findDealNoteProblems: (...a: Parameters<typeof m.findDealNoteProblems>) => { if (failNotes.on) { failNotes.calls++; throw new Error('读项目笔记失败(模拟)'); } return m.findDealNoteProblems(...a); } };
+});
 
 /** issue #11 / DATA-03 / DATA-04 在外壳里的样子:启动提示、「检查跟进数据」、保存被拒时磁盘不变、弹窗里的失败说明。全部为虚构数据。 */
 const W = '2026-11-30';
@@ -52,7 +58,7 @@ describe('hand-edited deal notes at start-up and in 检查跟进数据 (DATA-03)
     files['项目/示例项目乙.md'] = files['项目/示例项目乙.md']!.replace('name: 示例项目乙', 'name:示例项目乙');
     const { fake, cmd } = await boot(files);
     const msg = Notice.messages.find(m => m.includes('项目笔记'))!;
-    expect(msg).toContain('项目/示例项目乙.md 第 3 行:冒号后面要有一个空格');
+    expect(msg).toContain('项目/示例项目乙.md 第 3 行:属性 name 的冒号后面要有一个空格');
     expect(Notice.messages.filter(m => m.includes('操作失败'))).toEqual([]);
     Notice.reset();
     await cmd('check-stages').callback!();
@@ -75,11 +81,19 @@ describe('hand-edited deal notes at start-up and in 检查跟进数据 (DATA-03)
     expect(Notice.messages.filter(m => m.includes('项目笔记的属性'))).toEqual([]);
   });
 
-  it('the deal-note check failing never blocks start-up', async () => {
+  it('the deal-note check throwing never blocks start-up; the steps around it still run (r1 L1)', async () => {
     const { files } = await seed();
-    files['项目/坏.md'] = '\u0000'.repeat(3) + '---\ndeal_id: [\n';
-    await expect(boot(files)).resolves.toBeDefined();
-    expect(Notice.messages.filter(m => m.includes('操作失败'))).toEqual([]);
+    const p = '项目/示例项目甲.md';
+    files[p] = files[p]!.replace(/last_activity: .*\n/, ''); // 启动重建要把它写回:证明检查之后的步骤照常运行
+    files['跟进/eng-11111111.md'] = files['跟进/eng-11111111.md']!.replace('stage: 线索', 'stage: 投决'); // 检查之前的阶段检查也照常提示
+    failNotes.on = true;
+    try {
+      const { fake } = await boot(files);
+      expect(failNotes.calls).toBeGreaterThan(0); // 确实注入了
+      expect(Notice.messages.filter(m => m.includes('操作失败') || m.includes('读项目笔记失败'))).toEqual([]);
+      expect(Notice.messages.some(m => m.includes('对不上') && m.includes('跟进/eng-11111111.md'))).toBe(true);
+      expect(fake.store.get(p)).toContain('last_activity: 2026-12-03');
+    } finally { failNotes.on = false; }
   });
 });
 
@@ -131,9 +145,99 @@ describe('ReportModal failure text (issue #11: what happened, data state, what t
     expect(shown(el)).toBe('这位作者本周已经有一篇周报,但插件载入不了它');
   });
 
-  it('a pending commit says the result is to be confirmed', async () => {
-    const { el } = mk(() => new CommitPendingError('提交状态无法确认'));
+  it('a pending commit says the result is to be confirmed, keeps the dialog open and offers the whole draft as text (r1 H2)', async () => {
+    const writes: string[] = [];
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (t: string) => { writes.push(t); } } });
+    try {
+      const { m, el, row } = mk(() => new CommitPendingError('提交状态无法确认'));
+      el().find('button', 'add')!.fire('click');
+      const row2 = () => el().find('div', 'deal-flow-rows')!.children[1]!;
+      row2().find('select', 'deal')!.value = 'd-1'; row2().find('select', 'deal')!.fire('change');
+      row2().find('select', 'type')!.value = '待办'; row2().find('select', 'type')!.fire('change');
+      row2().find('input', 'text')!.value = '下周约见管理层'; row2().find('input', 'text')!.fire('input');
+      const af = el().find('textarea', 'affairs')!; af.value = '行政:续签办公室租约'; af.fire('input');
+      el().find('button', 'save')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+      expect(shown(el)).toContain('周报保存的结果待确认:提交状态无法确认');
+      expect(shown(el)).toContain('复制完整草稿');
+      expect((m as unknown as { opened: boolean }).opened).toBe(true); // 弹窗不关
+      expect(row().find('input', 'text')!.value).toBe('电话沟通'); // 行保留
+      const text = el().find('textarea', 'draft-text')!.value;
+      for (const part of ['作者甲', '2026-W49', '示例项目甲 · 进展 · 2026-12-03', '电话沟通', '示例项目甲 · 待办', '下周约见管理层', '公司事务', '行政:续签办公室租约']) expect(text, part).toContain(part);
+      el().find('button', 'copy-draft')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+      expect(writes).toEqual([text]);
+      expect(el().find('div', 'copy-note')!.text).toContain('已复制');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('when the clipboard is unavailable, says to copy by hand from the text box', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new Error('没有权限'); } } });
+    try {
+      const { el } = mk(() => new CommitPendingError('提交状态无法确认'));
+      el().find('button', 'save')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+      el().find('button', 'copy-draft')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+      expect(el().find('div', 'copy-note')!.text).toContain('手动复制');
+      expect(el().find('textarea', 'draft-text')!.value).toContain('电话沟通');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('paused writes through the dialog: nothing started, draft kept, copy box offered (r1 G7)', async () => {
+    const { WritesPausedError } = await import('../../src/shell/lock');
+    const { m, el, row } = mk(() => new WritesPausedError('本次保存没有开始:检测到保存日志,但无法读取它。'));
     el().find('button', 'save')!.fire('click'); await new Promise(r => setTimeout(r, 0));
-    expect(shown(el)).toContain('周报保存的结果待确认:提交状态无法确认');
+    const t = shown(el);
+    expect(t).toMatch(/^本次保存没有开始:检测到保存日志,但无法读取它。草稿还在这里;如果要重启,请先点下面的「复制完整草稿」留底。/);
+    expect((m as unknown as { opened: boolean }).opened).toBe(true);
+    expect(row().find('input', 'text')!.value).toBe('电话沟通');
+    expect(el().find('textarea', 'draft-text')!.value).toContain('电话沟通');
+  });
+
+  it('an ordinary failure does not show the copy box (the draft is safe in the open dialog)', async () => {
+    const { el } = mk(() => new Error('磁盘已满'));
+    el().find('button', 'save')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    expect(el().find('textarea', 'draft-text')).toBeUndefined();
+  });
+});
+
+// ───── 审计 r1 G1:改名与加别名对手改过的项目笔记照常可用 ─────
+import { addAliasToDeal, renameDealNote } from '../../src/shell/deal-identity';
+import { parseFrontmatter } from '../../src/core/frontmatter';
+
+describe('rename and add alias on hand-edited deal notes (r1 G1)', () => {
+  const P = '项目/示例项目甲.md';
+  const shapes: Array<[string, (t: string) => string, string[]]> = [
+    ['name as a one-item list', t => t.replace('name: 示例项目甲', 'name: [示例项目甲]'), []],
+    ['aliases as a single string', t => t.replace('aliases: []', 'aliases: 甲'), ['甲']],
+    ['aliases list with a blank item', t => t.replace('aliases: []', 'aliases:\n  - 甲\n  - ""'), ['甲']],
+  ];
+  for (const [label, edit, aliases] of shapes) {
+    it(`${label}: 为项目添加别名 succeeds and keeps the user's own property`, async () => {
+      const { fake, dealId } = await seed();
+      fake.store.set(P, edit(fake.store.get(P)!).replace('tags: [deal]', 'tags: [deal]\n用户属性: 保留我'));
+      await addAliasToDeal(fake.app as never, dealId, '甲公司');
+      const after = fake.store.get(P)!;
+      expect(parseFrontmatter(after).data.aliases).toEqual([...aliases, '甲公司']);
+      expect(after).toContain('用户属性: 保留我');
+    });
+    it(`${label}: 重命名项目 succeeds, old name kept as an alias, user property kept`, async () => {
+      const { fake, dealId } = await seed();
+      fake.store.set(P, edit(fake.store.get(P)!).replace('tags: [deal]', 'tags: [deal]\n用户属性: 保留我'));
+      const plan = await renameDealNote(fake.app as never, dealId, '示例项目丙');
+      const after = fake.store.get(plan.toPath)!;
+      expect(parseFrontmatter(after).data.name).toBe('示例项目丙');
+      expect(parseFrontmatter(after).data.aliases).toEqual([...aliases, '示例项目甲']);
+      expect(after).toContain('用户属性: 保留我');
+    });
+  }
+});
+
+describe('identity edits refuse a multi-line aliases list instead of half-writing it', () => {
+  it('为项目添加别名 and 重命名项目 stop with a reason and leave the note byte-for-byte', async () => {
+    const { fake, dealId } = await seed();
+    const P = '项目/示例项目甲.md';
+    fake.store.set(P, fake.store.get(P)!.replace('aliases: []', 'aliases: [\n  甲,\n  乙\n]'));
+    const before = fake.store.get(P);
+    await expect(addAliasToDeal(fake.app as never, dealId, '丙')).rejects.toThrow(/属性 aliases 的写法插件无法安全修改/);
+    await expect(renameDealNote(fake.app as never, dealId, '示例项目丙')).rejects.toThrow(/无法安全修改/);
+    expect(fake.store.get(P)).toBe(before);
   });
 });
