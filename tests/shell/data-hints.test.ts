@@ -187,6 +187,19 @@ describe('ReportModal failure text (issue #11: what happened, data state, what t
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('the copy is generated from the dialog\'s state at click time, not from the text drawn earlier (r2 H4)', async () => {
+    const writes: string[] = [];
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (t: string) => { writes.push(t); } } });
+    try {
+      const { m, el } = mk(() => new CommitPendingError('提交状态无法确认'));
+      el().find('button', 'save')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+      (m as unknown as { rows: Row[] }).rows[0]!.text = '不经过编辑框改的内容';
+      el().find('button', 'copy-draft')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+      expect(writes[0]).toContain('不经过编辑框改的内容');
+      expect(el().find('textarea', 'draft-text')!.value).toBe(writes[0]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('when the clipboard is unavailable, says to copy by hand from the text box', async () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new Error('没有权限'); } } });
     try {
