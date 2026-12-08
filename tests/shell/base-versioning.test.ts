@@ -314,3 +314,44 @@ describe('plugin records each view version so Obsidian rewriting the file cannot
     expect(Modal.instances).toHaveLength(1);
   });
 });
+
+describe('paired: the same Bases-rewritten v1 项目.base, untouched vs changed in meaning (r4)', () => {
+  // 第 1 版的项目表被 Obsidian 的 Bases 重写过:首行版本注释没了,列里的 note.xxx 写成 xxx
+  const spec = BASE_SPECS.find(s => s.path === PROJECT_BASE_PATH)!;
+  const REWRITTEN_V1 = spec.historical[1]![0]!.replace(/^#.*\n/, '').replace(/ {6}- note\./g, '      - ');
+  const CHANGED = REWRITTEN_V1.replace('      - aliases\n', '      - sector\n'); // 换了一列
+  const files = (project: string) => ({ [PROJECT_BASE_PATH]: project, [ENGAGEMENT_BASE_PATH]: latestContent(ENGAGEMENT_BASE_PATH), [EVENT_BASE_PATH]: latestContent(EVENT_BASE_PATH) });
+  const data = { baseVersions: { ...ALL_RECORDED, [PROJECT_BASE_PATH]: 1 } };
+  const updateButton = (m: { contentEl: FakeEl }) => m.contentEl.find('div', 'deal-flow-actions')!.find('button', 'update')!;
+
+  it('the fixture really is a rewrite (no marker, bytes differ from the v1 template)', () => {
+    expect(parseBaseVersion(REWRITTEN_V1)).toBe(0);
+    expect(REWRITTEN_V1).not.toBe(spec.historical[1]![0]);
+    expect(CHANGED).not.toBe(REWRITTEN_V1);
+  });
+
+  it('untouched: one click on 「更新」 backs it up and updates, no 「你改过它」', async () => {
+    const { fake } = await boot(files(REWRITTEN_V1), data);
+    expect(Modal.instances).toHaveLength(1);
+    const modal = Modal.instances[0] as unknown as { opened: boolean; contentEl: FakeEl };
+    expect(modal.contentEl.find('div', 'deal-flow-warn')).toBeUndefined();
+    updateButton(modal).fire('click');
+    await tick();
+    expect(modal.opened).toBe(false);
+    expect(fake.store.get(`${PROJECT_BASE_PATH}.bak`)).toBe(REWRITTEN_V1);
+    expect(parseBaseVersion(fake.store.get(PROJECT_BASE_PATH)!)).toBe(V(PROJECT_BASE_PATH));
+  });
+
+  it('changed in meaning: 「你改过它」, the first click only asks again — file untouched, no .bak yet', async () => {
+    const { fake } = await boot(files(CHANGED), data);
+    expect(Modal.instances).toHaveLength(1);
+    const modal = Modal.instances[0] as unknown as { opened: boolean; contentEl: FakeEl };
+    expect(modal.contentEl.find('div', 'deal-flow-warn')!.text).toContain('你改过它');
+    updateButton(modal).fire('click');
+    await tick();
+    expect(modal.opened).toBe(true);
+    expect(fake.store.get(PROJECT_BASE_PATH)).toBe(CHANGED);
+    expect([...fake.store.keys()].some(k => k.includes('.bak'))).toBe(false);
+    expect(updateButton(modal).text).toBe('确认更新');
+  });
+});

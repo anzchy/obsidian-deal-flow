@@ -436,3 +436,16 @@ describe('Obsidian Bases rewrites .base files after they are opened: compare by 
     expect(u).toMatchObject({ currentVersion: 1, modified: true });
   });
 });
+
+describe('r4 G3: hostile .base content does not crash the open check or the version scan', () => {
+  const deep = Array.from({ length: 6500 }, (_v, i) => `${' '.repeat(i)}k${i}:`).join('\n') + '\n';
+  it('managedBaseWarning falls back to the byte comparison and warns', () => {
+    const board = BASE_SPECS.find(s => s.path === BOARD_BASE_PATH)!;
+    expect(() => managedBaseWarning(board, deep)).not.toThrow();
+    expect(managedBaseWarning(board, deep)).toMatch(/不是插件的受管版本/);
+  });
+  it('version detection treats it as a modified version 0 file', () => {
+    expect(() => findOutdatedBases(new Map([[PROJECT_BASE_PATH, deep]]))).not.toThrow();
+    expect(findOutdatedBases(new Map([[PROJECT_BASE_PATH, deep]]))[0]).toMatchObject({ currentVersion: 0, modified: true });
+  });
+});
