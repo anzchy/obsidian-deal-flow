@@ -4,6 +4,7 @@ import { ReportModal } from '../../src/shell/ReportModal';
 import { NewDealModal } from '../../src/shell/NewDealModal';
 import { NewEngagementModal } from '../../src/shell/NewEngagementModal';
 import { FolderModal } from '../../src/shell/FolderModal';
+import { OpenFolderModal } from '../../src/shell/OpenFolderModal';
 import { BaseUpdateModal } from '../../src/shell/BaseUpdateModal';
 import { DealIdentityModal } from '../../src/shell/DealIdentityModal';
 import { StageChangeModal } from '../../src/shell/StageChangeModal';
@@ -22,6 +23,7 @@ const make = {
   deal: () => new NewDealModal({} as never, new Map(), async () => undefined),
   engagement: () => new NewEngagementModal({} as never, deals, ['主基金'], null, async () => undefined),
   folder: () => new FolderModal({} as never, deals, null, () => null, async () => undefined),
+  openFolder: () => new OpenFolderModal({} as never, deals, null, () => '/x', async () => undefined),
   baseline: () => new BaselineModal({} as never, [{ engagement: { id: 'eng-a', dealId: 'd-1', fund: '主基金', stage: '尽调', outcome: null, started: '2026-11-01', path: '跟进/eng-a.md' }, label: '示例项目甲 · 主基金 · 当前「尽调」', problem: '没有任何记录', absorbedEventIds: [], dealId: 'd-1', dropReason: null, baseline: null, baselineEvents: null, noteText: '', eventTexts: [] }], async () => undefined),
   stage: () => new StageChangeModal({} as never, deals, [{ id: 'eng-a', dealId: 'd-1', fund: '主基金', stage: '线索', outcome: null, started: '2026-11-01', path: '跟进/eng-a.md' }], null, '作者甲', async () => undefined),
   alias: () => new DealIdentityModal({} as never, 'alias', deals, null, async () => undefined),
@@ -122,6 +124,19 @@ describe('accessibility hooks', () => {
 });
 
 describe('busy and failure handling in the small dialogs', () => {
+  it('the open-folder dialog says 打开中… (not 保存中…) while opening, and restores 打开 after a failure (Codex r2 low)', async () => {
+    let fail: (e: Error) => void = () => undefined;
+    const m = new OpenFolderModal({} as never, deals, null, () => '/x', () => new Promise<void>((_r, rej) => { fail = rej; }));
+    m.open();
+    const { contentEl } = m as unknown as Opened;
+    const primary = contentEl.find('button', 'submit')!;
+    primary.fire('click');
+    expect(primary.text).toBe('打开中…');
+    expect(contentEl.all().filter(c => ['select', 'button'].includes(c.tag)).every(c => c.disabled)).toBe(true);
+    fail(new Error('路径不存在:/x')); await tick();
+    expect(contentEl.find('button', 'submit')!.text).toBe('打开');
+    expect(contentEl.find('div', 'deal-flow-error')!.text).toContain('路径不存在');
+  });
   it('disables every control and writes 保存中… on the primary button while submitting, then closes on success', async () => {
     let release: () => void = () => undefined;
     const m = new FolderModal({} as never, deals, null, () => null, () => new Promise<void>(r => { release = r; }));

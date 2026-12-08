@@ -2,7 +2,8 @@ import type { App } from 'obsidian';
 import { listDeals } from '../core/deals';
 import { FolderError, folderToOpen, normalizeFolderPath, openPathError, registeredFolderText } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
-import { readVaultFiles } from './vault-port';
+import { asFile, readVaultFiles } from './vault-port';
+import { parseFrontmatter } from '../core/frontmatter';
 
 /** 让系统打开一个目录;返回值与 Electron 的 `shell.openPath` 一致:空串表示成功,非空串是错误文本。 */
 export type FolderOpener = (path: string) => Promise<string>;
@@ -59,7 +60,12 @@ export async function openDealFolder(
   const files = await readVaultFiles(app);
   const deal = listDeals(files).find(d => d.id === dealId);
   if (!deal) throw new FolderError('找不到这个项目,请重新选择。');
-  const content = files.get(deal.path) ?? '';
+  // 全库扫描是顺序读的:先读到这篇、再读其他笔记的期间,它可能又被改了(Codex r2 M1)。
+  // 所以按所选笔记定位后,**最后一次异步读取直接读这篇笔记**,之后不再 await,再核对项目 ID 与展示值。
+  const file = asFile(app, deal.path);
+  if (!file) throw new FolderError('找不到这个项目,请重新选择。');
+  const content = await app.vault.read(file);
+  if (parseFrontmatter(content).data.deal_id !== dealId) throw new FolderError('这个项目的笔记在这期间被改动了(项目 ID 对不上),请重新选择。');
   const latest = registeredFolderText(content);
   if (shown !== undefined && shown !== latest) return { status: 'changed', shown: latest };
   const target = folderToOpen(content);
@@ -99,4 +105,14 @@ export function openOutcomeAction(o: OpenFolderOutcome): OpenFolderAction {
     case 'changed': throw new FolderChangedError(o.shown);
     case 'failed': throw new FolderError(`Finder 没有打开材料夹 ${o.path}:${o.message}`);
   }
+}
+
+/**
+ * 登记成功之后自动打开刚保存的路径的结果提示。目录恰好在这期间消失、或系统没打开时,不再沿用登记前的「请重新选择」引导
+ * (已经登记好了),而是说清楚:已登记,自动打开失败与原因,可以重新运行命令(Codex r2 low)。
+ */
+export function afterRegisterNotice(o: OpenFolderOutcome): { message: string; timeout?: number } {
+  if (o.status === 'opened') return { message: `已在 Finder 中打开:${o.path}` };
+  const reason = o.status === 'unusable' || o.status === 'failed' ? o.message.replace(/[。.]+$/, '') : '登记的值在这期间变了';
+  return { message: `已登记,自动打开失败:${reason}。可以重新运行「在 Finder 中打开」。`, timeout: 10000 };
 }

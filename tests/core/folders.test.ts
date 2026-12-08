@@ -103,6 +103,10 @@ describe('normalizeFolderPath: raw value, macOS paths only (audit r1 M1, M2)', (
       expect(() => normalizeFolderPath(p)).toThrow('控制字符');
     }
   });
+  it('uses one control-character rule: Unicode Cc (incl. U+0085) and U+2028/U+2029 (Codex r2 low)', () => {
+    for (const p of ['/a\u0085b', '/a\u2028b', '/a\u2029b', '/a\u009fb', '/a\u007fb']) expect(() => normalizeFolderPath(p), JSON.stringify(p)).toThrow('控制字符');
+    expect(normalizeFolderPath('/a\u2003b')).toBe('/a\u2003b'); // 中间的全角/特殊空白是目录名的一部分
+  });
   it('keeps meaningful trailing spaces instead of trimming them into another directory', () => {
     expect(normalizeFolderPath('/Materials/Project ')).toBe('/Materials/Project ');
   });
@@ -127,31 +131,100 @@ describe('setDefaultFolder writes one line safely (audit r1 H1)', () => {
     a.forEach((l, i) => { if (i !== lineNo - 1) expect(b[i]).toBe(l); });
     expect(b[lineNo - 1]).toBe(expected);
   };
-  it('replaces `default_folder : …` (space before the colon) on that line only', () => {
-    const src = deal('default_folder : /missing\nowner: 甲\n');
-    onlyLineChanged(src, setDefaultFolder(src, '/Users/x/新'), 6, 'default_folder: /Users/x/新');
-  });
-  it('replaces a quoted key and a value with a trailing comment on that line only', () => {
-    const a = deal('"default_folder": /old\n');
-    onlyLineChanged(a, setDefaultFolder(a, '/n'), 6, 'default_folder: /n');
+  it('replaces a single-line value with a trailing comment on that line only', () => {
     const b = deal('default_folder: "/old" # 旧的\n');
+    onlyLineChanged(b, setDefaultFolder(b, '/n'), 6, 'default_folder: /n');
+  });
+  it('replaces an empty value (default_folder:) on that line only', () => {
+    const b = deal('default_folder:\nowner: 甲\n');
     onlyLineChanged(b, setDefaultFolder(b, '/n'), 6, 'default_folder: /n');
   });
   it('quotes a path with trailing space so it survives a round trip', () => {
     expect(getDefaultFolder(setDefaultFolder(deal(), '/Materials/Project '))).toBe('/Materials/Project ');
   });
   it('refuses duplicate keys with the note path and line numbers', () => {
-    const src = deal('default_folder: /a\ndefault_folder : /b\n');
+    const src = deal('default_folder: /a\ndefault_folder: /b\n');
     expect(() => setDefaultFolder(src, '/n', '项目/示例项目甲.md')).toThrowError(FolderError);
     expect(() => setDefaultFolder(src, '/n', '项目/示例项目甲.md')).toThrow(/「项目\/示例项目甲\.md」第 6、7 行/);
   });
-  it('refuses duplicate keys even when every copy uses the spaced-colon form', () => {
-    const src = deal('default_folder : /a\ndefault_folder : /b\n');
-    expect(() => setDefaultFolder(src, '/n', '项目/甲.md')).toThrow(/第 6、7 行/);
+  it('refuses `default_folder : …` (space before the colon): not a simple key, names the line', () => {
+    expect(() => setDefaultFolder(deal('default_folder : /missing\nowner: 甲\n'), '/n', '项目/甲.md')).toThrow(/第 6 行/);
+    expect(() => setDefaultFolder(deal('default_folder : /a\ndefault_folder : /b\n'), '/n', '项目/甲.md')).toThrowError(FolderError);
   });
   it('refuses a value spread over several lines', () => {
     expect(() => setDefaultFolder(deal('default_folder:\n  sub: /a\n'), '/n', '项目/甲.md')).toThrow(/第 6 行/);
     expect(() => setDefaultFolder(deal('default_folder :\n  - /a\n'), '/n', '项目/甲.md')).toThrow(/第 6 行/);
+  });
+});
+
+/**
+ * r2 总原则:写 default_folder 用白名单。属性区全部是简单写法、default_folder 不存在或恰好一行单行标量时才写;
+ * 其余一律拒绝,笔记逐字节不变,提示在 Obsidian 里直接改,并给出笔记路径与能定位到的行号。
+ */
+describe('setDefaultFolder whitelist: anything not plainly simple is refused, byte for byte (Codex r2)', () => {
+  const refuses = (src: string, line?: RegExp) => {
+    let err: unknown = null;
+    try { setDefaultFolder(src, '/Users/x/新', '项目/示例项目甲.md'); } catch (e) { err = e; }
+    expect(err, JSON.stringify(src)).toBeInstanceOf(FolderError);
+    const msg = (err as Error).message;
+    expect(msg).toContain('「项目/示例项目甲.md」');
+    expect(msg).toContain('请在 Obsidian 里直接改 default_folder');
+    if (line) expect(msg).toMatch(line);
+  };
+
+  // H1:多行值(块列表夹注释、块标量里只有缩进的 # 文本)——原来登记后列表项与注释被删
+  it.each([
+    ['block list with a comment between items', 'default_folder:\n  - /a\n  # 用户的注释\n  - /b\nowner: 甲\n'],
+    ['unindented block list', 'default_folder:\n- /a\n# 注释\n- /b\n'],
+    ['block scalar holding only indented # text', 'default_folder: |\n  # 这是正文,不是注释\nowner: 甲\n'],
+    ['folded block scalar', 'default_folder: >\n  /a\n'],
+    ['plain scalar continued on the next line', 'default_folder: /a\n  /b\n'],
+    ['comment then a continuation', 'default_folder: /a\n# 注释\n  续行\n'],
+  ])('H1: refuses a multi-line default_folder (%s)', (_n, extra) => refuses(deal(extra), /第 6 行/));
+
+  // H2:合法但插件不能确定键名的写法——原来判为缺失,登记时保留旧键又追加一个
+  it.each([
+    ['double-quoted key with an escape', '"default\\u005ffolder": /old\n'],
+    ['double-quoted key', '"default_folder": /old\n'],
+    ['single-quoted key', "'default_folder': /old\n"],
+    ['explicit key', '? default_folder\n: /old\n'],
+    ['anchor on the key', '&k default_folder: /old\n'],
+    ['merge key', '<<: {default_folder: /old}\n'],
+    ['flow mapping value spanning lines', 'meta: {a: 1,\n  default_folder: /old}\n'],
+    ['unclosed double-quoted value that hides a key', 'note: "第一行\ndefault_folder: /old"\n'],
+    ['unclosed single-quoted value', "note: '第一行\nowner: 甲'\n"],
+    ['document end marker', 'owner: 甲\n...\n'],
+    ['tab indentation', 'tags2:\n\t- a\n'],
+  ])('H2: refuses a frontmatter the plugin cannot read for sure (%s)', (_n, extra) => refuses(deal(extra)));
+
+  // H3:CRLF 里混入裸 CR——原来替换器把两条属性当一行,保存后 owner 消失
+  it('H3: refuses a bare CR inside CRLF text and leaves the note unchanged', () => {
+    const src = deal('default_folder: /old\rowner: 甲\n').replace(/\n/g, '\r\n');
+    refuses(src, /单独的回车符/);
+  });
+  it('refuses a bare CR in LF text, mixed CRLF/LF, and Unicode line breaks in the properties', () => {
+    refuses(deal('owner: 甲\rx: 1\n'), /单独的回车符/);
+    refuses(deal('owner: 甲\n').replace('deal_id: d-1\n', 'deal_id: d-1\r\n'));
+    for (const ch of ['\u0085', '\u2028', '\u2029']) refuses(deal(`owner: 甲${ch}default_folder: /old\n`));
+  });
+  it('refuses a frontmatter that opens but never closes', () => {
+    refuses('---\ndeal_id: d-1\n# 示例项目甲\n');
+  });
+
+  it('accepts what the plugin and ordinary users write: flow lists, quoted values, comments, nested lists of other keys, CRLF', () => {
+    const src = '---\n# 用户的注释\ndeal_id: d-1\nname: "示例项目甲"\naliases: ["甲, 旧名", \'乙\']\ntags: [deal]\nengagement_summary:\n  - 主基金 · 线索\n  # 夹在列表里的注释\n  - 专项 · 已投\nsector: 半导体 # 行尾注释\nempty:\nnotes: |\n  多行正文\n  default_folder: 这是正文里的字\n---\n正文 default_folder: x\n';
+    const out = setDefaultFolder(src, '/Users/x/新');
+    expect(out).toBe(src.replace('\n---\n正文', '\ndefault_folder: /Users/x/新\n---\n正文'));
+    const crlf = src.replace(/\n/g, '\r\n');
+    expect(setDefaultFolder(crlf, '/Users/x/新')).toBe(out.replace(/\n/g, '\r\n'));
+  });
+  it('a note without any frontmatter gets a new block; a BOM is kept', () => {
+    expect(setDefaultFolder('\uFEFF# 甲\n', '/a')).toBe('\uFEFF---\ndefault_folder: /a\n---\n# 甲\n');
+  });
+  it('writing twice keeps a single line', () => {
+    const out = setDefaultFolder(setDefaultFolder(deal(), '/a/b'), '/c/d');
+    expect(out.match(/default_folder/g)).toHaveLength(1);
+    expect(getDefaultFolder(out)).toBe('/c/d');
   });
 });
 

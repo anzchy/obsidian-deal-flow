@@ -1,6 +1,7 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { dealSuggestionLabels, type Deal } from '../core/deals';
 import { FolderChangedError } from './open-folder';
+import { displayPath } from '../core/folders';
 import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, fieldHint, makeBusy, styleModal } from './dialog';
 
 /**
@@ -37,20 +38,20 @@ export class OpenFolderModal extends Modal {
     const labels = dealSuggestionLabels(this.deals, this.engagements);
     for (const d of this.deals) dealSelect.createEl('option', { text: labels[d.id] ?? d.name, value: d.id });
     dealSelect.value = this.defaultDealId && this.deals.some(d => d.id === this.defaultDealId) ? this.defaultDealId : this.deals[0]!.id;
-    const hint = fieldHint(field, '', 'deal-flow-hint');
+    const hint = fieldHint(field, '', 'deal-flow-hint df-path-text'); // 保留空白:`My Docs` 与 `My  Docs` 看得出不同(Codex r2 M3)
     const error = body.createDiv({ cls: 'df-msg df-error deal-flow-error', attr: ALERT_ATTR });
     // 打开时发现笔记被改过:记住最新值,提示行改显示它(审计 r1 M3)
     const latest = new Map<string, string | null>();
     const shownOf = (id: string): string | null => (latest.has(id) ? latest.get(id)! : this.currentPath(id));
     const refresh = (): void => {
       const cur = shownOf(dealSelect.value);
-      hint.setText(cur ? `材料夹:${cur}(只打开,不会改动里面的任何东西)` : '这个项目还没有登记材料夹;点「打开」会先请你登记。');
+      hint.setText(cur ? `材料夹:${displayPath(cur)}(只打开,不会改动里面的任何东西)` : '这个项目还没有登记材料夹;点「打开」会先请你登记。');
       error.setText('');
     };
     dealSelect.addEventListener('change', refresh);
     refresh();
     const { primary: button, cancel } = dialogActions(contentEl, '打开', () => this.close());
-    const setBusy = makeBusy(button, '打开', [dealSelect, cancel, button]);
+    const setBusy = makeBusy(button, '打开', [dealSelect, cancel, button], '打开中…');
     let busy = false;
     button.addEventListener('click', () => {
       if (busy) return;

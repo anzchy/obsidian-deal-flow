@@ -12,7 +12,7 @@ import { BaseUpdateModal } from './shell/BaseUpdateModal';
 import { registeredFolderText } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
 import { OpenFolderModal } from './shell/OpenFolderModal';
-import { openDealFolder, openFolderPath, openOutcomeAction, systemFolderOpener, type FolderOpener } from './shell/open-folder';
+import { afterRegisterNotice, openDealFolder, openFolderPath, openOutcomeAction, systemFolderOpener, type FolderOpener } from './shell/open-folder';
 import { systemFolderPort, type FolderPort } from './shell/folder-port';
 import { ReportModal } from './shell/ReportModal';
 import { recoverPending } from './shell/journal';
@@ -132,7 +132,8 @@ export default class DealFlowPlugin extends Plugin {
         }, listEngagements(files)).open();
       }),
     });
-    this.addCommand({
+    // 打开材料夹靠 macOS 的 Finder(账簿 FOLD-02 的平台范围):别的桌面系统不注册这个命令(Codex r2 low)
+    if (Platform.isMacOS) this.addCommand({
       id: 'open-folder',
       name: '在 Finder 中打开',
       callback: () => reportErrors(async () => {
@@ -155,8 +156,8 @@ export default class DealFlowPlugin extends Plugin {
             const saved = await registerFolder(this.app, id, path, this.folderPort);
             new Notice(`已为「${dealLabels(deals)[id] ?? id}」登记材料夹:${saved}`);
             await reportErrors(async () => {
-              const again = openOutcomeAction(await openFolderPath(saved, this.folderPort, this.folderOpener));
-              new Notice(again.kind === 'opened' ? again.notice : again.why, 10000);
+              const n = afterRegisterNotice(await openFolderPath(saved, this.folderPort, this.folderOpener));
+              new Notice(n.message, n.timeout);
             });
           }, engagements, action.why).open();
         };

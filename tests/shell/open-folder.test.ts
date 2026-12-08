@@ -6,7 +6,7 @@ import { makeFakeApp } from '../fakes/fake-app';
 import { createDealAndOpen, ensureScaffold, registerFolder } from '../../src/shell/actions';
 import { systemFolderPort, type FolderPort } from '../../src/shell/folder-port';
 import { FolderError } from '../../src/core/folders';
-import { makeSystemFolderOpener, openDealFolder, openOutcomeAction, type FolderOpener } from '../../src/shell/open-folder';
+import { afterRegisterNotice, makeSystemFolderOpener, openDealFolder, openOutcomeAction, type FolderOpener } from '../../src/shell/open-folder';
 import { OpenFolderModal } from '../../src/shell/OpenFolderModal';
 import { FolderModal } from '../../src/shell/FolderModal';
 import type { FakeEl } from '../mocks/obsidian';
@@ -292,7 +292,27 @@ describe('command 在 Finder 中打开 (open-folder) end to end', () => {
     expect(opened).toEqual(['/Users/x/材料/新位置']);
   });
 
-  it('H1: `default_folder : /missing` is replaced on that line only, and the opener gets the newly saved path', async () => {
+  it('M1 (r2): the target note is changed while the vault scan is still reading other notes: the last read is the note itself, so nothing stale opens', async () => {
+    const { fake, yi, opened, cmd, lastModal, click } = await boot({ 甲: 'default_folder: /Users/x/甲', 乙: 'default_folder: /before' });
+    await cmd.callback();
+    const picker = lastModal();
+    fake.store.set('设置/之后才扫描到的笔记.md', '虚构\n'); // 扫描顺序里排在乙之后
+    // 全库扫描先读到乙(/before),在读后面的笔记时,乙被同步改成 /after
+    const real = fake.app.vault.read.bind(fake.app.vault);
+    let seenYi = false;
+    fake.app.vault.read = (async (f: { path: string }) => {
+      const c = await real(f as never);
+      if (f.path === yi.path) seenYi = true;
+      else if (seenYi && fake.store.get(yi.path)!.includes('/before')) fake.store.set(yi.path, fake.store.get(yi.path)!.replace('/before', '/after'));
+      return c;
+    }) as never;
+    click(picker); await tick();
+    expect(seenYi).toBe(true);
+    expect(opened).not.toContain('/before');
+    expect(picker.contentEl.all().map(e => e.text).join('\n')).toContain('/after');
+  });
+
+  it('r2 whitelist: `default_folder : /missing` (space before the colon) is refused byte for byte, with the line number, and nothing opens', async () => {
     const { fake, yi, opened, cmd, lastModal, click } = await boot({ 乙: 'default_folder : /missing' }, p => p !== '/missing');
     const before = fake.store.get(yi.path)!;
     await cmd.callback();
@@ -300,13 +320,11 @@ describe('command 在 Finder 中打开 (open-folder) end to end', () => {
     const reg = lastModal();
     reg.contentEl.find('input')!.value = '/Users/x/材料/新位置';
     click(reg); await tick();
-    const after = fake.store.get(yi.path)!;
-    const a = before.split('\n'), b = after.split('\n');
-    expect(b).toHaveLength(a.length);
-    const changed = a.map((l, i) => (l === b[i] ? null : i)).filter(i => i !== null);
-    expect(changed).toEqual([1]);
-    expect(b[1]).toBe('default_folder: /Users/x/材料/新位置');
-    expect(opened).toEqual(['/Users/x/材料/新位置']);
+    expect(fake.store.get(yi.path)).toBe(before);
+    expect(opened).toEqual([]);
+    const text = reg.contentEl.all().map(e => e.text).join('\n');
+    expect(text).toMatch(/第 2 行/);
+    expect(text).toContain('请在 Obsidian 里直接改 default_folder');
   });
 
   it('M3: after re-registering, opens exactly the path just saved, even if the note is changed again right after', async () => {
@@ -460,9 +478,85 @@ describe('FolderModal asks to confirm a pasted path with trailing whitespace (au
     el.find('input')!.value = '/Materials/Project ';
     el.find('button', 'submit')!.fire('click'); await new Promise(r => setTimeout(r, 0));
     expect(out).toEqual([]);
-    expect(el.find('div', 'deal-flow-error')!.text).toContain('「/Materials/Project 」');
+    expect(el.find('div', 'deal-flow-error')!.text).toContain('「/Materials/Project ⎵」');
     el.find('button', 'submit')!.fire('click'); await new Promise(r => setTimeout(r, 0));
     expect(out).toEqual(['/Materials/Project ']);
+  });
+
+  const two = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }, { id: 'd-2', name: '示例项目乙', aliases: [], path: '项目/乙.md' }];
+  const modal = (onSubmit: (d: string, p: string) => Promise<void>, current: (id: string) => string | null = () => null) => {
+    const m = new FolderModal({} as never, two, 'd-1', current, onSubmit);
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    const click = async () => { el.find('button', 'submit')!.fire('click'); await new Promise(r => setTimeout(r, 0)); };
+    return { el, input: el.find('input')!, select: el.find('select')!, click };
+  };
+
+  it('low (r2): a confirmation seen for 甲 does not carry over to 乙, nor to an edited input', async () => {
+    const out: string[] = [];
+    const { input, select, click } = modal(async (d, p) => { out.push(`${d}:${p}`); });
+    input.value = '/Materials/Project ';
+    await click(); // 甲:看到确认提示
+    select.value = 'd-2'; select.fire('change');
+    await click(); // 切到乙后的第一次点击:只是再次提示,不登记
+    expect(out).toEqual([]);
+    await click();
+    expect(out).toEqual(['d-2:/Materials/Project ']);
+    // 输入一变(哪怕又改回同一个值),之前的确认作废
+    const again = modal(async (d, p) => { out.push(`${d}:${p}`); });
+    again.input.value = '/Materials/Other ';
+    await again.click();
+    again.input.fire('input');
+    await again.click();
+    expect(out).toHaveLength(1);
+    await again.click();
+    expect(out).toEqual(['d-2:/Materials/Project ', 'd-1:/Materials/Other ']);
+  });
+
+  it.each([['U+2003 em space', '/Materials/Project\u2003'], ['U+3000', '/Materials/Project\u3000'], ['U+00A0', '/Materials/Project\u00a0']])('low (r2): a trailing %s also asks for confirmation', async (_n, v) => {
+    const out: string[] = [];
+    const { input, click, el } = modal(async (_d, p) => { out.push(p); });
+    input.value = v;
+    await click();
+    expect(out).toEqual([]);
+    expect(el.find('div', 'deal-flow-error')!.text).toContain('⎵');
+  });
+
+  it('M2 (r2): pasting clipboard text that contains a line break is refused before the input strips it', () => {
+    const { input, el } = modal(async () => undefined);
+    for (const raw of ['/Users/x/甲\n/Users/x/乙', '/Users/x/甲\r\n', '/a\rb', '/a\u2028b']) {
+      let prevented = false;
+      input.fire('paste', { clipboardData: { getData: (t: string) => (t === 'text/plain' ? raw : '') }, preventDefault: () => { prevented = true; } });
+      expect(prevented, JSON.stringify(raw)).toBe(true);
+      expect(el.find('div', 'deal-flow-error')!.text).toContain('换行');
+    }
+    let prevented = false;
+    input.fire('paste', { clipboardData: { getData: () => '/Users/x/甲' }, preventDefault: () => { prevented = true; } });
+    expect(prevented).toBe(false);
+  });
+
+  it('M3 (r2): registered paths are shown in a whitespace-preserving element, with trailing whitespace marked', () => {
+    const { el, select } = modal(async () => undefined, id => (id === 'd-1' ? '/a/My  Docs' : '/a/My Docs '));
+    const hint = el.find('div', 'deal-flow-hint')!;
+    expect(hint.cls.split(' ')).toContain('df-path-text');
+    expect(hint.text).toContain('/a/My  Docs(');
+    select.value = 'd-2'; select.fire('change');
+    expect(hint.text).toContain('/a/My Docs ⎵');
+    const picker = new OpenFolderModal({} as never, two, 'd-2', () => '/a/My Docs ', async () => undefined);
+    picker.open();
+    const ph = (picker as unknown as { contentEl: FakeEl }).contentEl.find('div', 'deal-flow-hint')!;
+    expect(ph.cls.split(' ')).toContain('df-path-text');
+    expect(ph.text).toContain('/a/My Docs ⎵');
+  });
+});
+
+describe('after registering from the open flow, the auto-open result (r2 low)', () => {
+  it('says it was registered and why opening failed, not the pre-registration guidance', () => {
+    expect(afterRegisterNotice({ status: 'opened', path: '/a' }).message).toBe('已在 Finder 中打开:/a');
+    const gone = afterRegisterNotice({ status: 'unusable', path: '/a', shown: '/a', message: '路径不存在:/a' });
+    expect(gone.message).toBe('已登记,自动打开失败:路径不存在:/a。可以重新运行「在 Finder 中打开」。');
+    expect(gone.message).not.toContain('请重新选择');
+    expect(afterRegisterNotice({ status: 'failed', path: '/a', message: 'Failed to open path' }).message).toContain('自动打开失败:Failed to open path');
   });
 });
 

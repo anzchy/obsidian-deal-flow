@@ -27,6 +27,19 @@ describe('plugin shell', () => {
     expect([...fake.store.keys()].sort()).toEqual(['视图/事件.base', '视图/超期未动.base', '视图/跟进.base', '视图/跟进看板.base', '视图/项目.base', '设置/基金.md'].sort());
   });
 
+  it('registers 在 Finder 中打开 only on macOS (FOLD-02 platform scope, Codex r2 low)', async () => {
+    const { Platform } = await import('../mocks/obsidian');
+    const was = Platform.isMacOS;
+    try {
+      Platform.isMacOS = false;
+      const off = await boot();
+      expect(off.cmd('open-folder')).toBeUndefined();
+      expect(off.cmd('register-folder')).toBeDefined();
+      Platform.isMacOS = true;
+      expect((await boot()).cmd('open-folder').name).toBe('在 Finder 中打开');
+    } finally { Platform.isMacOS = was; }
+  });
+
   it('does not overwrite a base the user already edited', async () => {
     const { fake } = await boot({ '视图/项目.base': '用户改过的内容' });
     expect(fake.store.get('视图/项目.base')).toBe('用户改过的内容');
