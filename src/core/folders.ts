@@ -27,3 +27,31 @@ export function getDefaultFolder(noteContent: string): string | null {
   const v = parseFrontmatter(noteContent).data[FOLDER_KEY];
   return typeof v === 'string' && v !== '' ? v : null;
 }
+
+/** 打开材料夹前对已登记值的判断(纯函数,不碰磁盘;目录是否存在由外壳核实)。 */
+export type FolderTarget =
+  | { kind: 'ok'; path: string }
+  | { kind: 'unregistered' }
+  | { kind: 'invalid'; message: string };
+
+/**
+ * 从项目笔记读出要打开的材料夹。`default_folder` 可能被手改过,所以打开前按登记时的同一套规则再校验一次:
+ * 只接受单个绝对路径,不接受相对路径、`~`、`.`/`..` 段、空串、列表或布尔值。
+ */
+export function folderToOpen(noteContent: string): FolderTarget {
+  const v = parseFrontmatter(noteContent).data[FOLDER_KEY];
+  if (v === undefined || v === null || v === '') return { kind: 'unregistered' };
+  if (typeof v !== 'string') return { kind: 'invalid', message: '登记的材料夹不是单个路径。' };
+  try { return { kind: 'ok', path: normalizeFolderPath(v) }; }
+  catch (e) {
+    if (e instanceof FolderError) return { kind: 'invalid', message: `登记的材料夹路径不可用:${e.message}` };
+    throw e;
+  }
+}
+
+/** `shell.openPath` 成功时返回空串,失败时返回错误文本(不抛异常)。返回 null 表示成功,否则是要展示给用户的原因。 */
+export function openPathError(result: unknown): string | null {
+  if (result === '') return null;
+  if (typeof result === 'string' && result.trim() !== '') return result.trim();
+  return '未知错误';
+}

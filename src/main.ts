@@ -11,6 +11,9 @@ import { baselineCandidates, findStageViolations, type StageViolation } from './
 import { BaseUpdateModal } from './shell/BaseUpdateModal';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
+import { OpenFolderModal } from './shell/OpenFolderModal';
+import { openDealFolder, openOutcomeAction, systemFolderOpener, type FolderOpener } from './shell/open-folder';
+import { systemFolderPort, type FolderPort } from './shell/folder-port';
 import { ReportModal } from './shell/ReportModal';
 import { recoverPending } from './shell/journal';
 import { authorKey, mondayOf } from './core/weeks';
@@ -24,6 +27,9 @@ import { WritesPausedError } from './shell/lock';
 
 export default class DealFlowPlugin extends Plugin {
   private dataChain: Promise<unknown> = Promise.resolve();
+  /** 核实目录与打开目录的端口;测试里替换,不碰真实磁盘、不真的打开 Finder。 */
+  folderPort: FolderPort = systemFolderPort;
+  folderOpener: FolderOpener = systemFolderOpener;
 
   /**
    * 读-改-写插件数据,串行执行:记住作者名与「保留我的版本」都会写同一份数据,
@@ -121,9 +127,38 @@ export default class DealFlowPlugin extends Plugin {
           return d ? getDefaultFolder(files.get(d.path) ?? '') : null;
         };
         new FolderModal(this.app, deals, preselect, current, async (dealId, path) => {
-          const saved = await registerFolder(this.app, dealId, path);
+          const saved = await registerFolder(this.app, dealId, path, this.folderPort);
           new Notice(`已为「${dealLabels(deals)[dealId] ?? dealId}」登记材料夹:${saved}`);
         }, listEngagements(files)).open();
+      }),
+    });
+    this.addCommand({
+      id: 'open-folder',
+      name: '在 Finder 中打开',
+      callback: () => reportErrors(async () => {
+        const files = await readVaultFiles(this.app);
+        const deals = listDeals(files);
+        const engagements = listEngagements(files);
+        const activePath = this.app.workspace.getActiveFile()?.path;
+        const preselect = deals.find(d => d.path === activePath)?.id ?? null;
+        const current = (id: string): string | null => {
+          const d = deals.find(x => x.id === id);
+          return d ? getDefaultFolder(files.get(d.path) ?? '') : null;
+        };
+        // 打开;不能打开(没登记、被移走、不是目录、路径非法)时转到「登记材料夹」重新选择,登记成功后再打开一次
+        const open = async (dealId: string): Promise<void | (() => void)> => {
+          const action = openOutcomeAction(await openDealFolder(this.app, dealId, this.folderPort, this.folderOpener));
+          if (action.kind === 'opened') { new Notice(action.notice); return; }
+          return () => new FolderModal(this.app, deals, dealId, current, async (id, path) => {
+            const saved = await registerFolder(this.app, id, path, this.folderPort);
+            new Notice(`已为「${dealLabels(deals)[id] ?? id}」登记材料夹:${saved}`);
+            await reportErrors(async () => {
+              const again = openOutcomeAction(await openDealFolder(this.app, id, this.folderPort, this.folderOpener));
+              new Notice(again.kind === 'opened' ? again.notice : again.why, 10000);
+            });
+          }, engagements, action.why).open();
+        };
+        new OpenFolderModal(this.app, deals, preselect, current, open, engagements).open();
       }),
     });
     this.addCommand({

@@ -13,6 +13,8 @@ export class FolderModal extends Modal {
     private readonly currentPath: (dealId: string) => string | null,
     private readonly onSubmit: (dealId: string, path: string) => Promise<void>,
     private readonly engagements: ReadonlyArray<{ dealId: string; started: string }> = [],
+    /** 从「在 Finder 中打开」转过来重新选择时,说明为什么(例如路径不存在),打开时就显示在错误行里。 */
+    private readonly initialError: string = '',
   ) { super(app); styleModal(this); }
 
   override onOpen(): void {
@@ -40,6 +42,7 @@ export class FolderModal extends Modal {
     };
     dealSelect.addEventListener('change', refresh);
     refresh();
+    error.setText(this.initialError);
     const { primary: button, cancel } = dialogActions(contentEl, '登记', () => this.close());
     const setBusy = makeBusy(button, '登记', [dealSelect, input, cancel, button]);
     let busy = false;

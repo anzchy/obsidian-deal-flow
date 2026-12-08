@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeFolderPath, setDefaultFolder, getDefaultFolder, FolderError } from '../../src/core/folders';
+import { normalizeFolderPath, setDefaultFolder, getDefaultFolder, folderToOpen, openPathError, FolderError } from '../../src/core/folders';
 import { parseFrontmatter } from '../../src/core/frontmatter';
 
 const deal = (extra = '') => `---\ndeal_id: d-1\nname: 示例项目甲\naliases: []\ntags: [deal]\n${extra}---\n# 示例项目甲\n`;
@@ -44,5 +44,40 @@ describe('setDefaultFolder / getDefaultFolder', () => {
 describe('normalizeFolderPath hardening (audit #11)', () => {
   it.each(['/a/../b', '/a/./b', '/a\u0000b'])('rejects %j', p => {
     expect(() => normalizeFolderPath(p)).toThrowError(FolderError);
+  });
+});
+
+describe('folderToOpen (FOLD-02/03: only an absolute directory path is opened)', () => {
+  it('returns the normalized registered path', () => {
+    expect(folderToOpen(deal('default_folder: /Users/x/材料/示例项目甲/\n'))).toEqual({ kind: 'ok', path: '/Users/x/材料/示例项目甲' });
+  });
+  it('says unregistered when the property is missing or empty', () => {
+    expect(folderToOpen(deal())).toEqual({ kind: 'unregistered' });
+    expect(folderToOpen(deal('default_folder: ""\n'))).toEqual({ kind: 'unregistered' });
+    expect(folderToOpen(deal('default_folder:\n'))).toEqual({ kind: 'unregistered' });
+  });
+  it.each([
+    ['relative', 'default_folder: 材料/甲\n', '绝对路径'],
+    ['home shortcut', 'default_folder: ~/材料/甲\n', '绝对路径'],
+    ['escapes with ..', 'default_folder: /Users/x/../../etc\n', '..'],
+    ['dot segment', 'default_folder: /Users/./x\n', '.'],
+    ['blank string', "default_folder: '   '\n", '不能为空'],
+  ])('rejects a hand-edited %s path with a reason', (_n, line, reason) => {
+    const r = folderToOpen(deal(line));
+    expect(r.kind).toBe('invalid');
+    if (r.kind === 'invalid') expect(r.message).toContain(reason);
+  });
+  it('rejects a value that is not a single path (list or number)', () => {
+    expect(folderToOpen(deal('default_folder: [/a, /b]\n')).kind).toBe('invalid');
+    expect(folderToOpen(deal('default_folder: 42\n')).kind).toBe('invalid');
+  });
+});
+
+describe('openPathError (shell.openPath returns "" on success, error text otherwise)', () => {
+  it('treats only the empty string as success', () => {
+    expect(openPathError('')).toBeNull();
+    expect(openPathError('Failed to open path')).toBe('Failed to open path');
+    expect(openPathError('   ')).toBe('未知错误');
+    expect(openPathError(undefined)).toBe('未知错误');
   });
 });
