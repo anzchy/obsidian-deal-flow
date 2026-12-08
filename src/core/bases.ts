@@ -1,4 +1,5 @@
 import { FOLDERS, pathSet } from './paths';
+import { groupByProperties, sameBaseMeaning } from './base-yaml';
 
 export interface Write { path: string; content: string }
 export type VaultFiles = ReadonlyMap<string, string>;
@@ -15,8 +16,9 @@ export const STALE_BASE_PATH = `${FOLDERS.views}/超期未动.base`;
  * 1) `.base` 本质是 YAML,首行 `#` 注释不影响 Obsidian Base 的解析与任何默认视图语义;
  * 2) 版本号随文件本身流转,不需要在 `视图/` 下维护额外元数据文件,避免不同步或污染视图目录;
  * 3) 没有该注释的旧文件(升级前生成)按版本 0 处理,走相同的安全提示与备份流程。
- * 4) 但 Obsidian 自带的 Bases 编辑器重写文件时会丢掉这行注释(真机验收 B9),所以插件还会在自己的数据里记录每个视图的版本,
- *    标记丢了而又不是原样旧模板时,以记录为准,见 effectiveBaseVersion。
+ * 4) 但 Obsidian 的 Bases 在打开、使用视图后会重写文件(真机验收 B9、#12 r3):丢掉这行注释,改引号风格,把列里的 `note.xxx` 写成 `xxx`。
+ *    所以「是不是某一版模板」按语义比较(base-yaml.ts:忽略注释、引号、键顺序、空白),标记丢了时按语义认出是哪一版;
+ *    认不出(用户改过)时,以插件数据里记录的版本为准,见 effectiveBaseVersion。打开看板/超期视图前的受管检查也按语义比较。
  */
 const VERSION_LINE_RE = /^#\s*deal-flow-base-version:\s*(\d+)\s*$/;
 const versionHeader = (v: number): string => `# deal-flow-base-version: ${v}\n`;
@@ -293,11 +295,26 @@ export function parseBaseVersion(content: string): number {
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
 }
 
-/** 判断用户是否手工改过该 `.base`(与它所记录版本的原始模板不一致)。 */
+/**
+ * 内容与模板是否「同一个视图」:逐字相同(忽略换行风格与末尾空行),或语义相同——Obsidian 的 Bases 打开视图后会重写文件
+ * (丢注释与版本标记、改引号、`note.xxx` 写成 `xxx`),这些不算用户改过(真机验收 r3,见 base-yaml.ts)。
+ */
+function sameTemplate(content: string, template: string): boolean {
+  return normalizeText(content) === normalizeText(template) || sameBaseMeaning(content, template);
+}
+
+/** 判断用户是否手工改过该 `.base`(与它所记录版本的原始模板含义不同)。 */
 export function isBaseModified(spec: BaseSpec, content: string, version: number): boolean {
   const originals = version === spec.version ? [spec.content] : (spec.historical[version] ?? []);
-  const norm = normalizeText(content);
-  return !originals.some(t => normalizeText(t) === norm);
+  return !originals.some(t => sameTemplate(content, t));
+}
+
+/** 没有版本标记时,内容与哪一版模板含义相同(取最高的一版);都不同返回 null。 */
+function semanticVersion(spec: BaseSpec, content: string): number | null {
+  const versions: Array<[number, readonly string[]]> = [[spec.version, [spec.content]], ...Object.entries(spec.historical).map(([v, ts]) => [Number(v), ts] as [number, readonly string[]])];
+  versions.sort((a, b) => b[0] - a[0]);
+  for (const [v, ts] of versions) if (ts.some(t => sameBaseMeaning(content, t))) return v;
+  return null;
 }
 
 /** 从插件持久化数据中安全读取「保留我的版本」记录。 */
@@ -338,13 +355,15 @@ function isPristineOldTemplate(spec: BaseSpec, content: string): boolean {
  * 一个视图文件现在是哪一版。优先级:
  * 1) 文件首行有版本标记 → 以标记为准;
  * 2) 没有标记,但内容是原样的旧模板 → 版本 0(防止把从备份恢复的真旧文件按记录当成新版);
- * 3) 没有标记、也不是原样旧模板(例如被 Obsidian 的 Bases 编辑器重写过)→ 用插件数据里记录的版本,没有记录才算 0。
+ * 3) 没有标记,但与某一版模板含义相同(被 Obsidian 的 Bases 重写过:丢了注释、改了引号)→ 就是那一版(几版含义相同时取最高的一版);
+ *    这样即使插件数据里没有记录(视图是会话中途新建的、或数据被重置),也不会被当成版本 0 反复提示更新、误报「你改过它」(真机验收 r3);
+ * 4) 都不是(被用户改过)→ 用插件数据里记录的版本,没有记录才算 0。
  */
 export function effectiveBaseVersion(spec: BaseSpec, content: string, recorded: RecordedVersions = {}): number {
   const marked = parseBaseVersion(content);
   if (marked > 0) return marked;
   if (isPristineOldTemplate(spec, content)) return 0;
-  return recorded[spec.path] ?? 0;
+  return semanticVersion(spec, content) ?? recorded[spec.path] ?? 0;
 }
 
 export interface RecordChanges { readonly set: Record<string, number>; readonly clear: string[] }
@@ -463,11 +482,12 @@ export function ensureBaseFiles(vault: VaultFiles): Write[] {
 /**
  * 打开插件的看板或超期视图之前的检查(审计 M2):用户 vault 里同名的文件不一定还是插件的受管模板。
  * - 有视图按属性直接分组(不是 formula.*):在看板里拖动卡片会直接改写该属性,绕过阶段校验——最要紧的提示;
- * - 内容不是任何一版插件模板(手工改过,或被 Bases 编辑器重写过):筛选口径可能与插件不同。
+ * - 内容与任何一版插件模板含义都不同(手工改过):筛选口径可能与插件不同。只是被 Bases 重写过(丢注释、改引号、键的顺序)不算,按语义比较。
  * 返回要提示的话;是受管模板时返回 null。只读,不改文件。
  */
 export function managedBaseWarning(spec: BaseSpec, content: string, recorded: RecordedVersions = {}): string | null {
-  const grouped = [...content.matchAll(/groupBy:\s*\n\s+property:\s*(\S+)/g)].map(m => m[1]!);
+  // 按解析出的结构取分组属性(引号已去掉);解析不了时退回按行查找,并去掉引号
+  const grouped = groupByProperties(content) ?? [...content.matchAll(/groupBy:\s*\n\s+property:\s*(\S+)/g)].map(m => m[1]!.replace(/^['"]|['"]$/g, ''));
   const byProperty = grouped.filter(p => !p.startsWith('formula.'));
   if (byProperty.length > 0) {
     return `「${spec.label}」不是插件的受管版本:它按属性「${byProperty.join('、')}」直接分组,在看板里拖动卡片会直接改写这个属性(阶段不经校验就变了)。请不要拖动卡片;要恢复插件的版本,可以把这个文件改名备份后重启 Obsidian,插件会重新生成。`;
@@ -475,5 +495,5 @@ export function managedBaseWarning(spec: BaseSpec, content: string, recorded: Re
   const v = effectiveBaseVersion(spec, content, recorded);
   if (v > 0 && v <= spec.version && !isBaseModified(spec, content, v)) return null;
   if (v === 0 && !isBaseModified(spec, content, 0) && (spec.historical[0] ?? []).length > 0) return null;
-  return `「${spec.label}」不是插件的受管版本(手工改过,或被 Obsidian 的 Bases 编辑器重写过),显示的内容和筛选口径可能与插件不同${spec.path.endsWith('看板.base') ? ',拖拽也可能改变阶段' : ''}。要恢复插件的版本,可以把这个文件改名备份后重启 Obsidian,插件会重新生成。`;
+  return `「${spec.label}」不是插件的受管版本(内容被改过),显示的内容和筛选口径可能与插件不同${spec.path.endsWith('看板.base') ? ',拖拽也可能改变阶段' : ''}。要恢复插件的版本,可以把这个文件改名备份后重启 Obsidian,插件会重新生成。`;
 }

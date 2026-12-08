@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import DealFlowPlugin from '../../src/main';
 import { Notice, type Command } from '../mocks/obsidian';
 import { makeFakeApp } from '../fakes/fake-app';
@@ -358,6 +359,24 @@ describe('opening a view that is not the managed template warns first (audit M2)
     await (plugin as unknown as { commands: Command[] }).commands.find(c => c.id === 'open-board')!.callback!();
     await new Promise(r => setTimeout(r, 15));
     expect(Notice.messages.filter(m => /受管版本/.test(m))).toEqual([]);
+  });
+
+  it('after Obsidian rewrote the board and the stale view (real-device r3 samples), opening them again does not warn', async () => {
+    const fake = makeFakeApp();
+    const plugin = new DealFlowPlugin(fake.app as never, {} as never);
+    await plugin.onload();
+    await fake.runLayoutReady();
+    await new Promise(r => setTimeout(r, 15));
+    const sample = (name: string) => readFileSync(new URL(`../fixtures/bases-rewritten-by-obsidian/${name}`, import.meta.url), 'utf8');
+    fake.store.set(BOARD_BASE_PATH, sample('board.base'));
+    fake.store.set(STALE_BASE_PATH, sample('stale.base'));
+    Notice.reset();
+    for (const id of ['open-board', 'open-stale', 'open-board']) {
+      await (plugin as unknown as { commands: Command[] }).commands.find(c => c.id === id)!.callback!();
+      await new Promise(r => setTimeout(r, 15));
+    }
+    expect(Notice.messages.filter(m => /受管版本/.test(m))).toEqual([]);
+    expect(fake.opened.filter(p => p === BOARD_BASE_PATH || p === STALE_BASE_PATH)).toHaveLength(3);
   });
 });
 

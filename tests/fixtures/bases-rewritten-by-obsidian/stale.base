@@ -1,0 +1,30 @@
+filters:
+  and:
+    - file.inFolder("跟进")
+    - "!note.engagement_id.isEmpty()"
+    - note.outcome.isEmpty()
+    - "!note.stale_from.isEmpty()"
+    - date(note.stale_from) <= today()
+properties:
+  note.deal:
+    displayName: 项目
+  note.fund_id:
+    displayName: 基金
+  note.stage:
+    displayName: 阶段
+  note.last_activity:
+    displayName: 最近一次
+  note.stale_from:
+    displayName: 超期起算日
+views:
+  - type: table
+    name: 超期未动
+    order:
+      - deal
+      - fund_id
+      - stage
+      - last_activity
+      - stale_from
+    sort:
+      - property: stale_from
+        direction: ASC

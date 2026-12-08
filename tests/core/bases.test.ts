@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   BASE_SPECS,
   BOARD_BASE_PATH,
@@ -189,7 +190,8 @@ describe('the version marker is only the first line (#33 M1)', () => {
   it('a file with a fake marker further down is still offered the update', () => {
     const sneaky = OLD_V0_PROJECT_BASE + '# deal-flow-base-version: 99\n';
     const [u] = findOutdatedBases(new Map([[PROJECT_BASE_PATH, sneaky]]));
-    expect(u).toMatchObject({ currentVersion: 0, modified: true });
+    // 末尾那行只是注释,不是版本标记:仍按版本 0 提示更新。按语义比较(真机 r3)注释不算改动,所以不再报「你改过它」
+    expect(u).toMatchObject({ currentVersion: 0, modified: false });
   });
 });
 
@@ -366,5 +368,71 @@ describe('template hardening (audit M6) and the managed-view check (audit M2)', 
 
   it('a hand-edited stale view is flagged as not managed', () => {
     expect(managedBaseWarning(spec(STALE_BASE_PATH), spec(STALE_BASE_PATH).content + '      - note.extra\n')).toMatch(/不是插件的受管版本/);
+  });
+});
+
+describe('Obsidian Bases rewrites .base files after they are opened: compare by meaning, not bytes (real-device r3)', () => {
+  // 真机样本(Obsidian 1.15.1,验收 vault-run-B1e-3,2026-12-08):打开视图后被 Bases 重写——首行版本注释没了、引号改了或去掉、order 里的 note.xxx 变成 xxx
+  const fixture = (name: string): string => readFileSync(new URL(`../fixtures/bases-rewritten-by-obsidian/${name}`, import.meta.url), 'utf8');
+  const spec = (path: string) => BASE_SPECS.find(s => s.path === path)!;
+  const BOARD = fixture('board.base');
+  const STALE = fixture('stale.base');
+  const PROJECT = fixture('project.base');
+  // 同一份重写结果,顶层键与 properties 里的键换个顺序、缩进与空行不同
+  const reordered = (text: string): string => {
+    const top = text.split(/\n(?=\S)/);
+    return ['', ...top.reverse()].join('\n\n').trimStart().replace(/\n {4}displayName/g, '\n    displayName');
+  };
+
+  it('the fixtures really are rewritten (no marker line, different bytes)', () => {
+    for (const [text, path] of [[BOARD, BOARD_BASE_PATH], [STALE, STALE_BASE_PATH], [PROJECT, PROJECT_BASE_PATH]] as const) {
+      expect(parseBaseVersion(text)).toBe(0);
+      expect(text.trim()).not.toBe(spec(path).content.trim());
+    }
+  });
+
+  it('a managed board / stale view rewritten by Obsidian is still the managed version: no warning, with or without a record', () => {
+    expect(managedBaseWarning(spec(BOARD_BASE_PATH), BOARD)).toBeNull();
+    expect(managedBaseWarning(spec(STALE_BASE_PATH), STALE)).toBeNull();
+    expect(managedBaseWarning(spec(BOARD_BASE_PATH), BOARD, { [BOARD_BASE_PATH]: 1 })).toBeNull();
+    expect(managedBaseWarning(spec(BOARD_BASE_PATH), reordered(BOARD))).toBeNull();
+    expect(managedBaseWarning(spec(STALE_BASE_PATH), reordered(STALE))).toBeNull();
+  });
+
+  it('a real change in meaning still warns: filter, formula, sort, column', () => {
+    const cases: Array<[string, string]> = [
+      [BOARD_BASE_PATH, BOARD.replace('    - "!note.engagement_id.isEmpty()"\n', '')],
+      [BOARD_BASE_PATH, BOARD.replace('"? 阶段无法识别"', '"? 其他"')],
+      [STALE_BASE_PATH, STALE.replace('direction: ASC', 'direction: DESC')],
+      [STALE_BASE_PATH, STALE.replace('      - stage\n', '')],
+      [STALE_BASE_PATH, STALE.replace('date(note.stale_from) <= today()', 'date(note.stale_from) < today()')],
+    ];
+    for (const [path, text] of cases) expect(managedBaseWarning(spec(path), text), text).toMatch(/不是插件的受管版本/);
+  });
+
+  it('grouping by a property is still flagged, quoted or not; grouping by a quoted formula is not', () => {
+    const byStage = BOARD.replace('property: formula.stage_column', 'property: note.stage');
+    expect(managedBaseWarning(spec(BOARD_BASE_PATH), byStage)).toMatch(/按属性「note\.stage」直接分组/);
+    expect(managedBaseWarning(spec(BOARD_BASE_PATH), BOARD.replace('property: formula.stage_column', 'property: "stage"'))).toMatch(/按属性「stage」直接分组/);
+    expect(managedBaseWarning(spec(BOARD_BASE_PATH), BOARD.replace('property: formula.stage_column', 'property: "formula.stage_column"'))).toBeNull();
+  });
+
+  it('version detection: a rewritten current template is the current version — no update prompt and no 「你改过它」, even without a record', () => {
+    const vault = new Map([[PROJECT_BASE_PATH, PROJECT], [BOARD_BASE_PATH, BOARD], [STALE_BASE_PATH, STALE]]);
+    expect(effectiveBaseVersion(spec(PROJECT_BASE_PATH), PROJECT)).toBe(2);
+    expect(findOutdatedBases(vault)).toEqual([]);
+    expect(isBaseModified(spec(PROJECT_BASE_PATH), PROJECT, 2)).toBe(false);
+  });
+
+  it('version detection: a rewritten older version is that version, and the update offer does not say 「你改过它」', () => {
+    const v1Rewritten = spec(ENGAGEMENT_BASE_PATH).historical[1]![0]!.replace(/^#.*\n/, '').replace(/'deal_id == this\.deal_id'/, '"deal_id == this.deal_id"').replace(/- note\./g, '- ');
+    const [u] = findOutdatedBases(new Map([[ENGAGEMENT_BASE_PATH, v1Rewritten]]));
+    expect(u).toMatchObject({ path: ENGAGEMENT_BASE_PATH, currentVersion: 1, latestVersion: 2, modified: false });
+  });
+
+  it('a user edit on top of the rewrite is still reported as modified', () => {
+    const edited = PROJECT.replace('"未接触"', '"没人跟"');
+    const [u] = findOutdatedBases(new Map([[PROJECT_BASE_PATH, edited]]), {}, BASE_SPECS, { [PROJECT_BASE_PATH]: 1 });
+    expect(u).toMatchObject({ currentVersion: 1, modified: true });
   });
 });

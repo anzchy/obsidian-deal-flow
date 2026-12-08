@@ -1,0 +1,23 @@
+filters:
+  and:
+    - file.hasTag("deal")
+formulas:
+  parallel_status: if(note.engagement_summary.isEmpty(), "未接触", note.engagement_summary)
+  stale: if(note.stale_from.isEmpty(), "", if(date(note.stale_from) <= today(), if(note.stale_next.isEmpty(), "超期", "超期:" + note.stale_next), ""))
+properties:
+  formula.parallel_status:
+    displayName: 并行状态
+  note.last_activity:
+    displayName: 最近一次
+  formula.stale:
+    displayName: 超期
+views:
+  - type: table
+    name: 项目
+    order:
+      - file.name
+      - deal_id
+      - aliases
+      - formula.parallel_status
+      - last_activity
+      - formula.stale
