@@ -240,3 +240,16 @@ export function frontmatterKeyState(content: string, key: string): 'absent' | 'o
   }
   return 'ok';
 }
+
+/** 顶层键 `key` 出现在笔记的哪几行(从 1 起算的文件行号,含 `key : 值` 这种冒号前带空格的写法);没有闭合的 frontmatter 时为空。 */
+export function frontmatterKeyLines(content: string, key: string): number[] {
+  const f = locate(content.replace(/\r\n/g, '\n'));
+  if (!f) return [];
+  const out: number[] = [];
+  (f.block === '' ? [] : f.block.split('\n')).forEach((line, i) => {
+    const m = /^("[^"]*"|'[^']*'|[^\s:#-][^:]*):(?:\s+(.*)|\s*)$/.exec(line);
+    if (m !== null && unquoteKey((m[1] ?? '').trim()) === key) out.push(i + 2); // 第 1 行是开头的 ---
+  });
+  return out;
+}
+

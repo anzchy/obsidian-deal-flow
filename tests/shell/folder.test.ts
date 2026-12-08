@@ -41,6 +41,21 @@ describe('registerFolder', () => {
     await expect(registerFolder(fake.app as never, deal.id, 'relative', okPort)).rejects.toThrow('绝对路径');
     await expect(registerFolder(fake.app as never, 'd-nope', '/a/b', okPort)).rejects.toThrow('找不到这个项目');
   });
+
+  // Codex r2 H1–H3:白名单之外的属性区写法,登记被拒绝,项目笔记在磁盘上逐字节不变
+  it.each([
+    ['H1 block list with a user comment between items', (c: string) => c.replace(/^---\n/, '---\ndefault_folder:\n  - /Users/x/旧甲\n  # 用户的注释\n  - /Users/x/旧乙\n')],
+    ['H1 block scalar holding only indented # text', (c: string) => c.replace(/^---\n/, '---\ndefault_folder: |\n  # 这一行是值,不是注释\n')],
+    ['H2 quoted key with an escape', (c: string) => c.replace(/^---\n/, '---\n"default\\u005ffolder": /Users/x/旧\n')],
+    ['H2 explicit key', (c: string) => c.replace(/^---\n/, '---\n? default_folder\n: /Users/x/旧\n')],
+    ['H3 bare CR inside CRLF', (c: string) => c.replace(/^---\n/, '---\ndefault_folder: /Users/x/旧\rowner: 甲\n').replace(/\n/g, '\r\n')],
+  ])('%s: refused, note unchanged byte for byte', async (_n, mutate) => {
+    const { fake, deal } = await seed();
+    fake.store.set(deal.path, mutate(fake.store.get(deal.path)!));
+    const before = fake.store.get(deal.path)!;
+    await expect(registerFolder(fake.app as never, deal.id, '/Users/x/新', okPort)).rejects.toThrow(/请在 Obsidian 里直接改 default_folder/);
+    expect(fake.store.get(deal.path)).toBe(before);
+  });
 });
 
 describe('FOLD-04: the material folder is never modified (real filesystem)', () => {

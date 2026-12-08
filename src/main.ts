@@ -9,8 +9,11 @@ import { StageChangeModal } from './shell/StageChangeModal';
 import { BaselineModal } from './shell/BaselineModal';
 import { baselineCandidates, findStageViolations, type StageViolation } from './core/stages';
 import { BaseUpdateModal } from './shell/BaseUpdateModal';
-import { getDefaultFolder } from './core/folders';
+import { registeredFolderText } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
+import { OpenFolderModal } from './shell/OpenFolderModal';
+import { afterRegisterNotice, openDealFolder, openFolderPath, openOutcomeAction, systemFolderOpener, type FolderOpener } from './shell/open-folder';
+import { systemFolderPort, type FolderPort } from './shell/folder-port';
 import { ReportModal } from './shell/ReportModal';
 import { recoverPending } from './shell/journal';
 import { authorKey, mondayOf } from './core/weeks';
@@ -24,6 +27,9 @@ import { WritesPausedError } from './shell/lock';
 
 export default class DealFlowPlugin extends Plugin {
   private dataChain: Promise<unknown> = Promise.resolve();
+  /** 核实目录与打开目录的端口;测试里替换,不碰真实磁盘、不真的打开 Finder。 */
+  folderPort: FolderPort = systemFolderPort;
+  folderOpener: FolderOpener = systemFolderOpener;
 
   /**
    * 读-改-写插件数据,串行执行:记住作者名与「保留我的版本」都会写同一份数据,
@@ -118,12 +124,44 @@ export default class DealFlowPlugin extends Plugin {
         const preselect = deals.find(d => d.path === activePath)?.id ?? null;
         const current = (id: string): string | null => {
           const d = deals.find(x => x.id === id);
-          return d ? getDefaultFolder(files.get(d.path) ?? '') : null;
+          return d ? registeredFolderText(files.get(d.path) ?? '') : null;
         };
         new FolderModal(this.app, deals, preselect, current, async (dealId, path) => {
-          const saved = await registerFolder(this.app, dealId, path);
+          const saved = await registerFolder(this.app, dealId, path, this.folderPort);
           new Notice(`已为「${dealLabels(deals)[dealId] ?? dealId}」登记材料夹:${saved}`);
         }, listEngagements(files)).open();
+      }),
+    });
+    // 打开材料夹靠 macOS 的 Finder(账簿 FOLD-02 的平台范围):别的桌面系统不注册这个命令(Codex r2 low)
+    if (Platform.isMacOS) this.addCommand({
+      id: 'open-folder',
+      name: '在 Finder 中打开',
+      callback: () => reportErrors(async () => {
+        const files = await readVaultFiles(this.app);
+        const deals = listDeals(files);
+        const engagements = listEngagements(files);
+        const activePath = this.app.workspace.getActiveFile()?.path;
+        const preselect = deals.find(d => d.path === activePath)?.id ?? null;
+        const current = (id: string): string | null => {
+          const d = deals.find(x => x.id === id);
+          return d ? registeredFolderText(files.get(d.path) ?? '') : null;
+        };
+        // 打开;不能打开(没登记、被移走、不是目录、路径非法)时转到「登记材料夹」重新选择,登记成功后直接打开刚保存的路径。
+        // 传入弹窗展示的值:笔记期间被改过就不打开,弹窗显示新值请用户再确认(审计 r1 M3)
+        const open = async (dealId: string, shown: string | null): Promise<void | (() => void)> => {
+          const action = openOutcomeAction(await openDealFolder(this.app, dealId, this.folderPort, this.folderOpener, shown));
+          if (action.kind === 'opened') { new Notice(action.notice); return; }
+          const latest = (id: string): string | null => (id === dealId ? action.shown : current(id));
+          return () => new FolderModal(this.app, deals, dealId, latest, async (id, path) => {
+            const saved = await registerFolder(this.app, id, path, this.folderPort);
+            new Notice(`已为「${dealLabels(deals)[id] ?? id}」登记材料夹:${saved}`);
+            await reportErrors(async () => {
+              const n = afterRegisterNotice(await openFolderPath(saved, this.folderPort, this.folderOpener));
+              new Notice(n.message, n.timeout);
+            });
+          }, engagements, action.why).open();
+        };
+        new OpenFolderModal(this.app, deals, preselect, current, open, engagements).open();
       }),
     });
     this.addCommand({

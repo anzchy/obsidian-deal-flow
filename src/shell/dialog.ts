@@ -64,9 +64,9 @@ export function dialogCloseOnly(root: HTMLElement, onClose: () => void): void {
 type Disableable = { disabled: boolean };
 
 /** 忙碌态:禁用全部给定控件(含取消),主按钮写「保存中…」;结束后恢复原文案。 */
-export function makeBusy(primary: HTMLButtonElement, idleText: string, controls: readonly Disableable[]): (busy: boolean) => void {
+export function makeBusy(primary: HTMLButtonElement, idleText: string, controls: readonly Disableable[], busyText = '保存中…'): (busy: boolean) => void {
   return busy => {
     for (const c of controls) c.disabled = busy;
-    primary.setText(busy ? '保存中…' : idleText);
+    primary.setText(busy ? busyText : idleText);
   };
 }
