@@ -181,14 +181,14 @@ describe('round 1 audit (shell)', () => {
     m.open();
     const el = (m as unknown as M).contentEl;
     el.find('button', 'save')!.fire('click'); await tick();
-    expect(el.find('div', 'deal-flow-msg')!.text).toBe('保存失败的原因');
+    expect(el.find('div', 'deal-flow-msg')!.text).toBe('周报没有保存:保存失败的原因。草稿还在这里,处理好后可以再点「保存周报」。'); // issue #11:失败说明带上状态与下一步
     const a = author(m);
     a.value = '作者乙'; a.fire('input'); a.fire('change');
     a.value = '作者丙'; a.fire('input'); a.fire('change');
     resolvers[1]!(null); await tick();                       // 当前作者(丙)没有周报
     resolvers[0]!({ snapshot: { path: 'p', author: '作者乙', week: '2026-11-30', text: '', events: [] }, rows: [], affairs: [] }); await tick(); // 乙的回答晚到
     expect(el.find('button', 'load-saved')).toBeUndefined();
-    expect(el.find('div', 'deal-flow-msg')!.text).toBe('保存失败的原因');
+    expect(el.find('div', 'deal-flow-msg')!.text).toBe('周报没有保存:保存失败的原因。草稿还在这里,处理好后可以再点「保存周报」。'); // issue #11:失败说明带上状态与下一步
   });
 });
 

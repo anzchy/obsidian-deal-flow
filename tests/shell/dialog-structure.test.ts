@@ -217,7 +217,7 @@ describe('weekly report busy states', () => {
     const who = contentEl.find('input', 'author')!;
     who.value = '作者乙'; who.fire('input'); // 用户改过的作者,失败后必须还在
     contentEl.find('button', 'save')!.fire('click'); await tick();
-    expect(contentEl.find('div', 'deal-flow-msg')!.text).toBe('已有周报正在保存,请稍后再试。');
+    expect(contentEl.find('div', 'deal-flow-msg')!.text).toBe('周报没有保存:已有周报正在保存,请稍后再试。草稿还在这里,处理好后可以再点「保存周报」。'); // issue #11:失败说明带上状态与下一步
     expect(contentEl.find('button', 'save')!.text).toBe('保存周报');
     expect(contentEl.all().filter(c => ['input', 'select', 'button'].includes(c.tag)).some(c => c.disabled)).toBe(false);
     expect(contentEl.find('input', 'author')!.value).toBe('作者乙');

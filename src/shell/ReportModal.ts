@@ -1,10 +1,11 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { dealSuggestionLabels, suggestDeals, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
-import { EVENT_TYPES, PROJECT_ONLY, resolveEngagement, type EventType, type LoadedReport, type ReportSnapshot, type Row, type SavePlan } from '../core/reports';
+import { EVENT_TYPES, PROJECT_ONLY, ReportError, resolveEngagement, saveFailureText, type EventType, type LoadedReport, type ReportSnapshot, type Row, type SavePlan } from '../core/reports';
 import { parseStageChoice, stageOptions } from '../core/stages';
 import { addDays, isoWeekKey } from '../core/weeks';
 import { CommitPendingError } from './journal';
+import { WritesPausedError } from './lock';
 import { ALERT_ATTR, STATUS_ATTR, dialogCloseOnly, dialogField, styleModal } from './dialog';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement;
@@ -432,8 +433,10 @@ export class ReportModal extends Modal {
       this.setBusy(false);
       this.plan = null;
       const msg = e instanceof Error ? e.message : String(e);
+      // 说清发生了什么、数据现在的状态、下一步(issue #11);表格或数据本身的问题(ReportError)原话已经说清楚,原样显示
+      const kind = e instanceof ReportError ? 'invalid' : e instanceof CommitPendingError ? 'pending' : e instanceof WritesPausedError ? 'paused' : 'failed';
       if (this.closed) new Notice(`${e instanceof CommitPendingError ? '周报保存的结果待确认' : '周报没有保存成功'}:${msg}`, 10000);
-      else this.draw(msg);
+      else this.draw(saveFailureText(kind, msg));
     }
   }
 

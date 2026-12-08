@@ -13,17 +13,32 @@ export class DealError extends Error {
 
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** 项目目录下带 deal_id 的笔记即项目;其余笔记忽略。 */
+/**
+ * 单值属性的值:一段文字,或只有一项文字的列表(在 Obsidian 的属性面板里把文字属性改成列表就会这样,DATA-03);其余为 null。
+ * 不去首尾空白(ID 原样比较),但全是空白的算没有。
+ */
+export function singleText(v: unknown): string | null {
+  const x = Array.isArray(v) ? (v.length === 1 ? v[0] : null) : v;
+  return typeof x === 'string' && x.trim() !== '' ? x : null;
+}
+
+/**
+ * 项目目录下带 deal_id 的笔记即项目;其余笔记忽略。
+ * 手工编辑后的写法都容忍(DATA-03):deal_id、name、sector 写成只有一项的列表照样读;aliases 写成一段文字算一个别名。
+ * 读不懂的地方由 findDealNoteProblems(deal-notes.ts)报告,这里不抛错。
+ */
 export function listDeals(vault: VaultFiles): Deal[] {
   const out: Deal[] = [];
   for (const [path, content] of vault) {
     if (!path.startsWith(`${FOLDERS.deals}/`) || !path.endsWith('.md')) continue;
     const { data } = parseFrontmatter(content);
-    if (typeof data.deal_id !== 'string' || data.deal_id === '') continue;
-    const aliases = Array.isArray(data.aliases) ? data.aliases.filter((a): a is string => typeof a === 'string') : [];
-    const sector = typeof data.sector === 'string' ? data.sector.trim() : '';
-    const named = typeof data.name === 'string' && data.name.trim() !== '';
-    out.push({ id: data.deal_id, name: named ? data.name as string : path, aliases, path, ...(sector !== '' ? { sector } : {}), ...(named ? {} : { nameless: true as const }) });
+    const id = singleText(data.deal_id);
+    if (id === null) continue;
+    const rawAliases = typeof data.aliases === 'string' ? [data.aliases] : Array.isArray(data.aliases) ? data.aliases : [];
+    const aliases = rawAliases.filter((a): a is string => typeof a === 'string' && a.trim() !== '');
+    const sector = (singleText(data.sector) ?? '').trim();
+    const name = singleText(data.name);
+    out.push({ id, name: name ?? path, aliases, path, ...(sector !== '' ? { sector } : {}), ...(name !== null ? {} : { nameless: true as const }) });
   }
   return out;
 }

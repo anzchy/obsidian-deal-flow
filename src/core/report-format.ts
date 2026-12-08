@@ -28,20 +28,24 @@ export function groupByDeal<T extends { dealId: string }>(items: readonly T[]): 
   return [...m];
 }
 
-/** 从正文里读出:项目小节里的记录 ID(按出现顺序)与公司事务的条目。公司事务小节里的标记不算记录。 */
-export function parseBody(body: string): { ids: string[]; affairs: string[] } {
+/**
+ * 从正文里读出:项目小节里的记录 ID(按出现顺序)与公司事务的条目。公司事务小节里的标记不算记录。
+ * idLines:每个 ID 所在的行(相对正文,从 0 起),与 ids 一一对应——用来在提示里写出行号。
+ */
+export function parseBody(body: string): { ids: string[]; affairs: string[]; idLines: number[] } {
   const ids: string[] = [];
+  const idLines: number[] = [];
   const affairs: string[] = [];
   let mode: 'none' | 'project' | 'affairs' = 'none';
-  for (const raw of normLines(body)) {
+  for (const [i, raw] of normLines(body).entries()) {
     if (raw.startsWith('## ')) { mode = raw === AFFAIRS_HEADING ? 'affairs' : 'project'; continue; }
     if (raw.startsWith('# ')) { mode = 'none'; continue; }
     if (mode === 'affairs') { if (raw.startsWith('- ')) affairs.push(raw.slice(2).trim()); continue; }
     if (mode !== 'project') continue;
     const m = EV_MARK.exec(raw);
-    if (m) ids.push(m[1]!);
+    if (m) { ids.push(m[1]!); idLines.push(i); }
   }
-  return { ids, affairs };
+  return { ids, affairs, idLines };
 }
 
 /** 比对用的行:去 BOM,CRLF 视同 LF,行尾空白与文末空行忽略。 */
