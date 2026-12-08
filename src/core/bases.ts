@@ -9,6 +9,8 @@ export const EVENT_BASE_PATH = `${FOLDERS.views}/事件.base`;
 export const ENGAGEMENT_BASE_PATH = `${FOLDERS.views}/跟进.base`;
 export const BOARD_BASE_PATH = `${FOLDERS.views}/跟进看板.base`;
 export const STALE_BASE_PATH = `${FOLDERS.views}/超期未动.base`;
+export const REPORTS_BASE_PATH = `${FOLDERS.views}/周报.base`;
+export const ENDED_BASE_PATH = `${FOLDERS.views}/已结束.base`;
 
 /**
  * 版本标记采用 `.base` 文件首行的 YAML 注释(`# deal-flow-base-version: <整数>`)。
@@ -217,6 +219,94 @@ views:
       - note.source
 `;
 
+// 第 2 版(#14):加「原因」列。阶段回退、结局(含放弃)的决策事件带 reason(src/core/stages.ts 的 stageEventFields),
+// 这样 J5「公司再来了」在项目页的时间线里就能看到当时的放弃原因,不必打开那条事件或旧跟进。筛选不变,行不变。
+const EVENT_BASE_BODY_V2 = `filters:
+  and:
+    - file.inFolder("${FOLDERS.events}")
+    - 'deal_id == this.deal_id'
+properties:
+  note.reason:
+    displayName: 原因
+views:
+  - type: table
+    name: 时间线
+    order:
+      - file.name
+      - note.day
+      - note.type
+      - note.author
+      - note.source
+      - note.reason
+`;
+
+// 周报列表(VIEW-07):所有周报,按周(新的在前)再按作者。周报的 week 是那一周的周一,文件名里有 ISO 周(如 2026-W49-作者甲)。
+// 记录条数没有列:周报笔记上没有这个属性,事件是正文里的行,Base 读不到正文(见账簿 VIEW-07 的限制)。不分组,所以没有任何可拖动改写的东西。
+const REPORTS_BASE_BODY = `filters:
+  and:
+    - file.inFolder("${FOLDERS.reports}")
+    - 'note.type == "weekly"'
+properties:
+  note.week:
+    displayName: 周(周一)
+  note.author:
+    displayName: 作者
+views:
+  - type: table
+    name: 周报
+    order:
+      - file.name
+      - note.week
+      - note.author
+    sort:
+      - property: note.week
+        direction: DESC
+      - property: note.author
+        direction: ASC
+`;
+
+// 已结束(VIEW-05):有结局的跟进,按公式分成「1 已投」「2 放弃」「3 观察池」三组(带序号让组按这个顺序排;S0 C3a:不按属性直接分组)。
+// 放弃原因只对放弃显示;放弃却没有原因(手工改坏的数据)显示「(缺放弃原因)」而不是空白。组内最近有动静的在前。
+// 跟进笔记上没有「结束日期」属性,所以不按结束日期排(见账簿 VIEW-05 的限制)。
+const ENDED_BASE_BODY = `filters:
+  and:
+    - file.inFolder("${FOLDERS.engagements}")
+    - '!note.engagement_id.isEmpty()'
+    - '!note.outcome.isEmpty()'
+formulas:
+  outcome_group: 'if(note.outcome == "已投", "1 已投", if(note.outcome == "放弃", "2 放弃", if(note.outcome == "观察池", "3 观察池", "? 结局无法识别")))'
+  reason: 'if(note.outcome == "放弃", if(note.drop_reason.isEmpty(), "(缺放弃原因)", note.drop_reason), "")'
+properties:
+  note.deal:
+    displayName: 项目
+  note.fund_id:
+    displayName: 基金
+  note.outcome:
+    displayName: 结局
+  formula.reason:
+    displayName: 放弃原因
+  note.started:
+    displayName: 起始
+  note.last_activity:
+    displayName: 最近一次
+views:
+  - type: table
+    name: 已结束
+    groupBy:
+      property: formula.outcome_group
+      direction: ASC
+    order:
+      - note.deal
+      - note.fund_id
+      - note.outcome
+      - formula.reason
+      - note.started
+      - note.last_activity
+    sort:
+      - property: note.last_activity
+        direction: DESC
+`;
+
 export interface BaseSpec {
   readonly path: string;
   readonly label: string;
@@ -263,10 +353,26 @@ export const BASE_SPECS: readonly BaseSpec[] = [
   {
     path: EVENT_BASE_PATH,
     label: '事件.base',
+    version: 2,
+    content: versionHeader(2) + EVENT_BASE_BODY_V2,
+    whatsNew: '时间线新增「原因」列:阶段回退与结局(含放弃)的原因直接显示在项目页里;第 1 版起时间线显示「作者」「来源」两列(来源可点击跳回周报原文)',
+    historical: { 0: [EVENT_BASE_V0_ENGAGEMENT_COLUMN, EVENT_BASE_BODY], 1: [versionHeader(1) + EVENT_BASE_BODY] },
+  },
+  {
+    path: REPORTS_BASE_PATH,
+    label: '周报.base',
     version: 1,
-    content: versionHeader(1) + EVENT_BASE_BODY,
-    whatsNew: '时间线改为显示「作者」「来源」两列(来源可点击跳回周报原文),取代原来的跟进列,并加入模板版本标记',
-    historical: { 0: [EVENT_BASE_V0_ENGAGEMENT_COLUMN, EVENT_BASE_BODY] },
+    content: versionHeader(1) + REPORTS_BASE_BODY,
+    whatsNew: '周报列表:所有周报按周(新的在前)与作者列出',
+    historical: {},
+  },
+  {
+    path: ENDED_BASE_PATH,
+    label: '已结束.base',
+    version: 1,
+    content: versionHeader(1) + ENDED_BASE_BODY,
+    whatsNew: '已结束:已投、放弃、观察池的跟进分三组列出,放弃的显示放弃原因',
+    historical: {},
   },
 ];
 
@@ -490,7 +596,7 @@ export function managedBaseWarning(spec: BaseSpec, content: string, recorded: Re
   const grouped = groupByProperties(content) ?? [...content.matchAll(/groupBy:\s*\n\s+property:\s*(\S+)/g)].map(m => m[1]!.replace(/^['"]|['"]$/g, ''));
   const byProperty = grouped.filter(p => !p.startsWith('formula.'));
   if (byProperty.length > 0) {
-    return `「${spec.label}」不是插件的受管版本:它按属性「${byProperty.join('、')}」直接分组,在看板里拖动卡片会直接改写这个属性(阶段不经校验就变了)。请不要拖动卡片;要恢复插件的版本,可以把这个文件改名备份后重启 Obsidian,插件会重新生成。`;
+    return `「${spec.label}」不是插件的受管版本:它按属性「${byProperty.join('、')}」直接分组,在看板里拖动卡片会直接改写这个属性(阶段、结局这类数据就不经校验地变了)。请不要拖动卡片;要恢复插件的版本,可以把这个文件改名备份后重启 Obsidian,插件会重新生成。`;
   }
   const v = effectiveBaseVersion(spec, content, recorded);
   if (v > 0 && v <= spec.version && !isBaseModified(spec, content, v)) return null;

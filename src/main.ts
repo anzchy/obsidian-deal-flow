@@ -2,7 +2,7 @@ import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
-import { BASE_SPECS, BOARD_BASE_PATH, STALE_BASE_PATH, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
+import { BASE_SPECS, BOARD_BASE_PATH, ENDED_BASE_PATH, REPORTS_BASE_PATH, STALE_BASE_PATH, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
 import { describeRebuild, loadSavedReport, openBase, readManagedBases, rebuildActivity, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, stageDecisionNotices, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
 import { StageChangeModal } from './shell/StageChangeModal';
@@ -211,6 +211,8 @@ export default class DealFlowPlugin extends Plugin {
       openBase(this.app, path, msg => new Notice(msg, 15000), readRecordedBaseVersions(await this.loadData()));
     this.addCommand({ id: 'open-board', name: '打开跟进看板', callback: () => reportErrors(() => openManaged(BOARD_BASE_PATH)) });
     this.addCommand({ id: 'open-stale', name: '打开超期未动', callback: () => reportErrors(() => openManaged(STALE_BASE_PATH)) });
+    this.addCommand({ id: 'open-reports', name: '打开周报列表', callback: () => reportErrors(() => openManaged(REPORTS_BASE_PATH)) });
+    this.addCommand({ id: 'open-ended', name: '打开已结束', callback: () => reportErrors(() => openManaged(ENDED_BASE_PATH)) });
     this.addCommand({
       id: 'rebuild-activity',
       name: '重建「最近一次」与超期',

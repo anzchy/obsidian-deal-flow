@@ -4,6 +4,8 @@ import {
   BASE_SPECS,
   BOARD_BASE_PATH,
   STALE_BASE_PATH,
+  REPORTS_BASE_PATH,
+  ENDED_BASE_PATH,
   managedBaseWarning,
   ENGAGEMENT_BASE_PATH,
   EVENT_BASE_PATH,
@@ -37,7 +39,7 @@ views:
 describe('base version markers and default semantics', () => {
   it('generates every .base with a version marker while keeping existing YAML semantics', () => {
     const writes = ensureBaseFiles(new Map());
-    expect(writes.map(w => w.path).sort()).toEqual([EVENT_BASE_PATH, ENGAGEMENT_BASE_PATH, PROJECT_BASE_PATH, BOARD_BASE_PATH, STALE_BASE_PATH].sort());
+    expect(writes.map(w => w.path).sort()).toEqual([EVENT_BASE_PATH, ENGAGEMENT_BASE_PATH, PROJECT_BASE_PATH, BOARD_BASE_PATH, STALE_BASE_PATH, REPORTS_BASE_PATH, ENDED_BASE_PATH].sort());
     for (const w of writes) {
       expect(parseBaseVersion(w.content)).toBeGreaterThanOrEqual(1);
       expect(w.content.startsWith('# deal-flow-base-version: ')).toBe(true);
@@ -313,8 +315,8 @@ describe('跟进看板与超期未动的视图模板(VIEW-03、VIEW-04,#12)', ()
   });
 
   it('new views are created for existing vaults without touching the files the user already has', () => {
-    const vault = new Map(BASE_SPECS.filter(s => s.path !== BOARD_BASE_PATH && s.path !== STALE_BASE_PATH).map(s => [s.path, '用户的内容']));
-    expect(ensureBaseFiles(vault).map(w => w.path).sort()).toEqual([BOARD_BASE_PATH, STALE_BASE_PATH].sort());
+    const vault = new Map(BASE_SPECS.filter(s => ![BOARD_BASE_PATH, STALE_BASE_PATH, REPORTS_BASE_PATH, ENDED_BASE_PATH].includes(s.path)).map(s => [s.path, '用户的内容']));
+    expect(ensureBaseFiles(vault).map(w => w.path).sort()).toEqual([BOARD_BASE_PATH, STALE_BASE_PATH, REPORTS_BASE_PATH, ENDED_BASE_PATH].sort());
   });
 
   it('a v1 项目.base and 跟进.base are offered the v2 update unmodified (VIEW-12), not silently replaced', () => {

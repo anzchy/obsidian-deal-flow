@@ -24,7 +24,7 @@ describe('plugin shell', () => {
     for (const [id, name] of [['new-deal', '新建项目'], ['add-alias', '为项目添加别名'], ['rename-deal', '重命名项目'], ['new-engagement', '新建跟进'], ['register-folder', '登记材料夹'], ['write-report', '写周报'], ['open-ledger', '打开项目台账']]) {
       expect(cmd(id!).name).toBe(name);
     }
-    expect([...fake.store.keys()].sort()).toEqual(['视图/事件.base', '视图/超期未动.base', '视图/跟进.base', '视图/跟进看板.base', '视图/项目.base', '设置/基金.md'].sort());
+    expect([...fake.store.keys()].sort()).toEqual(['视图/事件.base', '视图/超期未动.base', '视图/跟进.base', '视图/跟进看板.base', '视图/项目.base', '视图/周报.base', '视图/已结束.base', '设置/基金.md'].sort());
   });
 
   it('does not overwrite a base the user already edited', async () => {
