@@ -39,6 +39,7 @@ export class FolderModal extends Modal {
     const refresh = (): void => {
       const cur = this.currentPath(dealSelect.value);
       hint.setText(cur ? `当前已登记:${cur}(新路径会替换它;只记录路径,不会改动文件夹里的任何东西)` : '这个项目还没有登记材料夹。只记录路径,不会复制、移动或修改文件夹里的任何东西。');
+      error.setText(''); // 切换项目时不留上一个项目的错误(审计 r1 M6)
     };
     dealSelect.addEventListener('change', refresh);
     refresh();
@@ -46,11 +47,19 @@ export class FolderModal extends Modal {
     const { primary: button, cancel } = dialogActions(contentEl, '登记', () => this.close());
     const setBusy = makeBusy(button, '登记', [dealSelect, input, cancel, button]);
     let busy = false;
+    // 末尾有空白的路径按原样登记(可能是目录名的一部分),但先请用户确认一次(审计 r1 M1)
+    let confirmedTrailing: string | null = null;
     // 先执行并校验,成功才关闭;失败时弹窗保持打开、输入保留,原因显示在弹窗里;弹窗已被关掉时改用通知。
     const submit = (): void => {
       if (busy) return;
+      const value = input.value;
+      if (/[ \u00a0\u3000]$/.test(value) && value.trim() !== '' && confirmedTrailing !== value) {
+        confirmedTrailing = value;
+        error.setText(`路径末尾有空白,会按原样登记为「${value}」。如果是误粘贴,请删掉末尾的空白;确认无误请再点一次「登记」。`);
+        return;
+      }
       busy = true; setBusy(true); error.setText('');
-      void this.onSubmit(dealSelect.value, input.value).then(
+      void this.onSubmit(dealSelect.value, value).then(
         () => { busy = false; this.close(); },
         (e: unknown) => {
           busy = false;

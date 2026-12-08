@@ -84,7 +84,8 @@ export function registerFolder(app: App, dealId: string, rawPath: string, port: 
     const deal = listDeals(await readVaultFiles(app)).find(d => d.id === dealId);
     if (!deal) throw new Error('找不到这个项目,请重新选择。');
     port.assertDirectory(path);
-    await modifyNote(app, deal.path, c => setDefaultFolder(c, path));
+    // 在 vault.process 拿到的最新内容上定位与替换;不能安全定位时抛出,笔记不动(审计 r1 H1)
+    await modifyNote(app, deal.path, c => setDefaultFolder(c, path, deal.path));
     return path;
   });
 }

@@ -9,10 +9,10 @@ import { StageChangeModal } from './shell/StageChangeModal';
 import { BaselineModal } from './shell/BaselineModal';
 import { baselineCandidates, findStageViolations, type StageViolation } from './core/stages';
 import { BaseUpdateModal } from './shell/BaseUpdateModal';
-import { getDefaultFolder } from './core/folders';
+import { registeredFolderText } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
 import { OpenFolderModal } from './shell/OpenFolderModal';
-import { openDealFolder, openOutcomeAction, systemFolderOpener, type FolderOpener } from './shell/open-folder';
+import { openDealFolder, openFolderPath, openOutcomeAction, systemFolderOpener, type FolderOpener } from './shell/open-folder';
 import { systemFolderPort, type FolderPort } from './shell/folder-port';
 import { ReportModal } from './shell/ReportModal';
 import { recoverPending } from './shell/journal';
@@ -124,7 +124,7 @@ export default class DealFlowPlugin extends Plugin {
         const preselect = deals.find(d => d.path === activePath)?.id ?? null;
         const current = (id: string): string | null => {
           const d = deals.find(x => x.id === id);
-          return d ? getDefaultFolder(files.get(d.path) ?? '') : null;
+          return d ? registeredFolderText(files.get(d.path) ?? '') : null;
         };
         new FolderModal(this.app, deals, preselect, current, async (dealId, path) => {
           const saved = await registerFolder(this.app, dealId, path, this.folderPort);
@@ -143,17 +143,19 @@ export default class DealFlowPlugin extends Plugin {
         const preselect = deals.find(d => d.path === activePath)?.id ?? null;
         const current = (id: string): string | null => {
           const d = deals.find(x => x.id === id);
-          return d ? getDefaultFolder(files.get(d.path) ?? '') : null;
+          return d ? registeredFolderText(files.get(d.path) ?? '') : null;
         };
-        // 打开;不能打开(没登记、被移走、不是目录、路径非法)时转到「登记材料夹」重新选择,登记成功后再打开一次
-        const open = async (dealId: string): Promise<void | (() => void)> => {
-          const action = openOutcomeAction(await openDealFolder(this.app, dealId, this.folderPort, this.folderOpener));
+        // 打开;不能打开(没登记、被移走、不是目录、路径非法)时转到「登记材料夹」重新选择,登记成功后直接打开刚保存的路径。
+        // 传入弹窗展示的值:笔记期间被改过就不打开,弹窗显示新值请用户再确认(审计 r1 M3)
+        const open = async (dealId: string, shown: string | null): Promise<void | (() => void)> => {
+          const action = openOutcomeAction(await openDealFolder(this.app, dealId, this.folderPort, this.folderOpener, shown));
           if (action.kind === 'opened') { new Notice(action.notice); return; }
-          return () => new FolderModal(this.app, deals, dealId, current, async (id, path) => {
+          const latest = (id: string): string | null => (id === dealId ? action.shown : current(id));
+          return () => new FolderModal(this.app, deals, dealId, latest, async (id, path) => {
             const saved = await registerFolder(this.app, id, path, this.folderPort);
             new Notice(`已为「${dealLabels(deals)[id] ?? id}」登记材料夹:${saved}`);
             await reportErrors(async () => {
-              const again = openOutcomeAction(await openDealFolder(this.app, id, this.folderPort, this.folderOpener));
+              const again = openOutcomeAction(await openFolderPath(saved, this.folderPort, this.folderOpener));
               new Notice(again.kind === 'opened' ? again.notice : again.why, 10000);
             });
           }, engagements, action.why).open();

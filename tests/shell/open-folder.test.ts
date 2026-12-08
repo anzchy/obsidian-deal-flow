@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, statSync, readdirSync, rmSync, utimesSync, renameSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, statSync, readdirSync, rmSync, utimesSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeFakeApp } from '../fakes/fake-app';
 import { createDealAndOpen, ensureScaffold, registerFolder } from '../../src/shell/actions';
 import { systemFolderPort, type FolderPort } from '../../src/shell/folder-port';
 import { FolderError } from '../../src/core/folders';
-import { openDealFolder, openOutcomeAction, type FolderOpener } from '../../src/shell/open-folder';
+import { makeSystemFolderOpener, openDealFolder, openOutcomeAction, type FolderOpener } from '../../src/shell/open-folder';
 import { OpenFolderModal } from '../../src/shell/OpenFolderModal';
 import { FolderModal } from '../../src/shell/FolderModal';
 import type { FakeEl } from '../mocks/obsidian';
@@ -51,7 +51,7 @@ describe('openDealFolder (FOLD-02)', () => {
   it('says unregistered and does not call the opener when no folder is registered', async () => {
     const { fake, deal } = await seed();
     const { calls, opener } = recorder();
-    expect(await openDealFolder(fake.app as never, deal.id, okPort, opener)).toEqual({ status: 'unregistered' });
+    expect(await openDealFolder(fake.app as never, deal.id, okPort, opener)).toMatchObject({ status: 'unregistered', shown: null });
     expect(calls).toEqual([]);
   });
 
@@ -75,7 +75,7 @@ describe('openDealFolder (FOLD-02)', () => {
     const { fake, deal } = await seed('default_folder: /Users/x/材料/已移走');
     const { calls, opener } = recorder();
     const missing: FolderPort = { assertDirectory: p => { throw new FolderError(`路径不存在:${p}`); } };
-    expect(await openDealFolder(fake.app as never, deal.id, missing, opener)).toEqual({ status: 'unusable', path: '/Users/x/材料/已移走', message: '路径不存在:/Users/x/材料/已移走' });
+    expect(await openDealFolder(fake.app as never, deal.id, missing, opener)).toEqual({ status: 'unusable', path: '/Users/x/材料/已移走', shown: '/Users/x/材料/已移走', message: '路径不存在:/Users/x/材料/已移走' });
     expect(calls).toEqual([]);
   });
 
@@ -105,15 +105,15 @@ describe('openOutcomeAction', () => {
     expect(openOutcomeAction({ status: 'opened', path: '/a' })).toEqual({ kind: 'opened', notice: '已在 Finder 中打开:/a' });
   });
   it('asks to register when nothing is registered', () => {
-    const a = openOutcomeAction({ status: 'unregistered' });
+    const a = openOutcomeAction({ status: 'unregistered', shown: null });
     expect(a.kind).toBe('reselect');
     if (a.kind === 'reselect') expect(a.why).toContain('还没有登记');
   });
   it('offers to choose again when the path is unusable, keeping the reason', () => {
-    const a = openOutcomeAction({ status: 'unusable', path: '/x', message: '路径不存在:/x' });
+    const a = openOutcomeAction({ status: 'unusable', path: '/x', shown: '/x', message: '路径不存在:/x' });
     expect(a.kind).toBe('reselect');
     if (a.kind === 'reselect') { expect(a.why).toContain('路径不存在:/x'); expect(a.why).toContain('重新选择'); expect(a.why).not.toContain('。。'); }
-    const b = openOutcomeAction({ status: 'unusable', path: '/x', message: '没有权限访问这个路径:/x。请授权。' });
+    const b = openOutcomeAction({ status: 'unusable', path: '/x', shown: '/x', message: '没有权限访问这个路径:/x。请授权。' });
     if (b.kind === 'reselect') expect(b.why).not.toContain('。。');
   });
   it('throws a FolderError with openPath\'s text when Finder could not open it', () => {
@@ -240,38 +240,46 @@ describe('FolderModal shows why it was opened for re-selection (FOLD-03)', () =>
 });
 
 describe('command 在 Finder 中打开 (open-folder) end to end', () => {
-  const tick = () => new Promise(r => setTimeout(r, 0));
-  const boot = async (folderLine: string, portOk: (p: string) => boolean) => {
+  const tick = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setTimeout(r, 0)); };
+  /** 两个项目:甲、乙;当前打开的是乙(audit r1 M4:必须显式设置 state.active,否则预选逻辑测不到)。 */
+  const boot = async (lines: { 甲?: string; 乙?: string }, portOk: (p: string) => boolean = () => true) => {
     const { default: DealFlowPlugin } = await import('../../src/main');
     const { Modal, Notice } = await import('../mocks/obsidian');
     Notice.reset();
-    const { fake, deal } = await seed(folderLine);
+    const fake = makeFakeApp();
+    await ensureScaffold(fake.app as never);
+    const jia = await createDealAndOpen(fake.app as never, { name: '示例项目甲' }, () => 'a1b2c3d4');
+    const yi = await createDealAndOpen(fake.app as never, { name: '示例项目乙' }, () => 'b2c3d4e5');
+    const put = (path: string, line?: string) => { if (line) fake.store.set(path, fake.store.get(path)!.replace(/^---\n/, `---\n${line}\n`)); };
+    put(jia.path, lines.甲); put(yi.path, lines.乙);
+    fake.state.active = yi.path;
     const plugin = new DealFlowPlugin(fake.app as never, {} as never);
     const opened: string[] = [];
     plugin.folderOpener = async p => { opened.push(p); return ''; };
     plugin.folderPort = { assertDirectory: p => { if (!portOk(p)) throw new FolderError(`路径不存在:${p}`); } };
     await plugin.onload();
     const cmd = (plugin as unknown as { commands: Array<{ id: string; callback: () => Promise<void> }> }).commands.find(c => c.id === 'open-folder')!;
-    const lastModal = () => Modal.instances.at(-1) as unknown as { contentEl: FakeEl; opened: boolean };
-    return { fake, deal, plugin, opened, cmd, lastModal, notices: () => Notice.messages.join('\n') };
+    const lastModal = () => Modal.instances.at(-1) as unknown as { contentEl: FakeEl; opened: boolean; close(): void };
+    const click = (m: { contentEl: FakeEl }, cls = 'submit') => m.contentEl.find('button', cls)!.fire('click');
+    return { fake, jia, yi, plugin, opened, cmd, lastModal, click, notices: () => Notice.messages.join('\n') };
   };
 
-  it('preselects the open project page and opens its folder directly', async () => {
-    const { deal, opened, cmd, lastModal, notices } = await boot('default_folder: /Users/x/材料/示例项目甲', () => true);
+  it('preselects the open project page (乙, not the first project) and opens its folder', async () => {
+    const { yi, opened, cmd, lastModal, click, notices } = await boot({ 甲: 'default_folder: /Users/x/材料/甲', 乙: 'default_folder: /Users/x/材料/乙' });
     await cmd.callback();
     const picker = lastModal();
     expect(picker).toBeInstanceOf(OpenFolderModal);
-    expect(picker.contentEl.find('select')!.value).toBe(deal.id);
-    picker.contentEl.find('button', 'submit')!.fire('click'); await tick();
-    expect(opened).toEqual(['/Users/x/材料/示例项目甲']);
-    expect(notices()).toContain('已在 Finder 中打开:/Users/x/材料/示例项目甲');
+    expect(picker.contentEl.find('select')!.value).toBe(yi.id);
+    click(picker); await tick();
+    expect(opened).toEqual(['/Users/x/材料/乙']);
+    expect(notices()).toContain('已在 Finder 中打开:/Users/x/材料/乙');
   });
 
   it('when the folder was moved away: explains, lets the user choose again, records it and opens the new one', async () => {
-    const { fake, deal, opened, cmd, lastModal } = await boot('default_folder: /Users/x/材料/已移走', p => p !== '/Users/x/材料/已移走');
+    const { fake, yi, opened, cmd, lastModal, click } = await boot({ 乙: 'default_folder: /Users/x/材料/已移走' }, p => p !== '/Users/x/材料/已移走');
     await cmd.callback();
     const picker = lastModal();
-    picker.contentEl.find('button', 'submit')!.fire('click'); await tick();
+    click(picker); await tick();
     expect(picker.opened).toBe(false);
     const again = lastModal();
     expect(again).toBeInstanceOf(FolderModal);
@@ -279,21 +287,214 @@ describe('command 在 Finder 中打开 (open-folder) end to end', () => {
     expect(again.contentEl.find('div', 'deal-flow-error')!.text).toContain('路径不存在:/Users/x/材料/已移走');
     expect(opened).toEqual([]);
     again.contentEl.find('input')!.value = '/Users/x/材料/新位置';
-    again.contentEl.find('button', 'submit')!.fire('click'); await tick(); await tick();
-    expect(fake.store.get(deal.path)).toContain('default_folder: /Users/x/材料/新位置');
+    click(again); await tick();
+    expect(fake.store.get(yi.path)).toContain('default_folder: /Users/x/材料/新位置');
     expect(opened).toEqual(['/Users/x/材料/新位置']);
   });
 
-  it('when Finder returns an error string the picker stays open with that text and nothing is written', async () => {
-    const { fake, plugin, cmd, lastModal, notices } = await boot('default_folder: /Users/x/材料/示例项目甲', () => true);
-    plugin.folderOpener = async () => 'Failed to open path';
-    const before = snapshotStore(fake.store);
+  it('H1: `default_folder : /missing` is replaced on that line only, and the opener gets the newly saved path', async () => {
+    const { fake, yi, opened, cmd, lastModal, click } = await boot({ 乙: 'default_folder : /missing' }, p => p !== '/missing');
+    const before = fake.store.get(yi.path)!;
+    await cmd.callback();
+    click(lastModal()); await tick();
+    const reg = lastModal();
+    reg.contentEl.find('input')!.value = '/Users/x/材料/新位置';
+    click(reg); await tick();
+    const after = fake.store.get(yi.path)!;
+    const a = before.split('\n'), b = after.split('\n');
+    expect(b).toHaveLength(a.length);
+    const changed = a.map((l, i) => (l === b[i] ? null : i)).filter(i => i !== null);
+    expect(changed).toEqual([1]);
+    expect(b[1]).toBe('default_folder: /Users/x/材料/新位置');
+    expect(opened).toEqual(['/Users/x/材料/新位置']);
+  });
+
+  it('M3: after re-registering, opens exactly the path just saved, even if the note is changed again right after', async () => {
+    const { fake, yi, opened, cmd, lastModal, click } = await boot({ 乙: 'default_folder: /Users/x/已移走' }, p => p !== '/Users/x/已移走');
+    // 登记写入的那一刻,别处(同步)又把这一行改成了别的值
+    fake.app.vault.on('modify', (f: { path: string }) => {
+      const c = fake.store.get(f.path)!;
+      if (f.path === yi.path && c.includes('/Users/x/新位置')) fake.store.set(f.path, c.replace('/Users/x/新位置', '/Users/x/别处'));
+    });
+    await cmd.callback();
+    click(lastModal()); await tick();
+    const reg = lastModal();
+    reg.contentEl.find('input')!.value = '/Users/x/新位置';
+    click(reg); await tick();
+    expect(opened).toEqual(['/Users/x/新位置']);
+  });
+
+  it('H1: duplicate default_folder keys: registering is refused with the lines, the note is byte-identical, nothing is opened', async () => {
+    const { fake, yi, opened, cmd, lastModal, click, notices } = await boot({ 乙: 'default_folder: /old-a\ndefault_folder: /old-b' });
+    const before = fake.store.get(yi.path)!;
+    await cmd.callback();
+    click(lastModal()); await tick();
+    const reg = lastModal();
+    expect(reg).toBeInstanceOf(FolderModal);
+    expect(reg.contentEl.find('div', 'deal-flow-error')!.text).toContain('重复');
+    reg.contentEl.find('input')!.value = '/Users/x/材料/新位置';
+    click(reg); await tick();
+    expect(reg.opened).toBe(true);
+    expect(reg.contentEl.find('div', 'deal-flow-error')!.text).toMatch(/第 2、3 行/);
+    expect(fake.store.get(yi.path)).toBe(before);
+    expect(opened).toEqual([]);
+    expect(notices()).not.toContain('已登记');
+  });
+
+  it('M3: the note changed while the picker was open: shows the new value and asks to confirm before opening', async () => {
+    const { fake, yi, opened, cmd, lastModal, click } = await boot({ 乙: 'default_folder: /before' });
     await cmd.callback();
     const picker = lastModal();
-    picker.contentEl.find('button', 'submit')!.fire('click'); await tick();
+    expect(picker.contentEl.find('div', 'deal-flow-hint')!.text).toContain('/before');
+    fake.store.set(yi.path, fake.store.get(yi.path)!.replace('/before', '/after'));
+    click(picker); await tick();
+    expect(opened).toEqual([]);
+    expect(picker.opened).toBe(true);
+    expect(picker.contentEl.find('div', 'deal-flow-hint')!.text).toContain('/after');
+    expect(picker.contentEl.find('div', 'deal-flow-error')!.text).toContain('/after');
+    click(picker); await tick();
+    expect(opened).toEqual(['/after']);
+  });
+
+  it('M7: a list value is shown as "not a single path" in both dialogs, never as "not registered"', async () => {
+    const { cmd, lastModal, click } = await boot({ 乙: 'default_folder: [/a, /b]' });
+    await cmd.callback();
+    const picker = lastModal();
+    expect(picker.contentEl.find('div', 'deal-flow-hint')!.text).toContain('不是单个路径');
+    click(picker); await tick();
+    const reg = lastModal();
+    expect(reg.contentEl.find('div', 'deal-flow-hint')!.text).toContain('不是单个路径');
+    expect(reg.contentEl.find('div', 'deal-flow-hint')!.text).not.toContain('还没有登记');
+  });
+
+  it('Low: cancelling the re-select dialog leaves the note byte-identical and never calls the opener', async () => {
+    const { fake, yi, opened, cmd, lastModal, click } = await boot({ 乙: 'default_folder: /Users/x/已移走' }, () => false);
+    const before = new Map(fake.store);
+    await cmd.callback();
+    click(lastModal()); await tick();
+    const reg = lastModal();
+    click(reg, 'cancel'); await tick();
+    expect(reg.opened).toBe(false);
+    expect(fake.store.get(yi.path)).toBe(before.get(yi.path));
+    expect(fake.store).toEqual(before);
+    expect(opened).toEqual([]);
+  });
+
+  it('Low: if opening right after re-registering fails, the dialog still closes and a notice says why', async () => {
+    let gone = false;
+    const { plugin, opened, cmd, lastModal, click, notices } = await boot({ 乙: 'default_folder: /Users/x/已移走' }, p => p !== '/Users/x/已移走' && !gone);
+    plugin.folderOpener = async p => { opened.push(p); return 'Failed to open path'; };
+    await cmd.callback();
+    click(lastModal()); await tick();
+    const reg = lastModal();
+    reg.contentEl.find('input')!.value = '/Users/x/新位置';
+    click(reg); await tick();
+    expect(reg.opened).toBe(false);
+    expect(opened).toEqual(['/Users/x/新位置']);
+    expect(notices()).toContain('已为「示例项目乙」登记材料夹');
+    expect(notices()).toContain('Failed to open path');
+    // 刚登记完、自动打开之前目录又被移走:不调用打开器,通知说明
+    const r2 = await boot({ 乙: 'default_folder: /Users/x/已移走' }, p => p !== '/Users/x/已移走' && !gone);
+    r2.plugin.folderPort = { assertDirectory: p => { if (p === '/Users/x/已移走' || gone) throw new FolderError(`路径不存在:${p}`); gone = true; } };
+    await r2.cmd.callback();
+    r2.click(r2.lastModal()); await tick();
+    const reg2 = r2.lastModal();
+    reg2.contentEl.find('input')!.value = '/Users/x/又移走';
+    r2.click(reg2); await tick();
+    expect(reg2.opened).toBe(false);
+    expect(r2.opened).toEqual([]);
+    expect(r2.notices()).toContain('路径不存在:/Users/x/又移走');
+  });
+
+  it('when Finder returns an error string the picker stays open with that text and nothing is written', async () => {
+    const { fake, plugin, cmd, lastModal, click, notices } = await boot({ 乙: 'default_folder: /Users/x/材料/乙' });
+    plugin.folderOpener = async () => 'Failed to open path';
+    const before = new Map(fake.store);
+    await cmd.callback();
+    const picker = lastModal();
+    click(picker); await tick();
     expect(picker.opened).toBe(true);
     expect(picker.contentEl.find('div', 'deal-flow-error')!.text).toContain('Failed to open path');
     expect(notices()).not.toContain('已在 Finder 中打开');
     expect(fake.store).toEqual(before);
+  });
+});
+
+describe('OpenFolderModal closed while opening (audit r1 M5)', () => {
+  it('does not close again or run the follow-up after the user dismissed it', async () => {
+    let resolve!: (v: (() => void) | void) => void;
+    let followed = 0;
+    const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }];
+    const m = new OpenFolderModal({} as never, deals, 'd-1', () => '/a', () => new Promise(r => { resolve = r; }));
+    m.open();
+    let closes = 0;
+    const orig = m.onClose.bind(m); m.onClose = () => { closes++; orig(); };
+    (m as unknown as { contentEl: FakeEl }).contentEl.find('button', 'submit')!.fire('click');
+    m.close();
+    resolve(() => { followed++; });
+    await new Promise(r => setTimeout(r, 0));
+    expect(followed).toBe(0);
+    expect(closes).toBe(1);
+  });
+});
+
+describe('FolderModal clears the previous error when switching project (audit r1 M6)', () => {
+  it('shows the initial reason, and switching to another project clears it', () => {
+    const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }, { id: 'd-2', name: '示例项目乙', aliases: [], path: '项目/乙.md' }];
+    const m = new FolderModal({} as never, deals, 'd-1', () => null, async () => undefined, [], '路径不存在:/Users/x/已移走');
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    expect(el.find('div', 'deal-flow-error')!.text).toContain('路径不存在');
+    const sel = el.find('select')!; sel.value = 'd-2'; sel.fire('change');
+    expect(el.find('div', 'deal-flow-error')!.text).toBe('');
+  });
+});
+
+describe('FolderModal asks to confirm a pasted path with trailing whitespace (audit r1 M1)', () => {
+  it('first click explains the exact path, second click registers it unchanged', async () => {
+    const out: string[] = [];
+    const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }];
+    const m = new FolderModal({} as never, deals, 'd-1', () => null, async (_d, p) => { out.push(p); });
+    m.open();
+    const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    el.find('input')!.value = '/Materials/Project ';
+    el.find('button', 'submit')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    expect(out).toEqual([]);
+    expect(el.find('div', 'deal-flow-error')!.text).toContain('「/Materials/Project 」');
+    el.find('button', 'submit')!.fire('click'); await new Promise(r => setTimeout(r, 0));
+    expect(out).toEqual(['/Materials/Project ']);
+  });
+});
+
+describe('systemFolderOpener calls shell.openPath and fails readably (audit r1 M8)', () => {
+  it('calls openPath (not showItemInFolder) with the path and returns its result', async () => {
+    const calls: string[] = [];
+    const shell = { openPath: async (p: string) => { calls.push(`openPath:${p}`); return ''; }, showItemInFolder: (p: string) => { calls.push(`show:${p}`); } };
+    expect(await makeSystemFolderOpener(() => ({ shell }))('/Users/x/甲')).toBe('');
+    expect(calls).toEqual(['openPath:/Users/x/甲']);
+  });
+  it('rejects with a readable Chinese message when electron or openPath is missing', async () => {
+    for (const load of [() => ({}), () => ({ shell: {} }), () => undefined, () => { throw new Error('Cannot find module'); }]) {
+      await expect(makeSystemFolderOpener(load)('/a')).rejects.toThrow('无法调用系统的「打开文件夹」');
+    }
+  });
+});
+
+describe('symlinks on the real filesystem (Low)', () => {
+  let root: string;
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'deal-flow-link-')); });
+  afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+  it('refuses a symlink to a plain file and a dangling symlink', async () => {
+    const file = join(root, 'a.pdf'); writeFileSync(file, 'x');
+    symlinkSync(file, join(root, 'to-file'));
+    symlinkSync(join(root, 'nope'), join(root, 'dangling'));
+    for (const [name, reason] of [['to-file', '不是一个文件夹'], ['dangling', '路径不存在']] as const) {
+      const { fake, deal } = await seed(`default_folder: ${join(root, name)}`);
+      const { calls, opener } = recorder('');
+      const r = await openDealFolder(fake.app as never, deal.id, systemFolderPort, opener);
+      expect(r.status).toBe('unusable');
+      if (r.status === 'unusable') expect(r.message).toContain(reason);
+      expect(calls).toEqual([]);
+    }
   });
 });

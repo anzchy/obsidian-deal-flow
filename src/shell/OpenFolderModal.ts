@@ -1,5 +1,6 @@
 import { Modal, Notice, type App } from 'obsidian';
 import { dealSuggestionLabels, type Deal } from '../core/deals';
+import { FolderChangedError } from './open-folder';
 import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, fieldHint, makeBusy, styleModal } from './dialog';
 
 /**
@@ -15,7 +16,8 @@ export class OpenFolderModal extends Modal {
     private readonly deals: readonly Deal[],
     private readonly defaultDealId: string | null,
     private readonly currentPath: (dealId: string) => string | null,
-    private readonly onSubmit: (dealId: string) => Promise<void | (() => void)>,
+    /** `shown`:提示行里展示给用户的「已登记」值;外壳据此核对笔记期间有没有被改过。 */
+    private readonly onSubmit: (dealId: string, shown: string | null) => Promise<void | (() => void)>,
     private readonly engagements: ReadonlyArray<{ dealId: string; started: string }> = [],
   ) { super(app); styleModal(this); }
 
@@ -37,8 +39,11 @@ export class OpenFolderModal extends Modal {
     dealSelect.value = this.defaultDealId && this.deals.some(d => d.id === this.defaultDealId) ? this.defaultDealId : this.deals[0]!.id;
     const hint = fieldHint(field, '', 'deal-flow-hint');
     const error = body.createDiv({ cls: 'df-msg df-error deal-flow-error', attr: ALERT_ATTR });
+    // 打开时发现笔记被改过:记住最新值,提示行改显示它(审计 r1 M3)
+    const latest = new Map<string, string | null>();
+    const shownOf = (id: string): string | null => (latest.has(id) ? latest.get(id)! : this.currentPath(id));
     const refresh = (): void => {
-      const cur = this.currentPath(dealSelect.value);
+      const cur = shownOf(dealSelect.value);
       hint.setText(cur ? `材料夹:${cur}(只打开,不会改动里面的任何东西)` : '这个项目还没有登记材料夹;点「打开」会先请你登记。');
       error.setText('');
     };
@@ -50,13 +55,17 @@ export class OpenFolderModal extends Modal {
     button.addEventListener('click', () => {
       if (busy) return;
       busy = true; setBusy(true); error.setText('');
-      void this.onSubmit(dealSelect.value).then(
-        next => { busy = false; this.close(); if (typeof next === 'function') next(); },
+      const id = dealSelect.value;
+      void this.onSubmit(id, shownOf(id)).then(
+        // 用户在等待期间已经关掉了弹窗:不再关闭、也不再弹出后续的登记弹窗(审计 r1 M5)
+        next => { busy = false; if (this.closed) return; this.close(); if (typeof next === 'function') next(); },
         (e: unknown) => {
           busy = false;
           const msg = e instanceof Error ? e.message : String(e);
           if (this.closed) { new Notice(msg, 10000); return; }
-          setBusy(false); error.setText(msg);
+          setBusy(false);
+          if (e instanceof FolderChangedError) { latest.set(id, e.shown); refresh(); }
+          error.setText(msg);
         },
       );
     });

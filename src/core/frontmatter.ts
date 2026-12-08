@@ -240,3 +240,45 @@ export function frontmatterKeyState(content: string, key: string): 'absent' | 'o
   }
   return 'ok';
 }
+
+/** 顶层键 `key` 出现在笔记的哪几行(从 1 起算的文件行号,含 `key : 值` 这种冒号前带空格的写法);没有闭合的 frontmatter 时为空。 */
+export function frontmatterKeyLines(content: string, key: string): number[] {
+  const f = locate(content.replace(/\r\n/g, '\n'));
+  if (!f) return [];
+  const out: number[] = [];
+  (f.block === '' ? [] : f.block.split('\n')).forEach((line, i) => {
+    const m = /^("[^"]*"|'[^']*'|[^\s:#-][^:]*):(?:\s+(.*)|\s*)$/.exec(line);
+    if (m !== null && unquoteKey((m[1] ?? '').trim()) === key) out.push(i + 2); // 第 1 行是开头的 ---
+  });
+  return out;
+}
+
+/**
+ * 只换掉 `key : 值`(冒号前带空格,合法 YAML)这一行。frontmatterKeyState 对这种写法判 'unsafe'(setFrontmatterKey 定位不到它),
+ * 这里在**恰有一行**、值不为空且只占这一行(其后到下一个顶格键之间只有空行或注释)时安全替换;其余情况返回 null,由调用方拒绝。
+ */
+export function replaceSpacedKeyLine(content: string, key: string, value: Value): string | null {
+  const crlf = content.includes('\r\n');
+  if (crlf && /(^|[^\r])\n/.test(content)) return null;
+  const text = crlf ? content.replace(/\r\n/g, '\n') : content;
+  const f = locate(text);
+  if (!f) return null;
+  const hits = frontmatterKeyLines(text, key);
+  if (hits.length !== 1) return null;
+  const lines = f.block.split('\n');
+  const at = hits[0]! - 2;
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`^(?:${esc}|"${esc}"|'${esc}')[ \\t]+:(?:\\s+(.*)|\\s*)$`).exec(lines[at]!);
+  if (!m) return null;
+  const val = stripComment((m[1] ?? '').trim());
+  if (val === '' || /^[|>]/.test(val)) return null;
+  for (let j = at + 1; j < lines.length; j++) {
+    const l = lines[j]!;
+    if (l.trim() === '' || /^\s*#/.test(l)) continue;
+    if (/^\s/.test(l) || /^-(\s|$)/.test(l)) return null;
+    break;
+  }
+  lines[at] = fmtLine(key, value);
+  const out = `${f.bom}${f.openLine}${lines.join('\n')}\n${f.closeLine}${f.rest}`;
+  return crlf ? out.replace(/\n/g, '\r\n') : out;
+}
