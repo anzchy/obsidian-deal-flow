@@ -35,7 +35,7 @@ function splitInline(inner: string): string[] {
     else if (ch === ',') { out.push(cur); cur = ''; }
     else cur += ch;
   }
-  if (cur.trim() !== '' || out.length > 0) out.push(cur);
+  if (cur.trim() !== '') out.push(cur); // 只丢掉末尾逗号后面的空项;显式的 null、"" 原样保留(单行与多行一致,审计 r2 H2)
   return out;
 }
 
@@ -60,50 +60,145 @@ function locate(text: string): Fences | null {
   return { bom, openLine: open[0], block, closeLine: m[2]!, rest: after.slice(start + m[2]!.length) };
 }
 
-/** 流式写法([…]、{…})在引号之外还差几个闭合符;负数表示闭合符多了。 */
-function flowDepth(s: string): number {
-  let d = 0;
-  let q: string | null = null;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]!;
-    if (q) {
-      if (c === '\\' && q === '"') i++;
-      else if (c === "'" && q === "'" && s[i + 1] === "'") i++;
-      else if (c === q) q = null;
-    } else if (c === '"' || c === "'") q = c;
-    else if (c === '[' || c === '{') d++;
-    else if (c === ']' || c === '}') d--;
-  }
-  return d;
-}
+// ───── 词法:引号、注释、流式括号(解析、写入、检查共用一份,审计 r2 总原则) ─────
+
+/** 扫描状态:还差几个流式闭合符、是否在引号里。 */
+interface ScanState { depth: number; quote: string | null }
 
 /**
- * 从第 i 行起的多行流式写法(如 `tags: [` 换行 `  deal` 换行 `]`)到哪一行闭合:返回闭合所在行;到属性区末尾都没闭合返回 -1。
- * 中间可以有空行,闭合符可以顶格独占一行(YAML 允许,审计 r1 G3)。
+ * 扫描一行的值部分(可接着上一行的状态,用于多行流式写法):
+ * - 引号只在**词元起点**才算开始(行首、空白或 `[ { , :` 之后;`O'Reilly` 里的 `'` 不是,审计 r2 M1);
+ * - 双引号里的 `\` 转义、单引号里的 `''` 转义;
+ * - 引号之外、空白之后的 `#` 开始注释,本行到此为止。
+ * 返回去掉注释后的文字与扫描后的状态。
  */
-function flowEnd(lines: readonly string[], i: number, first: string): number {
-  let d = flowDepth(first);
-  for (let j = i + 1; j < lines.length; j++) {
-    d += flowDepth(stripComment(lines[j] ?? ''));
-    if (d <= 0) return j;
+function scanLine(s: string, st: ScanState = { depth: 0, quote: null }): { text: string; state: ScanState } {
+  let { depth, quote } = st;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (quote) {
+      if (c === '\\' && quote === '"') i++;
+      else if (c === "'" && quote === "'" && s[i + 1] === "'") i++;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    const atStart = i === 0 || /[\s[{,:]/.test(s[i - 1]!);
+    if ((c === '"' || c === "'") && atStart) quote = c;
+    else if (c === '#' && (i === 0 || /\s/.test(s[i - 1]!))) return { text: s.slice(0, i).trimEnd(), state: { depth, quote } };
+    else if (c === '[' || c === '{') depth++;
+    else if (c === ']' || c === '}') depth--;
   }
-  return -1;
+  return { text: s, state: { depth, quote } };
 }
 
 /** 去掉不在引号里的行尾 # 注释。 */
-function stripComment(s: string): string {
-  let q: string | null = null;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]!;
-    if (q) {
-      if (c === '\\' && q === '"') i++;
-      else if (c === "'" && q === "'" && s[i + 1] === "'") i++; // 单引号里的 '' 是转义,不是结束(审计 r1 G3)
-      else if (c === q) q = null;
-    }
-    else if ((c === '"' || c === "'") && (i === 0 || /[\s\[{,:]/.test(s[i - 1]!))) q = c; // 行内映射 {"a #b": 1} 里的引号也算(G3)
-    else if (c === '#' && (i === 0 || /\s/.test(s[i - 1]!))) return s.slice(0, i).trimEnd();
+function stripComment(s: string): string { return scanLine(s).text; }
+
+/**
+ * 一行顶层属性的键与值(审计 r2 H3):键与值之间真正的分隔冒号是「冒号后接空白或行尾」的第一个冒号,引号里的不算;
+ * 所以 `week notes:v2: 示例` 的键是 `week notes:v2`,`url:abc` 不是一行属性。
+ * 缩进行、注释、列表项、流式开头的行返回 null。rawKey 是冒号前的原文(用来发现 `key : 值` 这种冒号前有空格的写法)。
+ */
+function splitKey(line: string): { key: string; rawKey: string; rest: string } | null {
+  if (line === '' || /^[\s#]/.test(line) || /^-(\s|$)/.test(line) || /^[[{?&*!|>%@`]/.test(line)) return null;
+  if (line[0] === '"' || line[0] === "'") {
+    const q = line[0];
+    const m = (q === '"' ? /^"((?:[^"\\]|\\.)*)"/ : /^'((?:[^']|'')*)'/).exec(line);
+    if (!m) return null;
+    const after = line.slice(m[0].length);
+    const sep = /^[ \t]*:(?=\s|$)/.exec(after);
+    if (!sep) return null;
+    return { key: q === "'" ? m[1]!.replace(/''/g, "'") : m[1]!, rawKey: m[0] + after.slice(0, sep[0].length - 1), rest: after.slice(sep[0].length) };
   }
-  return s;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '#' && i > 0 && /\s/.test(line[i - 1]!)) return null; // 分隔冒号之前就开始了注释
+    if (line[i] === ':' && (i + 1 === line.length || /\s/.test(line[i + 1]!))) {
+      const rawKey = line.slice(0, i);
+      return { key: rawKey.trim(), rawKey, rest: line.slice(i + 1) };
+    }
+  }
+  return null;
+}
+
+/** 值的样子 */
+type SpanKind = 'block' | 'flow' | 'empty' | 'quoted' | 'scalar';
+/**
+ * 一个顶层属性的值占哪几行,以及替换器能不能安全地整体替换它(审计 r2 H1:解析、写入、检查共用这一份判断)。
+ * end:值的最后一行(含);safe=false 时 why 说明原因,写入方必须在写之前拒绝、笔记不动。
+ * 拿不准的写法一律算不安全:多行的 [ … ]、多行的引号文字、空值底下有嵌套映射、标量下面跟着缩进续行或列表项、冒号前有空格。
+ */
+interface Span { kind: SpanKind; end: number; safe: boolean; why?: string; /** 值部分去掉注释后的文字(首行) */ value: string; /** 流式写法没闭合:缺 ]、缺 }、双引号或单引号没配对 */ open?: 'bracket' | 'brace' | 'dq' | 'sq' }
+function valueSpan(lines: readonly string[], idx: number): Span {
+  const sk = splitKey(lines[idx] ?? '')!;
+  const first = scanLine(sk.rest.trim());
+  const value = first.text.trim();
+  const spaceBeforeColon = sk.rawKey !== sk.rawKey.trimEnd();
+  const unsafe = (s: Span, why: string): Span => ({ ...s, safe: false, why: s.why ?? why });
+  const tail = (s: Span): Span => (spaceBeforeColon ? unsafe(s, '冒号前有空格') : s);
+  // 块文字(| 或 >):缩进行与空行都属于它,到下一个顶格的非空行为止;末尾的空行不算
+  if (/^[|>][-+0-9]*$/.test(value)) {
+    let end = idx;
+    for (let j = idx + 1; j < lines.length; j++) { const l = lines[j]!; if (l.trim() === '') continue; if (!/^\s/.test(l)) break; end = j; }
+    return tail({ kind: 'block', end, safe: true, value });
+  }
+  // 流式写法:按词元扫描到闭合为止(可跨行,中间可以有空行与注释,闭合符可以顶格)。
+  // 拿不准就当没闭合(审计 r2 总原则):行尾还在引号里、或还没闭合就遇到下一个顶格的属性。
+  if (value.startsWith('[') || value.startsWith('{')) {
+    const closer = value.startsWith('[') ? 'bracket' : 'brace';
+    const openAs = (st: ScanState): Span => {
+      const open = st.quote === '"' ? 'dq' : st.quote === "'" ? 'sq' : closer;
+      return unsafe({ kind: 'flow', end: idx, safe: true, value, open }, open === closer ? (closer === 'bracket' ? '列表没有闭合' : '没有闭合') : '引号没有配对');
+    };
+    let st = first.state;
+    if (st.quote !== null) return openAs(st);
+    if (st.depth <= 0) {
+      const next = lines.slice(idx + 1).findIndex(l => l.trim() !== '');
+      if (next !== -1 && /^\s+\S/.test(lines[idx + 1 + next]!)) return unsafe({ kind: 'flow', end: idx, safe: true, value }, '下面跟着缩进的续行');
+      return tail({ kind: 'flow', end: idx, safe: true, value });
+    }
+    for (let j = idx + 1; j < lines.length; j++) {
+      const l = lines[j]!;
+      if (/^\S/.test(l) && splitKey(l) !== null) break;
+      st = scanLine(l, st).state;
+      if (st.quote !== null) return openAs(st);
+      if (st.depth <= 0) return unsafe({ kind: 'flow', end: j, safe: true, value }, '写成了多行的 [ … ]');
+    }
+    return openAs(st);
+  }
+  // 空值(含键后注释,如 `aliases: # 旧称`):底下的块列表、空行、注释;有嵌套映射或其他缩进内容就不安全
+  if (value === '') {
+    let end = idx;
+    let nested = false;
+    for (let j = idx + 1; j < lines.length; j++) {
+      const l = lines[j]!;
+      if (l.trim() === '' || /^\s*#/.test(l)) continue;
+      if (/^\s*-(\s|$)/.test(l)) { end = j; continue; }
+      if (/^\s/.test(l)) { nested = true; end = j; continue; }
+      break;
+    }
+    const s: Span = { kind: 'empty', end, safe: true, value };
+    return nested ? unsafe(s, '底下有嵌套的内容') : tail(s);
+  }
+  // 标量:后面跟着缩进续行(多行文字)或顶格列表项,都算这个值的一部分,但不安全
+  let end = idx;
+  for (let j = idx + 1; j < lines.length; j++) {
+    const l = lines[j]!;
+    if (l.trim() === '' || /^\s*#/.test(l)) continue;
+    if (/^\s/.test(l) || /^-(\s|$)/.test(l)) { end = j; continue; }
+    break;
+  }
+  const quotedOpen = (value.startsWith('"') || value.startsWith("'")) && first.state.quote !== null;
+  const s: Span = { kind: quotedOpen ? 'quoted' : 'scalar', end, safe: true, value };
+  if (end > idx) return unsafe(s, quotedOpen ? '写成了多行的引号文字' : '下面跟着续行或列表项');
+  return tail(s);
+}
+
+/** 多行流式写法拼成一行(每行去掉注释,用空格连接),与单行写法走同一条解析路径(审计 r2 H2)。 */
+function joinFlow(lines: readonly string[], idx: number, end: number, value: string): string {
+  let st = scanLine(value).state;
+  const parts = [value];
+  for (let j = idx + 1; j <= end; j++) { const r = scanLine(lines[j]!, st); st = r.state; parts.push(r.text.trim()); }
+  return parts.filter(p => p !== '').join(' ');
 }
 
 export function parseFrontmatter(text: string): { data: Frontmatter; body: string } {
@@ -114,33 +209,20 @@ export function parseFrontmatter(text: string): { data: Frontmatter; body: strin
   const data: Frontmatter = {};
   const lines = f.block.split('\n');
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? '';
-    const m = /^("[^"]*"|'[^']*'|[^\s:#-][^:]*):(?:\s+(.*)|\s*)$/.exec(line);
-    if (!m) continue;
-    const key = unquoteKey((m[1] ?? '').trim());
-    const rest = stripComment((m[2] ?? '').trim());
-    if (rest.startsWith('[') && rest.endsWith(']')) {
-      data[key] = splitInline(rest.slice(1, -1)).map(parseScalar);
-    } else if (rest.startsWith('[') && flowDepth(rest) > 0 && flowEnd(lines, i, rest) !== -1) {
-      // 多行的流式列表:拼成一行再解析(审计 r1 G3)
-      const end = flowEnd(lines, i, rest);
-      const joined = [rest, ...lines.slice(i + 1, end + 1).map(l => stripComment(l.trim()))].join(' ').trim();
-      data[key] = joined.endsWith(']') ? splitInline(joined.slice(1, -1)).map(parseScalar).filter(x => x !== null) : parseScalar(joined);
-      i = end;
-    } else if (rest === '') {
-      const items: Scalar[] = [];
-      let j = i + 1;
-      let last = i;
-      while (j < lines.length) {
-        const l = lines[j] ?? '';
-        if (/^\s*-(\s|$)/.test(l)) { items.push(parseScalar(stripComment(l.replace(/^\s*-\s*/, '')))); last = j; j++; }
-        else if (l.trim() === '' || /^\s*#/.test(l)) j++; // 块列表里允许空行和注释行
-        else break;
-      }
-      if (items.length > 0) { data[key] = items; i = last; } else data[key] = null;
+    const sk = splitKey(lines[i] ?? '');
+    if (!sk) continue;
+    const span = valueSpan(lines, i);
+    const v = span.value;
+    if (span.kind === 'flow' && v.startsWith('[') && !span.open) {
+      const joined = span.end > i ? joinFlow(lines, i, span.end, v) : v;
+      data[sk.key] = joined.endsWith(']') ? splitInline(joined.slice(1, -1)).map(parseScalar) : parseScalar(joined);
+    } else if (span.kind === 'empty') {
+      const items = lines.slice(i + 1, span.end + 1).filter(l => /^\s*-(\s|$)/.test(l)).map(l => parseScalar(stripComment(l.replace(/^\s*-\s*/, ''))));
+      data[sk.key] = items.length > 0 ? items : null;
     } else {
-      data[key] = parseScalar(rest);
+      data[sk.key] = parseScalar(v);
     }
+    i = span.end;
   }
   return { data, body };
 }
@@ -174,10 +256,42 @@ export function serializeFrontmatter(data: Frontmatter): string {
   return ['---', ...Object.entries(data).map(([k, v]) => fmtLine(k, v)), '---', ''].join('\n');
 }
 
+/** 一个属性不能被安全改写:写入方在写之前抛出它,笔记不动(审计 r2 H1)。line 是整篇笔记里的行号。 */
+export class UnsafePropertyError extends Error {
+  constructor(readonly key: string, readonly line: number, readonly why: string) {
+    super(`第 ${line} 行的属性 ${key} ${why},插件没法安全地改写它;为避免改坏笔记,这次没有写入。请先把它改成一行的写法(如「${key}: [甲, 乙]」或块列表)再试。`);
+    this.name = 'UnsafePropertyError';
+  }
+}
+
+/** 顶层属性 key 出现在属性区的哪几行(块内下标,按真正的分隔冒号切出完整键名后精确比较)。 */
+function keyHits(lines: readonly string[], key: string): number[] {
+  const hits: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const sk = splitKey(lines[i]!);
+    if (sk === null) continue;
+    if (sk.key === key) hits.push(i);
+    i = valueSpan(lines, i).end; // 值的续行(多行列表、块文字)里的「键: 值」不算
+  }
+  return hits;
+}
+
+/** 安全检查与写入共用的判断:没有这个键、能安全替换哪几行、或为什么不能写。 */
+type KeyCheck = { state: 'absent' } | { state: 'ok'; idx: number; end: number } | { state: 'unsafe'; line: number; why: string };
+function checkKey(lines: readonly string[], key: string): KeyCheck {
+  const hits = keyHits(lines, key);
+  if (hits.length === 0) return { state: 'absent' };
+  if (hits.length > 1) return { state: 'unsafe', line: hits[1]! + 2, why: `重复了(第 ${hits.map(h => h + 2).join('、')} 行都有)` };
+  const span = valueSpan(lines, hits[0]!);
+  if (!span.safe) return { state: 'unsafe', line: hits[0]! + 2, why: span.why ?? '写法插件读不准' };
+  return { state: 'ok', idx: hits[0]!, end: span.end };
+}
+
 /**
  * 只替换(或追加)一个属性,frontmatter 里其余的字节原样保留(含注释、嵌套结构、BOM、围栏的写法)。
  * 用于修改用户可能手改过的笔记:绝不重新序列化整块 frontmatter。
  * 开头是 `---` 但没有闭合时抛错而不是改动正文;完全没有 frontmatter 时才新建一块。
+ * 这个键重复、或它的值占几行拿不准(多行的 [ … ]、没闭合、底下有嵌套…)时抛 UnsafePropertyError,不猜(审计 r2 H1)。
  */
 export function setFrontmatterKey(content: string, key: string, value: Value): string {
   const crlf = content.includes('\r\n');
@@ -193,27 +307,10 @@ export function setFrontmatterKey(content: string, key: string, value: Value): s
     out = `${text.startsWith(BOM) ? BOM : ''}---\n${line}\n---\n${body}`;
   } else {
     const lines = f.block === '' ? [] : f.block.split('\n');
-    const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`^(?:${esc}|"${esc}"|'${esc}'):(\\s|$)`);
-    const idx = lines.findIndex(l => re.test(l));
-    if (idx === -1) lines.push(line);
-    else {
-      // 续行:缩进行、列表项,以及夹在它们之间的空行(块列表/块标量里允许空行)。
-      // 块列表里的注释行(`# …`,顶格或缩进)不算值:夹在列表项之间时跟着被替换,但**列表末尾之后**的注释要留下,
-      // 且绝不能因为遇到顶格注释就停下(那会把后面的列表项残留成非法 YAML)。块标量(`|`、`>`)里的 `#` 是正文,不当注释。
-      const afterKey = (lines[idx] ?? '').replace(re, '').trim(); // 只看 key 冒号之后的部分,行尾注释里的 `: |` 不算
-      const blockScalar = /^[|>][-+0-9]*(?:\s+#.*)?$/.test(afterKey);
-      let j = idx + 1;
-      let last = idx;
-      while (j < lines.length) {
-        const l = lines[j] ?? '';
-        if (!blockScalar && /^\s*#/.test(l)) j++;
-        else if (/^(\s+\S|-(\s|$))/.test(l)) { last = j; j++; }
-        else if (l.trim() === '') j++;
-        else break;
-      }
-      lines.splice(idx, last - idx + 1, line);
-    }
+    const c = checkKey(lines, key);
+    if (c.state === 'unsafe') throw new UnsafePropertyError(key, c.line, c.why);
+    if (c.state === 'absent') lines.push(line);
+    else lines.splice(c.idx, c.end - c.idx + 1, line);
     out = `${f.bom}${f.openLine}${lines.length ? lines.join('\n') + '\n' : ''}${f.closeLine}${f.rest}`;
   }
   return crlf ? out.replace(/\n/g, '\r\n') : out;
@@ -241,11 +338,11 @@ export function setNoteBody(content: string, rawBody: string): string {
 }
 
 /**
- * 一个顶层属性在笔记里能不能被 setFrontmatterKey 安全地替换:
+ * 一个顶层属性在笔记里能不能被 setFrontmatterKey 安全地替换(与写入共用同一份判断,审计 r2 H1):
  * - 'absent':没有这个键(会追加在 frontmatter 末尾;没有 frontmatter 时新建一块);
- * - 'ok':恰有一行是这个键,且替换器能定位到它;
- * - 'unsafe':出现多次(重复键)、写法替换器定位不到(如 `key : 值`,冒号前有空格)、frontmatter 没闭合、混用两种换行——
- *   这时替换会追加出重复键或改坏正文,调用方必须拒绝写入并报告。
+ * - 'ok':恰有一处是这个键,且它的值占哪几行是确定的;
+ * - 'unsafe':重复键、冒号前有空格、值写成多行的 [ … ] 或没闭合、底下有嵌套或续行、frontmatter 没闭合、混用两种换行——
+ *   调用方必须拒绝写入并报告。
  */
 export function frontmatterKeyState(content: string, key: string): 'absent' | 'ok' | 'unsafe' {
   if (content.includes('\r\n') && /(^|[^\r])\n/.test(content)) return 'unsafe';
@@ -255,30 +352,7 @@ export function frontmatterKeyState(content: string, key: string): 'absent' | 'o
     const body = text.startsWith(BOM) ? text.slice(BOM.length) : text;
     return /^---[ \t]*(\n|$)/.test(body) ? 'unsafe' : 'absent';
   }
-  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const setterRe = new RegExp(`^(?:${esc}|"${esc}"|'${esc}'):(\\s|$)`);
-  const lines = f.block === '' ? [] : f.block.split('\n');
-  const hits: number[] = [];
-  lines.forEach((line, i) => {
-    const m = /^("[^"]*"|'[^']*'|[^\s:#-][^:]*):(?:\s+(.*)|\s*)$/.exec(line);
-    if (m !== null && unquoteKey((m[1] ?? '').trim()) === key) hits.push(i);
-  });
-  if (hits.length === 0) return 'absent';
-  if (hits.length > 1) return 'unsafe';
-  const at = hits[0]!;
-  if (!setterRe.test(lines[at]!)) return 'unsafe';
-  // 往后看到下一个顶格的键为止(审计 r2 H2):值底下有缩进的子行(嵌套映射)、缩进的续行(多行标量)——
-  // 只要不是块列表项、空行或注释,就说明这个键的值不止这一行,替换会把这些子行吞掉,不安全。
-  const value = lines[at]!.replace(setterRe, '').trim();
-  for (let j = at + 1; j < lines.length; j++) {
-    const l = lines[j]!;
-    if (l.trim() === '' || /^\s*#/.test(l)) continue;
-    if (/^-(\s|$)/.test(l)) { if (value === '') continue; return 'unsafe'; } // 顶格的块列表项只能接在空值后面
-    if (!/^\s/.test(l)) break; // 下一个顶格的键
-    if (value === '' && /^\s+-(\s|$)/.test(l)) continue; // 缩进的块列表项
-    return 'unsafe';
-  }
-  return 'ok';
+  return checkKey(f.block === '' ? [] : f.block.split('\n'), key).state;
 }
 
 // ───── 属性区写坏时的定位(DATA-04) ─────
@@ -286,21 +360,58 @@ export function frontmatterKeyState(content: string, key: string): 'absent' | 'o
 /** 属性区里的一处格式问题:line 是整篇笔记里的行号(从 1 起,与编辑器里看到的一致)。 */
 export interface FormatProblem { line: number; message: string }
 
-const KEY_LINE = /^("[^"]*"|'[^']*'|[^\s:#-][^:]*):(?:\s+(.*)|\s*)$/;
-const escRe = (k: string): string => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** 一个值的引号与括号是否配对(只看单行写法;多行的流式写法由调用方跳过)。不配对返回说明,配对返回 null。 */
-function unclosed(v: string): string | null {
-  if (v.startsWith('[') && !v.endsWith(']')) return '列表少了结尾的 ](应写成 [甲, 乙])';
-  if (v.startsWith('{') && !v.endsWith('}')) return '少了结尾的 }';
-  if (v.startsWith('"') && !/^"(?:[^"\\]|\\.)*"$/.test(v)) return '引号没有配对(双引号要成对出现)';
-  if (v.startsWith("'") && !/^'(?:[^']|'')*'$/.test(v)) return '引号没有配对(单引号要成对出现)';
-  return null;
+/** 这几行里是否有某个 keys 的顶层属性行(冒号后有没有空格都算;键名精确比较)——用来判断一块写坏的属性区是不是插件要读的。 */
+function mentionsKey(lines: readonly string[], keys: readonly string[]): boolean {
+  return lines.some(l => { const k = looseKey(l.trimStart()); return k !== null && keys.includes(k); });
 }
 
-/** 这几行里是否有某个 keys 的属性行(顶格或缩进,冒号后有没有空格都算)——用来判断一块写坏的属性区是不是插件要读的。 */
-function mentionsKey(lines: readonly string[], keys: readonly string[]): boolean {
-  return lines.some(l => keys.some(k => new RegExp(`^\\s*["']?${escRe(k)}["']?\\s*:`).test(l)));
+/** 一行「像属性」的键名:真正的分隔冒号切出的键;没有的话取第一个冒号前的部分(用于发现冒号后缺空格)。 */
+function looseKey(l: string): string | null {
+  const sk = splitKey(l);
+  if (sk) return sk.key;
+  const m = /^("[^"]*"|'[^']*'|[^\s:#"'-][^:]*):\S/.exec(l);
+  return m ? unquoteKey(m[1]!.trim()) : null;
+}
+
+/**
+ * 开头的 --- 被删掉时,笔记开头那一块「像属性区」的行(审计 r2 M2):从第一行到第一处单独一行的 ---(或 ----)为止,
+ * 其中每个非空行都得像 YAML(属性、缩进行、列表项、注释),且第一行就是一个属性(可以是用户自己的属性)。
+ * 返回这一块的行(不含结尾的分隔线)与它在全文里的起始下标;不像就返回 null。
+ */
+export function unfencedBlock(text: string): { lines: string[]; start: number } | null {
+  const norm = text.replace(/\r\n/g, '\n');
+  const all = (norm.startsWith(BOM) ? norm.slice(BOM.length) : norm).split('\n');
+  const first = all.findIndex(l => l.trim() !== '');
+  if (first === -1 || /^\s*-{2,}\s*$/.test(all[first]!) || splitKey(all[first]!) === null) return null;
+  const close = all.findIndex((l, i) => i > first && /^\s*-{2,}\s*$/.test(l));
+  if (close === -1) return null;
+  const block = all.slice(first, close);
+  const yamlish = (l: string): boolean => l.trim() === '' || /^\s/.test(l) || /^-(\s|$)/.test(l) || l.startsWith('#') || splitKey(l) !== null;
+  return block.every(yamlish) ? { lines: block, start: first } : null;
+}
+
+/**
+ * 属性区读不出来时(开头的 --- 写坏、上面多了空行、缺了开头的 ---、没有闭合),那一块「本来是属性区」的行按属性读出来的样子;
+ * 属性区正常或根本没有这样一块时返回 null。只用来判断一篇写坏的笔记**是不是**某类笔记(如项目笔记),不当作真正的属性值使用(审计 r2 M2)。
+ */
+export function brokenBlockData(text: string): Frontmatter | null {
+  const norm = text.replace(/\r\n/g, '\n');
+  if (locate(norm)) return null;
+  const all = (norm.startsWith(BOM) ? norm.slice(BOM.length) : norm).split('\n');
+  const fenceLike = /^\s*-{2,}\s*$/;
+  const first = all.findIndex(l => l.trim() !== '');
+  let block: string[] | null = null;
+  if (first !== -1 && fenceLike.test(all[first]!)) {
+    const close = all.findIndex((l, i) => i > first && fenceLike.test(l));
+    block = all.slice(first + 1, close === -1 ? undefined : close);
+  } else block = unfencedBlock(norm)?.lines ?? null;
+  return block === null ? null : parseFrontmatter(`---\n${block.join('\n')}\n---\n`).data;
+}
+
+/** 单行值的引号是否配对(按词元扫描);不配对返回说明。 */
+function quoteProblem(state: ScanState): string | null {
+  if (state.quote === null) return null;
+  return state.quote === '"' ? '引号没有配对(双引号要成对出现)' : '引号没有配对(单引号要成对出现)';
 }
 
 /**
@@ -308,10 +419,10 @@ function mentionsKey(lines: readonly string[], keys: readonly string[]): boolean
  * keys:插件要从这篇笔记读的属性(周报的 week/author/type,事件的 event_id/day…)。
  *
  * 只报两类(审计 r1 H1):
- * - 属性区整块读不出来,且里面有 keys 里的属性:开头 --- 没有闭合;开头 --- 上面多了空行(Obsidian 与插件都会把整块当成正文);
+ * - 属性区整块读不出来,且里面有 keys 里的属性:开头 --- 没有闭合;开头 --- 上面多了空行;缺了开头的 ---;
  * - keys 里的属性本身写坏了:冒号后缺空格、缺冒号、重复、顶格前多了缩进或用 Tab 缩进、列表/花括号/引号没闭合、底下跟着没有属性名的列表项。
- * 用户自己加的属性一律不管——YAML 允许的写法远比这里的规则宽(以 `-` 开头的名字、名字里带冒号、多行文字里的 Tab…),
- * 宁可漏报,也不能让一份好好的笔记载入不了。没有属性区的笔记不算问题。
+ * 键名一律先按真正的分隔冒号切出完整的名字再精确比较(审计 r2 H3:`week notes:v2` 不是 week)。
+ * 每个值占几行与解析、写入共用 valueSpan(审计 r2 总原则)。用户自己加的属性一律不管。没有属性区的笔记不算问题。
  */
 export function frontmatterProblems(text: string, keys: readonly string[]): FormatProblem[] {
   const norm = text.replace(/\r\n/g, '\n');
@@ -332,10 +443,10 @@ export function frontmatterProblems(text: string, keys: readonly string[]): Form
       }
       return [{ line: 1, message: `属性区开头必须是单独一行、顶格的 ---(现在是「${shown}」),否则 Obsidian 和插件都会把整块当成正文` }];
     }
-    // 缺了开头的 ---:第一行就是插件要读的属性,下面还有一行 ---
-    const keyFirst = keys.some(k => new RegExp(`^["']?${escRe(k)}["']?\\s*:`).test(all[first]!));
-    if (keyFirst && all.some((l, i) => i > first && fenceLike.test(l))) {
-      return [{ line: first + 1, message: '属性区缺少开头的 ---:笔记第一行必须是单独的 ---,否则 Obsidian 和插件都会把整块当成正文' }];
+    // 缺了开头的 ---:笔记开头一块像属性区的行(第一行可以是用户自己的属性),里面有插件要读的属性,下面还有一行 ---(审计 r2 M2)
+    const u = unfencedBlock(norm);
+    if (u !== null && u.lines.some(l => { const sk = splitKey(l); return sk !== null && keys.includes(sk.key); })) {
+      return [{ line: u.start + 1, message: '属性区缺少开头的 ---:笔记第一行必须是单独的 ---,否则 Obsidian 和插件都会把整块当成正文' }];
     }
     return [];
   }
@@ -345,51 +456,53 @@ export function frontmatterProblems(text: string, keys: readonly string[]): Form
   const out: FormatProblem[] = [];
   const lines = f.block === '' ? [] : f.block.split('\n');
   const seen = new Map<string, number>();
-  let owner: { key: string; value: string } | null = null; // 最近的顶格属性:缩进行与列表项属于它
-  const ownKey = (l: string): string | null => {
-    for (const k of keys) if (new RegExp(`^\\s*["']?${escRe(k)}["']?(\\s*:|\\s+\\S)`).test(l)) return k;
-    return null;
-  };
-  let skipTo = -1; // 多行流式写法的续行(到闭合符为止)属于上一个属性,不逐行检查
-  lines.forEach((l, i) => {
+  let sawKey = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
     const line = i + 2;
-    if (i <= skipTo) return;
-    if (l.trim() === '' || /^\s*#/.test(l)) return;
+    if (l.trim() === '' || /^\s*#/.test(l)) continue;
     if (/^\s/.test(l)) {
-      const k = ownKey(l);
-      if (owner === null && k !== null) { out.push({ line, message: `属性 ${k} 前面多了缩进,属性名要顶格写` }); return; }
-      // 块标量(| 或 >)的正文里 Tab 是内容,不是缩进(审计 r1 G3):只在空值(块列表、嵌套)底下才报
-      if (/^ *\t/.test(l) && owner !== null && want.has(owner.key) && owner.value === '') out.push({ line, message: `属性 ${owner.key} 底下用了制表符(Tab)缩进,只能用空格缩进` });
-      return; // 其余缩进行:列表项、嵌套、多行文字的续行,不管
+      // 不属于任何属性值的缩进行:只在还没出现过属性时,检查是不是插件的属性多了缩进
+      const sk = splitKey(l.trimStart());
+      if (!sawKey && sk !== null && want.has(sk.key)) out.push({ line, message: `属性 ${sk.key} 前面多了缩进,属性名要顶格写` });
+      continue;
     }
-    if (/^-(\s|$)/.test(l)) {
-      if (owner !== null && want.has(owner.key) && owner.value !== '') out.push({ line, message: `这个列表项前面缺少属性名:属性 ${owner.key} 已经有值了,列表要写在「属性:」这一行的下面` });
-      return;
+    if (/^-(\s|$)/.test(l)) continue; // 不属于任何属性的列表项(上一行读不懂):不算到别的属性头上
+    const sk = splitKey(l);
+    if (sk === null) {
+      // 读不懂的一行:只在它的完整键名(第一个冒号前,或第一个空白前)恰好是插件的属性时才报
+      const noSpace = /^("[^"]*"|'[^']*'|[^\s:#"'][^:]*):\S/.exec(l);
+      if (noSpace && want.has(unquoteKey(noSpace[1]!.trim()))) { const k = unquoteKey(noSpace[1]!.trim()); out.push({ line, message: `属性 ${k} 的冒号后面要有一个空格(写成「${k}: 值」)` }); }
+      else {
+        const word = /^(\S+)\s+\S/.exec(l);
+        if (word && !l.includes(':') && want.has(word[1]!)) out.push({ line, message: `属性 ${word[1]} 后面缺少冒号(写成「${word[1]}: 值」)` });
+      }
+      continue;
     }
-    const m = KEY_LINE.exec(l);
-    if (!m) {
-      const k = ownKey(l);
-      if (k !== null) out.push({ line, message: new RegExp(`^["']?${escRe(k)}["']?:\\S`).test(l) ? `属性 ${k} 的冒号后面要有一个空格(写成「${k}: 值」)` : `属性 ${k} 后面缺少冒号(写成「${k}: 值」)` });
-      owner = { key: k ?? '', value: '-' }; // 读不懂的一行:它下面的列表项不算到前一个属性头上
-      return;
+    sawKey = true;
+    const span = valueSpan(lines, i);
+    const key = sk.key;
+    if (want.has(key)) {
+      // 先登记重复,再跳过续行(审计 r2 M1:多行的值是第二次出现时也要报)
+      const prev = seen.get(key);
+      if (prev !== undefined) out.push({ line, message: `属性 ${key} 重复了(第 ${prev} 行已经有),请只留一个` });
+      else seen.set(key, line);
+      const first = scanLine(sk.rest.trim());
+      if (span.kind === 'flow' && span.open) {
+        const why = { bracket: '列表少了结尾的 ](应写成 [甲, 乙])', brace: '少了结尾的 }', dq: '引号没有配对(双引号要成对出现)', sq: '引号没有配对(单引号要成对出现)' }[span.open];
+        out.push({ line, message: `属性 ${key} 的${why}` });
+      } else if ((span.kind === 'scalar' || span.kind === 'quoted') && span.end === i) {
+        const q = quoteProblem(first.state);
+        if (q !== null) out.push({ line, message: `属性 ${key} 的${q}` });
+      } else if (span.kind === 'scalar' && span.end > i) {
+        const orphan = lines.slice(i + 1, span.end + 1).findIndex(x => /^-(\s|$)/.test(x));
+        if (orphan !== -1) out.push({ line: i + 1 + orphan + 2, message: `这个列表项前面缺少属性名:属性 ${key} 已经有值了,列表要写在「属性:」这一行的下面` });
+      } else if (span.kind === 'empty') {
+        for (let j = i + 1; j <= span.end; j++) if (/^ *\t/.test(lines[j]!)) out.push({ line: j + 2, message: `属性 ${key} 底下用了制表符(Tab)缩进,只能用空格缩进` });
+      }
     }
-    const key = unquoteKey((m[1] ?? '').trim());
-    const value = stripComment((m[2] ?? '').trim());
-    owner = { key, value };
-    // 多行的流式写法:到闭合符为止都算这个属性的值(中间可以有空行,闭合符可以顶格),不论是不是插件的键
-    if (/^[[{]/.test(value) && flowDepth(value) > 0) {
-      const end = flowEnd(lines, i, value);
-      if (end !== -1) { skipTo = end; return; }
-    }
-    if (!want.has(key)) return;
-    const prev = seen.get(key);
-    if (prev !== undefined) out.push({ line, message: `属性 ${key} 重复了(第 ${prev} 行已经有),请只留一个` });
-    else seen.set(key, line);
-    const bad = unclosed(value);
-    const next = lines.slice(i + 1).find(x => x.trim() !== '') ?? '';
-    const continued = !/^[[{]/.test(value) && /^\s+\S/.test(next); // 多行的引号文字:下一个非空行是缩进的续行,不当成没闭合
-    if (bad !== null && !continued) out.push({ line, message: `属性 ${key} 的${bad}` });
-  });
+    i = span.end;
+  }
   return out;
 }
 
@@ -397,7 +510,6 @@ export function frontmatterProblems(text: string, keys: readonly string[]): Form
 export function propertyLine(text: string, key: string): number | null {
   const f = locate(text.replace(/\r\n/g, '\n'));
   if (!f) return null;
-  const lines = f.block === '' ? [] : f.block.split('\n');
-  const i = lines.findIndex(l => { const m = KEY_LINE.exec(l); return m !== null && unquoteKey((m[1] ?? '').trim()) === key; });
-  return i === -1 ? null : i + 2;
+  const hits = keyHits(f.block === '' ? [] : f.block.split('\n'), key);
+  return hits.length === 0 ? null : hits[0]! + 2;
 }

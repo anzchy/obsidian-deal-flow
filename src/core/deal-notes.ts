@@ -1,4 +1,4 @@
-import { frontmatterProblems, parseFrontmatter, propertyLine } from './frontmatter';
+import { brokenBlockData, frontmatterProblems, parseFrontmatter, propertyLine } from './frontmatter';
 import { listDeals, type Deal } from './deals';
 import { FOLDERS } from './paths';
 import type { VaultFiles } from './bases';
@@ -36,8 +36,11 @@ export function findDealNoteProblems(vault: VaultFiles): NoteProblem[] {
     const { data, body } = parseFrontmatter(content);
     // 项目目录里也可能有用户自己的普通笔记:只看项目笔记——读得出的、有 deal_id 键的、带 deal 标签的(审计 r1 M1),
     // 或者属性区整块读不出来、但原文里看得出是项目笔记的
-    const tagged = hasDealTag(data, body) || /^\s*["']?tags?["']?\s*:.*\bdeal\b/m.test(content) || /^\s+-\s*["']?#?deal["']?\s*$/m.test(content);
-    const looksLikeDeal = deal !== undefined || 'deal_id' in data || tagged || (fp.length > 0 && /^\s*["']?deal_id["']?\s*:/m.test(content));
+    // 属性区读不出来时,只在「本来是属性区」的那一块里找 deal_id 与 deal 标签,标签整词比较(审计 r2 M2:
+    // 正文里的 `tags: [deal-flow]` 不算,`deal` 也不能匹配 `deal-flow`)
+    const broken = brokenBlockData(content);
+    const tagged = hasDealTag(data, body) || (broken !== null && hasDealTag(broken, ''));
+    const looksLikeDeal = deal !== undefined || 'deal_id' in data || tagged || (broken !== null && 'deal_id' in broken);
     if (!looksLikeDeal) continue;
     const at = (key: string): number | null => propertyLine(content, key);
     for (const p of fp) out.push({ path, line: p.line, message: p.message });
@@ -58,6 +61,11 @@ export function findDealNoteProblems(vault: VaultFiles): NoteProblem[] {
     if (Array.isArray(data.deal_id)) {
       out.push({ path, line: at('deal_id'), message: `属性 deal_id 写成了列表;插件仍能认出这个项目,但项目页里的「跟进」「时间线」表按 deal_id 匹配,会是空的。请改回一段文字:deal_id: ${deal.id}` });
     }
+    // aliases 写成 true/false 或行内映射:插件忽略或误读了它(审计 r2 M1)
+    const al = data.aliases;
+    if (typeof al === 'boolean' || (typeof al === 'string' && /^\{/.test(al.trim()))) {
+      out.push({ path, line: at('aliases'), message: `属性 aliases 应是别名列表(如 aliases: [甲, 乙]),现在是「${show(al)}」,插件没法把它当成别名;请改成列表` });
+    }
     if (deal.nameless) out.push({ path, line: at('name'), message: '缺少属性 name(或它不是一段文字),插件用笔记路径代替项目名显示;请写上 name: 项目名' });
     if (!hasDealTag(data, body)) out.push({ path, line: at('tags'), message: '没有 deal 标签,不会出现在「项目台账」视图里(写周报的联想和时间线不受影响);在属性 tags 里加上 deal 即可' });
   }
@@ -71,7 +79,9 @@ export function findDealNoteProblems(vault: VaultFiles): NoteProblem[] {
       out.push({ path: p, line: propertyLine(vault.get(p) ?? '', 'deal_id'), message: `项目 ID ${id} 与 ${others} 相同,插件会把它们当成两个同 ID 的项目,写周报时可能选错;可能是同步冲突的副本,请核对后只留一篇` });
     }
   }
-  return out.sort((a, b) => a.path.localeCompare(b.path) || (a.line ?? 0) - (b.line ?? 0));
+  // 说不出行号的(如「因为上面的格式问题…」)排在同一篇笔记有行号的后面
+  const ord = (p: NoteProblem): number => p.line ?? Number.MAX_SAFE_INTEGER;
+  return out.sort((a, b) => a.path.localeCompare(b.path) || ord(a) - ord(b));
 }
 
 /** 写成给人看的几行:每条带笔记路径与行号,最多列 max 条,其余只给数量;最后说怎么再查。没有问题返回空串。 */

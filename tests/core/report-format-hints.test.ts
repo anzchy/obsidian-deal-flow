@@ -263,7 +263,7 @@ describe('r1b G2 / G5: broken openings and event fields', () => {
   it('deal_id as a list or a boolean is "not text", not "missing", with its line', () => {
     expect(loadErr(breakEvent('ev-00000001', t => t.replace('deal_id: d-1', 'deal_id: [d-1, d-2]')))).toMatch(/第 3 行:项目\(deal_id\)「\[d-1, d-2\]」不是一段文字/);
     expect(loadErr(breakEvent('ev-00000001', t => t.replace('deal_id: d-1', 'deal_id: true')))).toMatch(/第 3 行:项目\(deal_id\)「true」不是一段文字/);
-    expect(loadErr(breakEvent('ev-00000001', t => t.replace('deal_id: d-1', 'deal_id:')))).toMatch(/第 3 行:缺少属性 deal_id/);
+    expect(loadErr(breakEvent('ev-00000001', t => t.replace('deal_id: d-1', 'deal_id:')))).toMatch(/第 3 行:属性 deal_id 是空的/);
   });
   it('a day outside the week: line, the week range and what to do', () => {
     expect(loadErr(breakEvent('ev-00000001', t => t.replace('day: 2026-12-03', 'day: 2026-12-20')))).toMatch(/第 7 行:日期 2026-12-20 不在这一周\(2026-11-30 至 2026-12-06\).*请/);

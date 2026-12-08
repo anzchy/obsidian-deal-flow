@@ -1,4 +1,4 @@
-import { frontmatterProblems, parseFrontmatter, propertyLine, serializeFrontmatter, setFrontmatterKey, setNoteBody, type FormatProblem, type Frontmatter } from './frontmatter';
+import { frontmatterProblems, parseFrontmatter, propertyLine, serializeFrontmatter, setFrontmatterKey, setNoteBody, UnsafePropertyError, type FormatProblem, type Frontmatter, type Value } from './frontmatter';
 import { listDeals, type Deal } from './deals';
 import { attributableEngagements, engagementLabels, listEngagements, type Engagement } from './engagements';
 import { activityPlan, describeActivityProblems, type ActivityScope } from './activity';
@@ -273,17 +273,19 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
   const { data, body } = parseFrontmatter(text);
   {
     const at = (key: string): string => { const n = propertyLine(text, key); return n === null ? '' : `第 ${n} 行:`; };
+    // 没有这个属性与写了但留空分开说;留空的给出行号(审计 r2 L1)
+    const missing = (key: string): string => (propertyLine(text, key) === null ? `缺少属性 ${key}` : `${at(key)}属性 ${key} 是空的`);
     const p: string[] = [];
-    if (isBlank(data.type)) p.push('缺少属性 type(应为 weekly)');
+    if (isBlank(data.type)) p.push(`${missing('type')}(应为 weekly)`);
     else if (data.type !== 'weekly') p.push(`${at('type')}属性 type 是「${show(data.type)}」,应为 weekly`);
-    if (isBlank(data.week)) p.push(`缺少属性 week(应为 ${week},这一周的周一)`);
+    if (isBlank(data.week)) p.push(`${missing('week')}(应为 ${week},这一周的周一)`);
     else if (typeof data.week !== 'string' || !isValidDate(data.week)) p.push(`${at('week')}属性 week「${show(data.week)}」不是有效日期(应写成 ${week})`);
     else if (data.week !== week) {
       p.push(mondayOf(data.week) === week
         ? `${at('week')}属性 week 是 ${data.week},应写这一周的周一 ${week}`
         : `${at('week')}属性 week 是 ${data.week},与文件名里的周次 ${isoWeekKey(week)} 对不上(这一周的周一是 ${week})`);
     }
-    if (isBlank(data.author)) p.push(`缺少属性 author(应为「${author}」)`);
+    if (isBlank(data.author)) p.push(`${missing('author')}(应为「${author}」)`);
     else if (data.author !== author) p.push(`${at('author')}属性 author 是「${show(data.author)}」,与文件名里的作者「${author}」对不上`);
     if (p.length > 0) throw bad(`${p.join(';')}。${FIX_TAIL}`);
   }
@@ -339,19 +341,21 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
     const list = byId.get(id) ?? [];
     const listedAt = `第 ${fileLine(idLines[k]!)} 行列出的记录 ${id}`;
     if (list.length === 0) {
-      // 按惯例的文件名还在、只是属性区写坏了读不出 event_id:说出事件笔记里坏在哪一行
-      const conv = [...vault.keys()].find(p => p.toLowerCase() === `${FOLDERS.events}/${id}.md`.toLowerCase());
-      const fp = conv === undefined ? [] : frontmatterProblems(vault.get(conv)!, EVENT_KEYS);
-      if (conv !== undefined && fp.length > 0) throw bad(`${listedAt} 读不出来:事件「${conv}」${listProblems(fp)}。${FIX_TAIL}`);
-      if (conv !== undefined) {
-        // 文件还在,只是 event_id 被清空或改掉了(审计 r1 M2):说出实际位置,而不是「找不到事件笔记」
-        const ct = vault.get(conv)!;
-        const got = parseFrontmatter(ct).data.event_id;
-        const n = propertyLine(ct, 'event_id');
-        const where = n === null ? '缺少属性 event_id' : `第 ${n} 行:属性 event_id ${isBlank(got) ? '是空的' : `是「${show(got)}」`}`;
-        throw bad(`${listedAt} 对应的事件笔记「${conv}」文件还在,但读不出 event_id:${where},应为 ${id}。${FIX_TAIL}`);
-      }
-      throw bad(`${listedAt} 找不到事件笔记,插件不能在这里编辑它。`);
+      // 读不出 event_id 的事件笔记:按文件名在事件目录(含子目录,如归档)里找,且它的归属(source)指向这份周报,
+      // 或属性区写坏了读不出归属(审计 r2 M3)。恰好一篇时才说出位置;找不到或不止一篇就不猜。
+      const named = [...vault.keys()].filter(p => p.startsWith(`${FOLDERS.events}/`) && p.toLowerCase().endsWith(`/${id}.md`.toLowerCase()));
+      const cands = named.filter(p => { const c = vault.get(p)!; return frontmatterProblems(c, EVENT_KEYS).length > 0 || sourcePointsTo(parseFrontmatter(c).data.source, path); });
+      if (named.length === 0) throw bad(`${listedAt} 找不到事件笔记,插件不能在这里编辑它。`);
+      if (cands.length !== 1) throw bad(`${listedAt} 读不出来:它的事件笔记没找到或有多处${named.length > 1 ? `(${named.join('、')})` : ''},插件不能在这里编辑它。`);
+      const conv = cands[0]!;
+      const fp = frontmatterProblems(vault.get(conv)!, EVENT_KEYS);
+      if (fp.length > 0) throw bad(`${listedAt} 读不出来:事件「${conv}」${listProblems(fp)}。${FIX_TAIL}`);
+      // 文件还在,只是 event_id 被清空或改掉了(审计 r1 M2):说出实际位置,而不是「找不到事件笔记」
+      const ct = vault.get(conv)!;
+      const got = parseFrontmatter(ct).data.event_id;
+      const n = propertyLine(ct, 'event_id');
+      const where = n === null ? '缺少属性 event_id' : `第 ${n} 行:属性 event_id ${isBlank(got) ? '是空的' : `是「${show(got)}」`}`;
+      throw bad(`${listedAt} 对应的事件笔记「${conv}」文件还在,但读不出 event_id:${where},应为 ${id}。${FIX_TAIL}`);
     }
     if (list.length > 1) throw bad(`${listedAt} 有 ${list.length} 篇事件笔记(${list.map(x => x.path).join('、')},可能是同步冲突的副本),插件不能在这里编辑它。`);
     const ev = list[0]!;
@@ -359,28 +363,33 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
     const evBad = frontmatterProblems(ev.text, EVENT_KEYS);
     if (evBad.length > 0) throw bad(`里的事件「${ev.path}」${listProblems(evBad)}。${FIX_TAIL}`);
     const evAt = (key: string): string => { const n = propertyLine(ev.text, key); return n === null ? '' : `第 ${n} 行:`; };
+    const evMissing = (key: string): string => (propertyLine(ev.text, key) === null ? `缺少属性 ${key}` : `${evAt(key)}属性 ${key} 是空的`);
     { // 来源、作者、周分别点名(审计 r1 M2)
       const p: string[] = [];
-      if (!sourcePointsTo(ev.data.source, path)) p.push(isBlank(ev.data.source) ? '缺少属性 source' : `${evAt('source')}来源(source)是「${show(ev.data.source)}」,应为「[[${path.replace(/\.md$/, '')}]]」`);
-      if (ev.data.author !== author) p.push(isBlank(ev.data.author) ? '缺少属性 author' : `${evAt('author')}作者(author)是「${show(ev.data.author)}」,应为「${author}」`);
-      if (ev.data.week !== week) p.push(isBlank(ev.data.week) ? '缺少属性 week' : `${evAt('week')}周(week)是 ${show(ev.data.week)},应为 ${week}`);
+      if (!sourcePointsTo(ev.data.source, path)) p.push(isBlank(ev.data.source) ? evMissing('source') : `${evAt('source')}来源(source)是「${show(ev.data.source)}」,应为「[[${path.replace(/\.md$/, '')}]]」`);
+      if (ev.data.author !== author) p.push(isBlank(ev.data.author) ? evMissing('author') : `${evAt('author')}作者(author)是「${show(ev.data.author)}」,应为「${author}」`);
+      if (ev.data.week !== week) p.push(isBlank(ev.data.week) ? evMissing('week') : `${evAt('week')}周(week)是 ${show(ev.data.week)},应为 ${week}`);
       if (p.length > 0) throw bad(`列出的记录 ${id} 的事件笔记「${ev.path}」不属于这份周报:${p.join(';')}。${FIX_TAIL}`);
     }
     const dealId = strOf(ev.data.deal_id);
     if (dealId === null) {
       // 留空与写成别的样子(列表、true/false)分开说(审计 r1 G5)
       throw bad(isBlank(ev.data.deal_id)
-        ? `里的事件「${ev.path}」${evAt('deal_id')}缺少属性 deal_id(它属于哪个项目)。${FIX_TAIL}`
+        ? `里的事件「${ev.path}」${evMissing('deal_id')}(它属于哪个项目)。${FIX_TAIL}`
         : `里的事件「${ev.path}」${evAt('deal_id')}项目(deal_id)「${show(ev.data.deal_id)}」不是一段文字,应写成 deal_id: d-xxxxxxxx 这样的一个 ID。${FIX_TAIL}`);
     }
     if (!deals.some(d => d.id === dealId)) throw bad(`里的事件「${ev.path}」${evAt('deal_id')}项目(deal_id)「${dealId}」找不到对应的项目笔记。${FIX_TAIL}`);
     const type = ev.data.type as EventType;
-    if (isBlank(ev.data.type)) throw bad(`里的事件「${ev.path}」缺少属性 type(应为 ${EVENT_TYPES.join('、')} 之一)。${FIX_TAIL}`);
+    if (isBlank(ev.data.type)) throw bad(`里的事件「${ev.path}」${evMissing('type')}(应为 ${EVENT_TYPES.join('、')} 之一)。${FIX_TAIL}`);
     if (!EVENT_TYPES.includes(type)) throw bad(`里的事件「${ev.path}」${evAt('type')}类型(type)是「${show(ev.data.type)}」,只能是 ${EVENT_TYPES.join('、')}。${FIX_TAIL}`);
     const day = strOf(ev.data.day) ?? '';
-    if (isBlank(ev.data.day)) throw bad(`里的事件「${ev.path}」缺少属性 day(记在哪一天)。${FIX_TAIL}`);
+    if (isBlank(ev.data.day)) throw bad(`里的事件「${ev.path}」${evMissing('day')}(记在哪一天)。${FIX_TAIL}`);
     if (!isValidDate(day)) throw bad(`里的事件「${ev.path}」${evAt('day')}日期(day)「${show(ev.data.day)}」不是有效日期(应写成 ${addDays(week, 2)} 这样)。${FIX_TAIL}`);
     if (mondayOf(day) !== week) throw bad(`里的事件「${ev.path}」${evAt('day')}日期 ${day} 不在这一周(${week} 至 ${addDays(week, 6)})。${FIX_TAIL}`);
+    // 跟进写成列表、true/false(含多行的 [ … ]):不能当成「仅项目」显示,否则重选跟进再保存会改写一个读不准的值(审计 r2 H1、M1)
+    if (!isBlank(ev.data.engagement_id) && typeof ev.data.engagement_id !== 'string') {
+      throw bad(`里的事件「${ev.path}」${evAt('engagement_id')}跟进(engagement_id)「${show(ev.data.engagement_id)}」不是一段文字,应写成一个跟进 ID,或留空表示仅项目。${FIX_TAIL}`);
+    }
     const eng = strOf(ev.data.engagement_id);
     const row: Row = { dealId, type, text: oneLine(ev.body), day, engagementId: eng ?? PROJECT_ONLY, eventId: id };
     if (isProtectedEvent(ev.data)) row.locked = lockLabel(ev.data);
@@ -504,10 +513,17 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
     if (i.orig.locked) continue; // 锁定事件的笔记永不重写
     const snap = snapshotOf(i.id);
     let c = snap.text;
-    if (i.dealId !== i.orig.dealId) c = setFrontmatterKey(c, 'deal_id', i.dealId);
-    if (i.engagementId !== attrOf(i.orig)) c = setFrontmatterKey(c, 'engagement_id', i.engagementId);
-    if (i.type !== i.orig.type) c = setFrontmatterKey(c, 'type', i.type);
-    if (i.day !== i.orig.day) c = setFrontmatterKey(c, 'day', i.day);
+    // 属性的写法读不准(多行的 [ … ]、重复…)时在写之前停下并说出位置,笔记不动(审计 r2 H1)
+    const set = (text: string, key: string, value: Value): string => {
+      try { return setFrontmatterKey(text, key, value); } catch (e) {
+        if (e instanceof UnsafePropertyError) throw new ReportError('rows-invalid', `事件「${snap.path}」${e.message}`);
+        throw e;
+      }
+    };
+    if (i.dealId !== i.orig.dealId) c = set(c, 'deal_id', i.dealId);
+    if (i.engagementId !== attrOf(i.orig)) c = set(c, 'engagement_id', i.engagementId);
+    if (i.type !== i.orig.type) c = set(c, 'type', i.type);
+    if (i.day !== i.orig.day) c = set(c, 'day', i.day);
     if (oneLine(i.text) !== i.orig.text) c = setNoteBody(c, `${oneLine(i.text)}\n`);
     if (c !== snap.text) { replaces.push({ path: snap.path, before: snap.text, after: c }); updated.push(i); }
   }

@@ -187,8 +187,8 @@ describe('r1 H1 / M1', () => {
     const r = readAll(vault(`\n${note('deal_id: d-1\nname: 示例项目甲\ntags: [deal]')}`));
     expect(r.deal).toBeUndefined();
     expect(r.problems.map(p => [p.line, p.message])).toEqual([
-      [null, expect.stringMatching(/读不到.*deal_id/)],
       [2, expect.stringContaining('属性区上面多了 1 个空行')],
+      [null, expect.stringMatching(/读不到.*deal_id/)], // 「因为上面的格式问题」排在它指的问题后面
     ]);
   });
 });

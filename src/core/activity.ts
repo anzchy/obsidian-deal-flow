@@ -254,7 +254,7 @@ export function activityPlan(vault: VaultFiles, scope?: ActivityScope): Activity
     const guards: NoteEdit['guards'] = [];
     for (const [key, value] of Object.entries(want)) {
       if (sameDerived(key, data[key], value)) continue;
-      if (frontmatterKeyState(content, key) === 'unsafe') { conflicts.push({ path, key, reason: '这个属性的写法插件无法安全定位(重复的键、冒号前有空格等)' }); continue; }
+      if (frontmatterKeyState(content, key) === 'unsafe') { conflicts.push({ path, key, reason: '这个属性的写法插件无法安全定位(重复的键、冒号前有空格、写成多行的 [ … ] 等)' }); continue; }
       if (!(PLUGIN_SHAPED[key] ?? isEmptyValue)(data[key])) { conflicts.push({ path, key, reason: '已有同名属性,但它的值不是插件写的格式' }); continue; }
       patches.push({ key, value });
       guards.push({ key, equals: (data[key] ?? null) as Value });
