@@ -8,6 +8,7 @@
 //   serve: { mode, manifestValid, sha, fail, alsoDefault, hang, lateBind, breakManifest }
 //     hang:一直不监听、忽略 SIGTERM(只有 SIGKILL 杀得掉);lateBind:看到第一次 stop 之后才开始监听,然后退出
 //     breakManifest:起来后把清单改成不可读(让脚本之后读清单失败)
+//   serve.starting / daemons[key].starting:在停止前模拟三行 starting;remaining 限定返回次数,省略则持续返回
 //   statusMode 另有 "garbled-once":只认不出一次,之后恢复正常(serve.unknownOnce 在绑定后设置它)
 //   stopHang: ["<socket>"]   这些 socket 上 stop 永远挂起(不生效)
 //   stopDelayMs:stop 后守护进程延迟多久才真正退出(默认 300)
@@ -62,6 +63,17 @@ if (cmd === 'permissions' && sub === 'status') {
   save();
   const sm = st.statusMode?.[key];
   const d = st.daemons[key];
+  const starting = d?.starting;
+  if (!sm && starting && !d.stopAt && starting.remaining !== 0) {
+    if (starting.remaining !== undefined) starting.remaining--;
+    save();
+    const socket = starting.socket ?? key;
+    const lock = starting.lock ?? `${key}.lock`;
+    const separator = starting.separator ?? '\n';
+    process.stdout.write(starting.stdout ?? '');
+    console.error(['Cua Driver daemon is starting', `  socket: ${socket}`, `  lock held: ${lock}`].join(separator) + (starting.extra ?? ''));
+    process.exit(starting.code ?? 1);
+  }
   // 超时前先在 stderr 打印「not running」:只有按超时(退出码为空)判成 unknown 才不会被骗
   if (sm === 'timeout') { console.error(NOT_RUNNING); hangForever(); }
   else if (sm === 'error') { console.error('internal error'); process.exit(3); }
@@ -87,7 +99,7 @@ if (cmd === 'permissions' && sub === 'status') {
   st.servePid = process.pid;
   if (pidFile) writeFileSync(pidFile, `${process.pid}\n`);
   const bind = () => {
-    if (!s.fail) st.daemons[key] = { mode: s.mode ?? 'bounded', manifestValid: s.manifestValid ?? true, sha: s.sha ?? 'f00d' };
+    if (!s.fail) st.daemons[key] = { mode: s.mode ?? 'bounded', manifestValid: s.manifestValid ?? true, sha: s.sha ?? 'f00d', starting: s.starting };
     if (s.alsoDefault) st.daemons.default = { mode: 'standard' };
     if (s.breakManifest) chmodSync(opt('--capability-manifest'), 0o000);
     if (s.unknownOnce) st.statusMode = { ...(st.statusMode ?? {}), [key]: 'garbled-once' };

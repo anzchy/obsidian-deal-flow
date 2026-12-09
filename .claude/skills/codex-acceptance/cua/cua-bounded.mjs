@@ -196,9 +196,20 @@ function makeDriver(bin, o) {
     return { code: r.error ? null : r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };
   const sockArgs = (socket) => (socket ? ['--socket', socket] : []);
+  const queryStatus = (socket, timeoutMs) => run(['status', ...sockArgs(socket)], timeoutMs);
   return {
     /** socket 为空表示默认 socket */
-    status(socket, timeoutMs) { const r = run(['status', ...sockArgs(socket)], timeoutMs); return parseStatus(r.code, r.stdout, r.stderr); },
+    status(socket, timeoutMs) { const r = queryStatus(socket, timeoutMs); return parseStatus(r.code, r.stdout, r.stderr); },
+    /** 只给本次 startServe 后的轮询用,只查这次的受限 socket */
+    statusDuringStart(timeoutMs) {
+      const { code, stdout, stderr } = queryStatus(o.socket, timeoutMs);
+      const lines = stderr.replace(/\n$/, '').split('\n');
+      if (code === 1 && stdout === '' && lines.length === 3
+        && lines[0] === 'Cua Driver daemon is starting'
+        && lines[1] === `  socket: ${o.socket}`
+        && lines[2] === `  lock held: ${o.socket}.lock`) return { state: 'starting' };
+      return parseStatus(code, stdout, stderr);
+    },
     stop(socket, timeoutMs) { run(['stop', ...sockArgs(socket)], timeoutMs); },
     permissions() {
       const r = run(['permissions', 'status', '--json']);
@@ -239,16 +250,16 @@ async function checkpoint() {
 }
 
 /**
- * 启动后等守护进程开始监听:单次查询按剩余期限截短,每轮过检查点;只有 not-running 才继续等,
+ * 启动后等守护进程开始监听:单次查询按剩余期限截短,每轮过检查点;只有 not-running、starting 才继续等,
  * running 或 unknown 立即返回(unknown 由调用方回滚,不靠「再等等也许就好了」)。
  */
-async function pollUntilListening(d, socket, timeoutS) {
+async function pollUntilListening(d, timeoutS) {
   const deadline = Date.now() + timeoutS * 1000;
-  let s = d.status(socket, deadline - Date.now());
-  while (s.state === 'not-running' && Date.now() < deadline) {
+  let s = d.statusDuringStart(deadline - Date.now());
+  while ((s.state === 'not-running' || s.state === 'starting') && Date.now() < deadline) {
     await sleep(200);
     await checkpoint();
-    s = d.status(socket, deadline - Date.now());
+    s = d.statusDuringStart(deadline - Date.now());
   }
   return s;
 }
@@ -471,7 +482,7 @@ async function startOwned(d, o, s, reused, box) {
   if (!reused) {
     box.child = d.startServe();
     await checkpoint();
-    s = await pollUntilListening(d, o.socket, o.startTimeoutS);
+    s = await pollUntilListening(d, o.startTimeoutS);
     if (s.state !== 'running') return rollback(d, o, `受限守护进程 ${o.startTimeoutS}s 内没确认起来(状态 ${s.state}),日志见 ${join(o.stateDir, 'serve.log')}`, box.child);
   }
   await checkpoint();

@@ -27,7 +27,7 @@ node .claude/skills/codex-acceptance/cua/cua-bounded.mjs stop     # 验收后:�
 ```
 - `start` 在启动**之前**发现默认 socket 上已有守护进程(或状态判断不了)时只拒绝,**不会替你停它**(它可能是别人正在用的)。由运行验收的人(device-tester 或调度者)确认没有别的会话在用 Cua 后,运行 `stop` 清理(它停两个 socket),再 `start`。
 - 启动开始之后,任何失败、异常或 Ctrl-C/SIGTERM 都会回滚:停两个 socket、杀掉本次起的 `serve` 子进程,再重新查一遍两边,确认都停了才说「已确认停掉」。
-- 启动后查询结果是 `unknown`(认不出)时立即回滚,不继续等;只有 `not-running` 才继续等到 `--start-timeout-s`。
+- 只有本次 `start` 拉起自己的受限 `serve` 后,启动轮询才识别 `starting`:退出码 1、stdout 为空、stderr 恰为 `Cua Driver daemon is starting`、`  socket: <受限 socket>`、`  lock held: <受限 socket>.lock` 三行,两个路径都须逐一匹配本次目标。`starting` 和 `not-running` 共用现有轮询间隔与 `--start-timeout-s`(默认 15 秒)。`unknown` 立即回滚。预检、默认 socket、`check --strict`、`status` 和 `stop` 遇到 `starting` 仍按 `unknown` 处理。
 - 中断:`start` 全程处理 SIGINT/SIGTERM,先完整回滚再以 130(SIGINT)/143(SIGTERM)退出;回滚途中再收到信号只记录「回滚进行中」,不提前退出。
 - 停机时限(`stop` 与回滚相同):两个 socket 的所有 `stop`/`status` 共用一个 `--stop-timeout-s` 预算(默认 5 秒,每次调用按剩余时间截短,最少 0.2 秒),杀子进程另有上限(SIGTERM 3 秒 + SIGKILL 2 秒)。总上限约为 `--stop-timeout-s` + 5 秒 + 1 秒余量。
 - 日志里的 `permission mode` 只打印已知值(`bounded`、`standard`、`unrestricted`),其它一律显示「未知」。
@@ -66,7 +66,7 @@ enabled_tools = ["list_windows", "get_window_state", "set_value", "click", "doub
 3. 可选:删 `~/.deal-flow/cua/`(socket、pid、`bounded-start.json`、`serve.log`)。
 
 ## 没验证
-- `cua-bounded.mjs` 只用假的 `cua-driver` 测过;对真实 `cua-driver` 的 `start`/`stop`/`status` 全流程没在真机跑过。
+- #78 的正式脚本仅完成假驱动回归,仍待 macOS 冷启动独立复验 `start` → `check --strict` → `stop`。Issue #78 记录的真机结果来自内存补丁,当时未部署 #72 构建,也未重跑 #72 功能验收。
 - 真实 `call list_windows` 的输出形状没取到样本(本机受限守护进程授权已过期);脚本兼容数组、`{windows:[…]}`、`structuredContent.windows` 三种,真实形状不在其中时 R5 会失败(不会误放行)。
 - 真实 Obsidian 窗口标题的版本号后缀(按 `… - vault - Obsidian 1.15.1` 写的结尾锚定)。
 - 真实 `cua-driver stop` 是否异步停止;脚本按异步处理,最多轮询 5 秒。
