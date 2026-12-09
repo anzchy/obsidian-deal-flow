@@ -3,21 +3,21 @@ import { dealSuggestionLabels, suggestDeals, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
 import { EVENT_TYPES, PROJECT_ONLY, ReportError, draftText, resolveEngagement, saveFailureText, type EventType, type LoadedReport, type ReportSnapshot, type Row, type SavePlan } from '../core/reports';
 import { parseStageChoice, stageOptions } from '../core/stages';
-import { addDays, isoWeekKey } from '../core/weeks';
+import { addDays, isValidDate, isoWeekKey, mondayOf } from '../core/weeks';
 import { CommitPendingError } from './journal';
 import { WritesPausedError } from './lock';
 import { ALERT_ATTR, STATUS_ATTR, dialogCloseOnly, dialogField, styleModal } from './dialog';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement;
-/** 随表格一起交给预览/保存的其余内容:公司事务、载入时的快照(编辑已存周报时)、预览里确认过的将移除的事件 ID。 */
-export interface DraftExtra { affairs: string[]; base?: ReportSnapshot; confirmedRemovals?: string[] }
+/** 随表格交给预览/保存的周次、公司事务、载入快照与预览确认过的移除 ID。 */
+export interface DraftExtra { week: string; affairs: string[]; base?: ReportSnapshot; confirmedRemovals?: string[] }
 /**
  * 周报录入:一张可编辑表格,一行一条(公司 | 类型 | 内容 | 日期),下面是公司事务。先预览,再保存。
- * 这位作者本周已有周报时自动载入它(WEEK-09):行带着永久 ID,插入、上下移、删除都不会让 ID 错位;
+ * 这位作者在选中周已有周报时自动载入它(WEEK-09):行带着永久 ID,插入、上下移、删除都不会让 ID 错位;
  * 已记录阶段变化或结局的行锁定(WEEK-10),只能上下移;有将移除的记录时,必须先看过预览再保存。
  *
  * 状态约定(避免异步竞态):
- * - 预览/保存进行期间,所有控件都被禁用(setBusy),所以进行中不会有编辑;
+ * - 载入/预览/保存期间,编辑控件都被禁用(setBusy);
  * - 仍然保留"编辑版本号":预览返回时如果期间内容变过,就丢弃它,绝不渲染过期的预览;
  * - 任何编辑都会立刻移除已渲染的预览(clearPlan),不重绘,所以输入焦点不丢;
  * - 弹窗关闭后返回的预览不再绘制;保存失败改用提示告诉用户,而不是画进看不见的弹窗。
@@ -43,9 +43,9 @@ export class ReportModal extends Modal {
   private loaded: LoadedReport | null = null;
   /** 公司事务输入框里的文字 */
   private affairs = '';
-  /** 载入失败的原因(显示在弹窗里,这位作者本周的保存会被核心拒绝) */
+  /** 载入失败的原因(显示在弹窗里,这位作者在该周的保存会被核心拒绝) */
   private loadError = '';
-  /** 改了作者之后发现那人本周已有周报:提示可载入 */
+  /** 改了作者之后发现那人在该周已有周报:提示可载入 */
   private offer: string | null = null;
   /** 载入提示与「载入」按钮所在的一小块 */
   private loadArea: HTMLElement | null = null;
@@ -55,26 +55,110 @@ export class ReportModal extends Modal {
   private draftAtRisk = false;
   /** 留底用的完整草稿文字框(只在保存结果未知或写入暂停时显示) */
   private draftTa: HTMLTextAreaElement | null = null;
+  private weekDate: HTMLInputElement | null = null;
 
   constructor(
     app: App,
     private readonly deals: readonly Deal[],
-    private readonly week: string,
-    today: string,
+    private week: string,
+    private readonly today: string,
     private author: string,
     private readonly preview: (rows: Row[], author: string, extra: DraftExtra) => Promise<SavePlan>,
     private readonly onSave: (rows: Row[], author: string, extra: DraftExtra) => Promise<void>,
     private readonly engagements: readonly Engagement[] = [],
-    /** 读这位作者本周已存的周报(没有返回 null;对不上抛错,消息给用户看) */
-    private readonly loader?: (author: string) => Promise<LoadedReport | null>,
+    /** 读这位作者在指定周的周报(没有返回 null;对不上抛错,消息给用户看) */
+    private readonly loader?: (author: string, week: string) => Promise<LoadedReport | null>,
   ) {
     super(app);
     styleModal(this, true);
-    this.today = today >= week && today <= addDays(week, 6) ? today : week;
-    this.rows = [this.blankRow(this.today)];
+    this.rows = [this.blankRow(this.defaultDay())];
   }
-  private readonly today: string;
+  private defaultDay(): string { return mondayOf(this.today) === this.week ? this.today : this.week; }
   private blankRow(day: string): Row { return { dealId: '', type: '进展', text: '', day }; }
+
+  private hasDraftChanges(): boolean {
+    const original = this.loaded?.rows ?? [this.blankRow(this.defaultDay())];
+    return this.affairs !== (this.loaded?.affairs.join('\n') ?? '')
+      || this.rows.length !== original.length
+      || this.rows.some((row, i) => {
+        const before = original[i]!;
+        return row.eventId !== before.eventId || row.dealId !== before.dealId || row.type !== before.type
+          || row.text !== before.text || row.day !== before.day || row.engagementId !== before.engagementId
+          || row.stage !== undefined;
+      });
+  }
+
+  private async switchWeek(week: string): Promise<void> {
+    if (this.busy || this.closed || this.draftAtRisk || week === this.week) return;
+    this.week = week;
+    this.offerSeq++;
+    this.loaded = null;
+    this.rows = [this.blankRow(this.defaultDay())];
+    this.affairs = '';
+    this.offer = null;
+    this.loadError = '';
+    this.plan = null;
+    this.rev++;
+    this.draw('');
+    if (this.author.trim() !== '') await this.load(this.author, true);
+    if (!this.closed && this.week === week) this.weekDate?.focus();
+  }
+
+  private drawWeekPicker(body: HTMLElement): void {
+    const area = body.createDiv({ cls: 'df-field' });
+    const picker = area.createDiv({ cls: 'df-week-picker' });
+    const previous = this.track(picker.createEl('button', { text: '上周', cls: 'df-btn previous-week' }));
+    const date = this.track(picker.createEl('input', { type: 'date', cls: 'week-date', attr: { 'aria-label': '周内任意日期' } }));
+    date.value = this.week;
+    this.weekDate = date;
+    const choose = this.track(picker.createEl('button', { text: '切换到该日期所在周', cls: 'df-btn choose-week' }));
+    const note = area.createDiv({ cls: 'df-note week-note', attr: STATUS_ATTR });
+    const confirm = area.createDiv({ cls: 'df-week-picker' });
+    confirm.hidden = true;
+    const keep = this.track(confirm.createEl('button', { text: '保留当前草稿', cls: 'df-btn keep-week-draft' }));
+    const discard = this.track(confirm.createEl('button', { text: '放弃草稿并切换', cls: 'df-btn discard-week-draft' }));
+    let requested = this.week;
+    const request = (week: string): void => {
+      if (this.busy || this.closed || this.draftAtRisk) return;
+      if (week === this.week) {
+        date.value = this.week;
+        note.setText('');
+        confirm.hidden = true;
+      } else if (this.hasDraftChanges()) {
+        requested = week;
+        note.setText(`切到 ${isoWeekKey(week)} 前，请处理当前未保存的草稿。`);
+        confirm.hidden = false;
+        keep.focus();
+      } else {
+        void this.switchWeek(week);
+      }
+    };
+    previous.addEventListener('click', () => request(addDays(mondayOf(this.today), -7)));
+    date.addEventListener('input', () => {
+      note.setText('');
+      confirm.hidden = true;
+    });
+    choose.addEventListener('click', () => {
+      if (this.busy || this.draftAtRisk) return;
+      const week = isValidDate(date.value) ? mondayOf(date.value) : '';
+      if (!isValidDate(week) || !isValidDate(addDays(week, 6))) {
+        confirm.hidden = true;
+        note.setText('请选择有效日期。');
+        return;
+      }
+      request(week);
+    });
+    keep.addEventListener('click', () => {
+      if (confirm.hidden) return;
+      request(this.week);
+      date.focus();
+    });
+    discard.addEventListener('click', () => { if (!confirm.hidden) void this.switchWeek(requested); });
+    if (this.draftAtRisk) {
+      for (const control of [previous, date, choose]) this.fixed.add(control);
+      note.setText('请先复制当前草稿留底，并按保存提示处理。');
+    }
+  }
 
   override onOpen(): void {
     this.closed = false; this.rev++; this.draw('');
@@ -82,15 +166,16 @@ export class ReportModal extends Modal {
   }
 
   /**
-   * 读盘载入这位作者本周的周报。auto:打开弹窗时自动载入(没有就保持空草稿);否则是人点了「载入」。
+   * 读盘载入这位作者在选中周的周报。auto:打开弹窗或切周后自动载入(没有就保持空草稿);否则是人点了「载入」。
    * 载入会替换当前草稿;失败时把原因留在弹窗里。
    */
   private async load(author: string, auto: boolean): Promise<void> {
-    if (!this.loader || this.busy) return;
+    if (!this.loader || this.busy || this.closed || this.draftAtRisk) return;
     const rev = ++this.rev;
+    this.offerSeq++;
     this.setBusy(true, 'preview');
     try {
-      const got = await this.loader(author);
+      const got = await this.loader(author, this.week);
       this.setBusy(false);
       if (this.closed || rev !== this.rev) return;
       this.offer = null;
@@ -101,30 +186,32 @@ export class ReportModal extends Modal {
         this.affairs = got.affairs.join('\n');
         this.author = author;
       } else if (!auto) {
-        this.loadError = `「${author}」本周还没有周报。`;
+        this.loadError = `「${author}」${this.weekLabel()}还没有周报。`;
       }
       this.plan = null; this.rev++; this.draw('');
     } catch (e) {
       this.setBusy(false);
-      if (this.closed) return;
+      if (this.closed || rev !== this.rev) return;
       this.offer = null; // 载入失败:只显示原因,不再给「载入」按钮
       this.loadError = e instanceof Error ? e.message : String(e);
       this.plan = null; this.rev++; this.draw('');
     }
   }
 
-  /** 作者框失去焦点后:这个人本周已有周报就提示可以载入(不自动替换已经写了的草稿)。 */
+  /** 作者框失去焦点后:这个人在选中周已有周报就提示可以载入(不自动替换已经写了的草稿)。 */
   private async checkOffer(author: string): Promise<void> {
-    if (!this.loader || this.loaded || author.trim() === '') return;
+    if (!this.loader || this.loaded || this.draftAtRisk || author.trim() === '') return;
     const seq = ++this.offerSeq; // 只认最后一次检查的结果:先发出的检查晚回来,不能盖掉后来的
     let has = false;
     let err = '';
-    try { has = (await this.loader(author)) !== null; } catch (e) { err = e instanceof Error ? e.message : String(e); }
-    if (this.closed || seq !== this.offerSeq || this.author !== author || this.loaded) return;
+    try { has = (await this.loader(author, this.week)) !== null; } catch (e) { err = e instanceof Error ? e.message : String(e); }
+    if (this.closed || seq !== this.offerSeq || this.author !== author || this.loaded || this.draftAtRisk) return;
     this.offer = has ? author : null; // 载入会失败的不给「载入」按钮,只显示原因
     this.loadError = err;
     this.drawLoadArea(); // 只重画这一小块:不清掉别的提示,输入焦点也不丢
   }
+
+  private weekLabel(): string { return this.week === mondayOf(this.today) ? '本周' : '所选周'; }
 
   /** 作者框下面的载入提示:失败原因,或「载入 X 的已存周报」按钮。 */
   private drawLoadArea(): void {
@@ -133,9 +220,9 @@ export class ReportModal extends Modal {
     if (this.loadBtn) { this.controls = this.controls.filter(c => c !== this.loadBtn); this.loadBtn = null; } // 旧按钮已脱离页面,不再跟着忙碌态
     area.empty();
     if (this.loadError !== '') area.createDiv({ cls: 'df-msg df-error load-note', text: this.loadError, attr: ALERT_ATTR });
-    if (this.offer !== null && !this.loaded) {
+    if (this.offer !== null && !this.loaded && !this.draftAtRisk) {
       const who = this.offer;
-      const ld = this.track(area.createEl('button', { text: `载入「${who}」本周已存的周报(会替换当前草稿)`, cls: 'df-btn load-saved' }));
+      const ld = this.track(area.createEl('button', { text: `载入「${who}」${this.weekLabel()}已存的周报(会替换当前草稿)`, cls: 'df-btn load-saved' }));
       ld.disabled = this.busy;
       this.loadBtn = ld;
       ld.addEventListener('click', () => { void this.load(who, false); });
@@ -151,6 +238,7 @@ export class ReportModal extends Modal {
 
   private extra(): DraftExtra {
     return {
+      week: this.week,
       affairs: this.affairs.split('\n'),
       ...(this.loaded ? { base: this.loaded.snapshot } : {}),
       ...(this.plan ? { confirmedRemovals: this.plan.remove.map(r => r.id) } : {}),
@@ -176,22 +264,25 @@ export class ReportModal extends Modal {
       dialogCloseOnly(contentEl, () => this.close());
       return;
     }
-    const field = dialogField(body, this.loaded ? '作者 · 正在编辑这位作者本周已保存的周报' : '作者 · 一人一周一篇,别人的周报不会被覆盖');
+    this.drawWeekPicker(body);
+    const field = dialogField(body, this.loaded ? `作者 · 正在编辑这位作者${this.weekLabel()}已保存的周报` : '作者 · 一人一周一篇,别人的周报不会被覆盖');
     const who = this.track(field.createEl('input', { type: 'text', cls: 'author', placeholder: '你的名字' }));
     who.value = this.author;
     who.addEventListener('input', () => {
-      if (this.busy) return;
+      if (this.busy || this.draftAtRisk) return;
       this.author = who.value; this.clearPlan();
       this.offerSeq++; // 作者变了:还在路上的检查结果一律作废
       if (this.offer !== null || this.loadError !== '') { this.offer = null; this.loadError = ''; this.drawLoadArea(); }
     });
     who.addEventListener('change', () => { if (!this.busy) void this.checkOffer(who.value); });
+    if (this.draftAtRisk) this.fixed.add(who);
     if (this.loaded) {
       this.fixed.add(who); // 草稿属于这份周报:换作者要先清空草稿,免得把它保存到别人名下
       const sw = this.track(field.parentElement!.createEl('button', { text: '换作者(清空草稿)', cls: 'df-btn df-ghost switch-author' }));
+      if (this.draftAtRisk) this.fixed.add(sw);
       sw.addEventListener('click', () => {
-        if (this.busy) return;
-        this.loaded = null; this.rows = [this.blankRow(this.today)]; this.affairs = ''; this.author = ''; this.offer = null; this.loadError = '';
+        if (this.busy || this.draftAtRisk) return;
+        this.loaded = null; this.rows = [this.blankRow(this.defaultDay())]; this.affairs = ''; this.author = ''; this.offer = null; this.loadError = '';
         this.plan = null; this.rev++; this.draw('');
       });
     }
@@ -468,7 +559,7 @@ export class ReportModal extends Modal {
       // 说清发生了什么、数据现在的状态、下一步(issue #11);表格或数据本身的问题(ReportError)原话已经说清楚,原样显示
       const kind = e instanceof ReportError ? 'invalid' : e instanceof CommitPendingError ? 'pending' : e instanceof WritesPausedError ? 'paused' : 'failed';
       if (this.closed) new Notice(`${e instanceof CommitPendingError ? '周报保存的结果待确认' : '周报没有保存成功'}:${msg}`, 10000);
-      this.draftAtRisk = kind === 'pending' || kind === 'paused';
+      this.draftAtRisk ||= kind === 'pending' || kind === 'paused';
       if (!this.closed) this.draw(saveFailureText(kind, msg));
     }
   }
@@ -477,6 +568,7 @@ export class ReportModal extends Modal {
     this.closed = true;
     this.planEl = null;
     this.loadArea = null;
+    this.weekDate = null;
     this.controls = [];
     this.saveBtn = null;
     this.contentEl.empty();

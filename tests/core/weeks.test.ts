@@ -13,6 +13,9 @@ describe('isoWeekKey / mondayOf', () => {
     expect(isoWeekKey('2027-01-01')).toBe('2026-W53');
     expect(isoWeekKey('2024-12-30')).toBe('2025-W01');
   });
+  it('uses the four-digit year selected in a date field, including years below 100', () => {
+    expect(isoWeekKey('0007-01-04')).toBe('0007-W01');
+  });
 });
 
 describe('author and report path', () => {

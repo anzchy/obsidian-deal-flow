@@ -137,11 +137,11 @@ export default class DealFlowPlugin extends Plugin {
         const week = mondayOf(today);
         const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
         new ReportModal(this.app, listDeals(files), week, today, remembered,
-          (rows, author, extra) => previewReport(this.app, { author, week, rows, affairs: extra.affairs, ...(extra.base ? { base: extra.base } : {}) }),
+          (rows, author, extra) => previewReport(this.app, { author, week: extra.week, rows, affairs: extra.affairs, ...(extra.base ? { base: extra.base } : {}) }),
           async (rows, author, extra) => {
             // 不经过 reportErrors:失败要抛给弹窗,弹窗保持打开、草稿保留。
             const { plan, path, warnings } = await saveReport(this.app, {
-              author, week, rows, affairs: extra.affairs,
+              author, week: extra.week, rows, affairs: extra.affairs,
               ...(extra.base ? { base: extra.base } : {}), ...(extra.confirmedRemovals ? { confirmedRemovals: extra.confirmedRemovals } : {}),
             });
             if (!plan.noop) { // 没有任何改动:什么都不写,连插件数据也不动
@@ -158,7 +158,7 @@ export default class DealFlowPlugin extends Plugin {
             else new Notice(`已保存周报(${path}):新增 ${plan.add.length} 条、改动 ${plan.update?.length ?? 0} 条、移除 ${plan.remove.length} 条事件${stage}`);
           },
           listEngagements(files),
-          author => loadSavedReport(this.app, author, week),
+          (author, selectedWeek) => loadSavedReport(this.app, author, selectedWeek),
         ).open();
       }),
     });
