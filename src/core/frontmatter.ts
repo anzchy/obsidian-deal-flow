@@ -63,17 +63,19 @@ function locate(text: string): Fences | null {
 // ───── 词法:引号、注释、流式括号(解析、写入、检查共用一份,审计 r2 总原则) ─────
 
 /** 扫描状态:还差几个流式闭合符、是否在引号里。 */
-interface ScanState { depth: number; quote: string | null }
+interface ScanState { depth: number; quote: string | null; /** 正处在一个标量的起点(值的开头,或流式里 `[ { ,` 与 `: ` 之后,中间只隔空白) */ start?: boolean }
 
 /**
  * 扫描一行的值部分(可接着上一行的状态,用于多行流式写法):
- * - 引号只在**词元起点**才算开始(行首、空白或 `[ { , :` 之后;`O'Reilly` 里的 `'` 不是,审计 r2 M1);
+ * - 引号只在 **YAML 标量的起点**才算开始(值的开头,或流式里 `[`、`{`、`,`、`: ` 之后,中间只隔空白);
+ *   普通标量中间的 `'` 不是引号(`示例 '甲`、`[曾用 '甲]`、`O'Reilly`,审计 r2 M1、r3 M1);
  * - 双引号里的 `\` 转义、单引号里的 `''` 转义;
  * - 引号之外、空白之后的 `#` 开始注释,本行到此为止。
  * 返回去掉注释后的文字与扫描后的状态。
  */
 function scanLine(s: string, st: ScanState = { depth: 0, quote: null }): { text: string; state: ScanState } {
   let { depth, quote } = st;
+  let start = st.start ?? true;
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
     if (quote) {
@@ -82,13 +84,16 @@ function scanLine(s: string, st: ScanState = { depth: 0, quote: null }): { text:
       else if (c === quote) quote = null;
       continue;
     }
-    const atStart = i === 0 || /[\s[{,:]/.test(s[i - 1]!);
-    if ((c === '"' || c === "'") && atStart) quote = c;
-    else if (c === '#' && (i === 0 || /\s/.test(s[i - 1]!))) return { text: s.slice(0, i).trimEnd(), state: { depth, quote } };
-    else if (c === '[' || c === '{') depth++;
-    else if (c === ']' || c === '}') depth--;
+    if (/\s/.test(c)) continue; // 空白不改变「是否在起点」
+    if (c === '#' && (i === 0 || /\s/.test(s[i - 1]!))) return { text: s.slice(0, i).trimEnd(), state: { depth, quote, start } };
+    if ((c === '"' || c === "'") && start) { quote = c; start = false; }
+    else if (c === '[' || c === '{') { depth++; start = true; }
+    else if (c === ']' || c === '}') { depth--; start = false; }
+    else if (c === ',' && depth > 0) start = true;
+    else if (c === ':' && depth > 0 && (i + 1 === s.length || /\s/.test(s[i + 1]!))) start = true;
+    else start = false;
   }
-  return { text: s, state: { depth, quote } };
+  return { text: s, state: { depth, quote, start } };
 }
 
 /** 去掉不在引号里的行尾 # 注释。 */
@@ -152,7 +157,7 @@ function valueSpan(lines: readonly string[], idx: number): Span {
     let st = first.state;
     if (st.quote !== null) return openAs(st);
     if (st.depth <= 0) {
-      const next = lines.slice(idx + 1).findIndex(l => l.trim() !== '');
+      const next = lines.slice(idx + 1).findIndex(l => l.trim() !== '' && !/^\s*#/.test(l)); // 缩进的注释不是续行(审计 r3 M1)
       if (next !== -1 && /^\s+\S/.test(lines[idx + 1 + next]!)) return unsafe({ kind: 'flow', end: idx, safe: true, value }, '下面跟着缩进的续行');
       return tail({ kind: 'flow', end: idx, safe: true, value });
     }
@@ -236,7 +241,7 @@ function needsQuote(s: string): boolean {
   if (RESERVED.has(s.toLowerCase())) return true;
   if (s !== s.trim()) return true;
   if (/^[-?:,[\]{}#&*!|>'"%@`]/.test(s)) return true;
-  if (/: |:$|\s#|[\n\r\t]/.test(s)) return true; // `\s#` 含不换行空格等所有空白后跟 #
+  if (/: |:$|\s#|[\n\r\t\u0085\u2028\u2029]/.test(s)) return true; // `\s#` 含不换行空格等所有空白后跟 #
   if (s.includes(',') || s.includes('[') || s.includes(']') || s.includes('{') || s.includes('}')) return true;
   return false;
 }
@@ -244,7 +249,8 @@ function needsQuote(s: string): boolean {
 function fmtScalar(v: Scalar): string {
   if (v === null) return '';
   if (typeof v === 'boolean') return v ? 'true' : 'false';
-  return needsQuote(v) ? JSON.stringify(v) : v;
+  // JSON 不转义 U+0085/U+2028/U+2029:手动转成 \uXXXX,插件写出的笔记永远是简单属性区(审计 r3 M1)
+  return needsQuote(v) ? JSON.stringify(v).replace(/[\u0085\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : v;
 }
 
 function fmtLine(k: string, v: Value): string {
@@ -256,10 +262,131 @@ export function serializeFrontmatter(data: Frontmatter): string {
   return ['---', ...Object.entries(data).map(([k, v]) => fmtLine(k, v)), '---', ''].join('\n');
 }
 
-/** 一个属性不能被安全改写:写入方在写之前抛出它,笔记不动(审计 r2 H1)。line 是整篇笔记里的行号。 */
+// ───── 简单属性区(白名单,审计 r3):写入与删除保护只认这一种写法,拿不准就失败即安全 ─────
+
+/** 属性区是否「简单」:是,或不是的原因与整篇笔记里的行号(从 1 起)。 */
+export type Simplicity = { ok: true } | { ok: false; line: number; why: string };
+
+const lineAt = (text: string, index: number): number => text.slice(0, index).split('\n').length;
+/** 值或列表项开头不允许的字符:锚点、别名、标签、块文字、保留字符(审计 r3 H2、H3、H4)。 */
+const INDICATOR = /^[&*!|>%@`]/;
+
+/** 单行的值(或块列表项)是不是白名单里的写法;是返回 null,不是返回原因。空串算简单(空值)。 */
+function simpleValueProblem(v: string): string | null {
+  if (v === '') return null;
+  if (v.startsWith('#')) return '属性名(或列表项)后面带了注释';
+  if (INDICATOR.test(v)) return '值以锚点、别名、标签或块文字符号(& * ! | > 等)开头';
+  if (/^[-?:](\s|$)/.test(v)) return '值以「- 」「? 」「: 」开头';
+  if (v.startsWith('"')) return /^"(?:[^"\\]|\\.)*"$/.test(v) ? null : '双引号没有配对,或引号后面还有内容';
+  if (v.startsWith("'")) return /^'(?:[^']|'')*'$/.test(v) ? null : '单引号没有配对,或引号后面还有内容';
+  if (v.startsWith('[') || v.startsWith('{')) {
+    // 单行流式:引号只在标量起点算,括号配对且恰好在行尾闭合;里面没有注释、锚点、别名、标签
+    let depth = 0, quote: string | null = null, start = true;
+    for (let i = 0; i < v.length; i++) {
+      const c = v[i]!;
+      if (quote) {
+        if (c === '\\' && quote === '"') i++;
+        else if (c === "'" && quote === "'" && v[i + 1] === "'") i++;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (/\s/.test(c)) continue;
+      if (c === '#' && /\s/.test(v[i - 1] ?? '')) return '值后面带了注释';
+      if (start && INDICATOR.test(c)) return '列表里有锚点、别名或标签';
+      if ((c === '"' || c === "'") && start) { quote = c; start = false; }
+      else if (c === '[' || c === '{') { depth++; start = true; }
+      else if (c === ']' || c === '}') { depth--; start = false; if (depth === 0 && v.slice(i + 1).trim() !== '') return '列表闭合之后还有内容'; if (depth < 0) return '括号不配对'; }
+      else if (c === ',') start = true;
+      else if (c === ':' && /\s|$/.test(v[i + 1] ?? '')) start = true;
+      else start = false;
+    }
+    if (quote) return '列表里的引号没有配对';
+    return depth === 0 ? null : '列表或花括号没有在这一行闭合';
+  }
+  if (/\s#/.test(v)) return '值后面带了注释';
+  if (/:(\s|$)/.test(v)) return '值里有「: 」';
+  return null;
+}
+
+/**
+ * 「简单属性区」判定(审计 r3):所有要写属性、或要依赖解析结果做删除保护的入口都先问它,不各自再实现。
+ * 简单 = 整篇没有单独的回车符(CR)、没有混用两种换行、没有 U+0085/U+2028/U+2029,不含 Tab;属性区(两行 --- 之间)每一行只能是:
+ *   ① 空行;② 独立的注释行(`#` 开头,可缩进;但不能夹在属性与它的列表项之间或列表项之间);
+ *   ③ 顶格的 `键: 值`——键是普通的词(不以 `- ` `?` `:` `,` `[` `]` `{` `}` `#` `&` `*` `!` `|` `>` `%` `@` 反引号开头,不含引号、反斜杠、Tab,不是 `<<`,冒号前没有空格,不重复),
+ *      值为空,或单行的普通文字、成对的引号文字、在这一行闭合的 `[…]`/`{…}`;值后面不带注释,不以锚点 `&`、别名 `*`、标签 `!`、块文字 `|`/`>` 开头;
+ *   ④ 块列表项 `- 项`(顶格或缩进),只能紧跟在一个空值的 `键:` 或上一个列表项之后,同一列表缩进一致,项的值同 ③。
+ * 没有属性区的笔记算简单,除非开头的 --- 写坏了或没有闭合(这时追加一块属性区会和那块写坏的重复)。
+ * 不简单时:写入拒绝、笔记逐字节不变;事件按受保护处理、不可删除;读取仍尽力读。
+ */
+export function isSimplePropertyArea(content: string): Simplicity {
+  const bad = (index: number, why: string): Simplicity => ({ ok: false, line: lineAt(content, index), why });
+  if (content.includes('\r\n')) { const lf = /(^|[^\r])\n/.exec(content); if (lf) return bad(lf.index + lf[1]!.length, '混用了两种换行符(Windows 与 Unix)'); }
+  // 单独的回车符与特殊换行字符只看属性区(含两行 ---);定位不到属性区时(如整篇只用 CR)看整篇
+  const located = locate(content.replace(/\r\n/g, '\n'));
+  const headLen = located ? content.length - located.rest.replace(/\n/g, content.includes('\r\n') ? '\r\n' : '\n').length : content.length;
+  const head = content.slice(0, headLen);
+  const cr = /\r(?!\n)/.exec(head);
+  if (cr) return bad(cr.index, '有单独的回车符(CR)换行');
+  const odd = /[\u0085\u2028\u2029]/.exec(head);
+  if (odd) return bad(odd.index, '有特殊的换行字符(U+0085、U+2028 或 U+2029)');
+  const text = content.replace(/\r\n/g, '\n');
+  const f = locate(text);
+  if (!f) {
+    const body = text.startsWith(BOM) ? text.slice(BOM.length) : text;
+    if (/^---[ \t]*(\n|$)/.test(body)) return { ok: false, line: 1, why: '属性区以 --- 开头但没有闭合' };
+    if (brokenBlockData(text) !== null) return { ok: false, line: body.split('\n').findIndex(l => l.trim() !== '') + 1, why: '开头的属性区写坏了(--- 不在第一行、写法不对或缺少开头的 ---)' };
+    return { ok: true };
+  }
+  const lines = f.block === '' ? [] : f.block.split('\n');
+  const seen = new Set<string>();
+  let prev: 'none' | 'emptyKey' | 'item' = 'none';
+  let itemIndent = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    const no = i + 2;
+    const no_ = (why: string): Simplicity => ({ ok: false, line: no, why });
+    if (l.includes('\t')) return no_('有 Tab');
+    if (l.trim() === '' || /^ *#/.test(l)) {
+      // 夹在 `键:` 与列表项之间、或列表项之间的空行与注释:替换列表时会被吞掉,不简单
+      const next = lines.slice(i + 1).find(x => x.trim() !== '' && !/^ *#/.test(x));
+      if (prev !== 'none' && next !== undefined && /^ *-( |$)/.test(next)) return no_('列表项之间(或属性与它的列表项之间)夹着空行或注释');
+      prev = 'none';
+      continue;
+    }
+    const item = /^( *)-( +(.*)|)$/.exec(l);
+    if (item) {
+      if (prev === 'none') return no_('列表项前面没有属性名');
+      if (prev === 'item' && item[1]!.length !== itemIndent) return no_('同一个列表的缩进不一致');
+      itemIndent = item[1]!.length;
+      const why = simpleValueProblem((item[3] ?? '').trim());
+      if (why !== null) return no_(why);
+      prev = 'item';
+      continue;
+    }
+    if (/^\s/.test(l)) return no_('有缩进的内容(嵌套的属性或多行文字)');
+    const sk = splitKey(l);
+    if (sk === null) return no_('这一行读不懂(不是「属性: 值」)');
+    const k = sk.rawKey;
+    if (k !== k.trim()) return no_('冒号前有空格');
+    if (k === '<<') return no_('合并键 <<');
+    if (/^[-?:,[\]{}#&*!|>%@`]/.test(k) && !/^-[^\s]/.test(k)) return no_('属性名以特殊符号开头');
+    if (/["'\\]/.test(k)) return no_('属性名带引号或反斜杠');
+    if (seen.has(sk.key)) return no_(`属性 ${sk.key} 重复了`);
+    seen.add(sk.key);
+    const v = sk.rest.trim();
+    if (sk.rest !== '' && !/^ /.test(sk.rest)) return no_('冒号后面不是空格');
+    const why = simpleValueProblem(v);
+    if (why !== null) return no_(why);
+    prev = v === '' ? 'emptyKey' : 'none';
+    itemIndent = -1;
+  }
+  return { ok: true };
+}
+
+/** 一个属性不能被安全改写:写入方在写之前抛出它,笔记不动(审计 r2 H1、r3)。line 是整篇笔记里的行号。 */
 export class UnsafePropertyError extends Error {
   constructor(readonly key: string, readonly line: number, readonly why: string) {
-    super(`第 ${line} 行的属性 ${key} ${why},插件没法安全地改写它;为避免改坏笔记,这次没有写入。请先把它改成一行的写法(如「${key}: [甲, 乙]」或块列表)再试。`);
+    super(`这篇笔记的属性区写法插件不能安全修改(第 ${line} 行:${why}),为避免改坏笔记,这次没有写入。请在 Obsidian 里直接改 ${key}。`);
     this.name = 'UnsafePropertyError';
   }
 }
@@ -276,41 +403,33 @@ function keyHits(lines: readonly string[], key: string): number[] {
   return hits;
 }
 
-/** 安全检查与写入共用的判断:没有这个键、能安全替换哪几行、或为什么不能写。 */
-type KeyCheck = { state: 'absent' } | { state: 'ok'; idx: number; end: number } | { state: 'unsafe'; line: number; why: string };
-function checkKey(lines: readonly string[], key: string): KeyCheck {
-  const hits = keyHits(lines, key);
-  if (hits.length === 0) return { state: 'absent' };
-  if (hits.length > 1) return { state: 'unsafe', line: hits[1]! + 2, why: `重复了(第 ${hits.map(h => h + 2).join('、')} 行都有)` };
-  const span = valueSpan(lines, hits[0]!);
-  if (!span.safe) return { state: 'unsafe', line: hits[0]! + 2, why: span.why ?? '写法插件读不准' };
-  return { state: 'ok', idx: hits[0]!, end: span.end };
-}
-
 /**
  * 只替换(或追加)一个属性,frontmatter 里其余的字节原样保留(含注释、嵌套结构、BOM、围栏的写法)。
  * 用于修改用户可能手改过的笔记:绝不重新序列化整块 frontmatter。
  * 开头是 `---` 但没有闭合时抛错而不是改动正文;完全没有 frontmatter 时才新建一块。
- * 这个键重复、或它的值占几行拿不准(多行的 [ … ]、没闭合、底下有嵌套…)时抛 UnsafePropertyError,不猜(审计 r2 H1)。
+ * 属性区不是「简单属性区」(isSimplePropertyArea)时抛 UnsafePropertyError,笔记不动,不猜(审计 r3)。
  */
 export function setFrontmatterKey(content: string, key: string, value: Value): string {
+  const simple = isSimplePropertyArea(content);
+  if (!simple.ok) throw new UnsafePropertyError(key, simple.line, simple.why);
   const crlf = content.includes('\r\n');
-  // 同一篇笔记里既有 CRLF 又有单独的 LF:统一换行再还原会把正文里原来的换行整篇改掉。宁可停下,也不改动正文。
-  if (crlf && /(^|[^\r])\n/.test(content)) throw new Error('这篇笔记里混用了两种换行符(Windows 与 Unix),为避免改动正文,已停止。请先统一换行再试。');
   const text = crlf ? content.replace(/\r\n/g, '\n') : content;
   const line = fmtLine(key, value);
   const f = locate(text);
   let out: string;
   if (!f) {
     const body = text.startsWith(BOM) ? text.slice(BOM.length) : text;
-    if (/^---[ \t]*(\n|$)/.test(body)) throw new Error('这篇笔记开头有 frontmatter 标记但没有闭合(缺少单独一行的 ---),为避免改动正文,已停止。请先修好它。');
     out = `${text.startsWith(BOM) ? BOM : ''}---\n${line}\n---\n${body}`;
   } else {
+    // 简单属性区:键唯一,值只占这一行,空值时再加紧跟着的列表项
     const lines = f.block === '' ? [] : f.block.split('\n');
-    const c = checkKey(lines, key);
-    if (c.state === 'unsafe') throw new UnsafePropertyError(key, c.line, c.why);
-    if (c.state === 'absent') lines.push(line);
-    else lines.splice(c.idx, c.end - c.idx + 1, line);
+    const idx = lines.findIndex(l => splitKey(l)?.key === key);
+    if (idx === -1) lines.push(line);
+    else {
+      let end = idx;
+      if (splitKey(lines[idx]!)!.rest.trim() === '') while (end + 1 < lines.length && /^ *-( |$)/.test(lines[end + 1]!)) end++;
+      lines.splice(idx, end - idx + 1, line);
+    }
     out = `${f.bom}${f.openLine}${lines.length ? lines.join('\n') + '\n' : ''}${f.closeLine}${f.rest}`;
   }
   return crlf ? out.replace(/\n/g, '\r\n') : out;
@@ -322,6 +441,9 @@ export function setFrontmatterKey(content: string, key: string, value: Value): s
  */
 export function setNoteBody(content: string, rawBody: string): string {
   const body = rawBody.replace(/\r\n/g, '\n'); // 先统一成 LF,下面按原文的风格再转一次,不会出现 \r\r\n
+  // 单独的回车符、特殊换行字符:属性区可能定位不到,整篇会被当成正文换掉(审计 r3 H1)
+  const lb = isSimplePropertyArea(content);
+  if (!lb.ok && /回车符|特殊的换行/.test(lb.why)) throw new Error(`这篇笔记第 ${lb.line} 行${lb.why},为避免改动属性区,已停止。请先在编辑器里统一换行再试。`);
   const crlf = content.includes('\r\n');
   if (crlf && /(^|[^\r])\n/.test(content)) throw new Error('这篇笔记里混用了两种换行符(Windows 与 Unix),为避免改动正文,已停止。请先统一换行再试。');
   const text = crlf ? content.replace(/\r\n/g, '\n') : content;
@@ -338,21 +460,16 @@ export function setNoteBody(content: string, rawBody: string): string {
 }
 
 /**
- * 一个顶层属性在笔记里能不能被 setFrontmatterKey 安全地替换(与写入共用同一份判断,审计 r2 H1):
+ * 一个顶层属性在笔记里能不能被 setFrontmatterKey 安全地替换(只看 isSimplePropertyArea,审计 r3):
+ * - 'unsafe':属性区不是简单属性区,任何键都不写,调用方必须拒绝并报告;
  * - 'absent':没有这个键(会追加在 frontmatter 末尾;没有 frontmatter 时新建一块);
- * - 'ok':恰有一处是这个键,且它的值占哪几行是确定的;
- * - 'unsafe':重复键、冒号前有空格、值写成多行的 [ … ] 或没闭合、底下有嵌套或续行、frontmatter 没闭合、混用两种换行——
- *   调用方必须拒绝写入并报告。
+ * - 'ok':有这个键(简单属性区里键不会重复)。
  */
 export function frontmatterKeyState(content: string, key: string): 'absent' | 'ok' | 'unsafe' {
-  if (content.includes('\r\n') && /(^|[^\r])\n/.test(content)) return 'unsafe';
-  const text = content.replace(/\r\n/g, '\n');
-  const f = locate(text);
-  if (!f) {
-    const body = text.startsWith(BOM) ? text.slice(BOM.length) : text;
-    return /^---[ \t]*(\n|$)/.test(body) ? 'unsafe' : 'absent';
-  }
-  return checkKey(f.block === '' ? [] : f.block.split('\n'), key).state;
+  if (!isSimplePropertyArea(content).ok) return 'unsafe';
+  const f = locate(content.replace(/\r\n/g, '\n'));
+  if (!f) return 'absent';
+  return (f.block === '' ? [] : f.block.split('\n')).some(l => splitKey(l)?.key === key) ? 'ok' : 'absent';
 }
 
 // ───── 属性区写坏时的定位(DATA-04) ─────
@@ -504,6 +621,23 @@ export function frontmatterProblems(text: string, keys: readonly string[]): Form
     i = span.end;
   }
   return out;
+}
+
+/**
+ * 顶层属性的值按**词法**看是什么形状(审计 r3 M2):引号里的 `"{原称}"` 是文字,不加引号的 `{old: eng-1}` 是映射。
+ * 解析结果里映射会被读成一段文字,所以插件依赖的字段要用它区分「文字」与「映射」。
+ */
+export function propertyValueKind(text: string, key: string): 'absent' | 'empty' | 'text' | 'list' | 'map' | 'block' {
+  const f = locate(text.replace(/\r\n/g, '\n'));
+  if (!f) return 'absent';
+  const lines = f.block === '' ? [] : f.block.split('\n');
+  const hits = keyHits(lines, key);
+  if (hits.length === 0) return 'absent';
+  const span = valueSpan(lines, hits[0]!);
+  if (span.kind === 'block') return 'block';
+  if (span.kind === 'flow') return span.value.startsWith('{') ? 'map' : 'list';
+  if (span.kind === 'empty') return span.end > hits[0]! && lines.slice(hits[0]! + 1, span.end + 1).some(l => /^\s*-(\s|$)/.test(l)) ? 'list' : span.end > hits[0]! ? 'map' : 'empty';
+  return 'text';
 }
 
 /** 顶层属性 key 在整篇笔记里的行号(从 1 起);没有属性区或没有这个键返回 null。有重复时取第一处。 */

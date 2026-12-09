@@ -1,6 +1,6 @@
 import type { App } from 'obsidian';
 import { addAlias, applyRenameToContent, dealAliasesOf, dealNameOf, renameDeal, type Deal, type RenamePlan } from '../core/deals';
-import { frontmatterKeyState, parseFrontmatter, setFrontmatterKey } from '../core/frontmatter';
+import { isSimplePropertyArea, parseFrontmatter, setFrontmatterKey } from '../core/frontmatter';
 import { asFile, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
 
@@ -8,12 +8,12 @@ import { serialized } from './lock';
 const aliasesOf = (content: string): string[] => dealAliasesOf(parseFrontmatter(content).data);
 const nameOf = (content: string): string | null => dealNameOf(parseFrontmatter(content).data);
 /**
- * name、aliases 的写法替换器能不能安全改(多行流式列表、重复的键、冒号前有空格等不能):不能就停下说明,绝不写出半截的 YAML。
- * 读取已经容忍这些写法(审计 r1 G3),写入不能跟着放宽。
+ * 写之前先问 isSimplePropertyArea(审计 r3):属性区不是简单属性区就停下说明,笔记逐字节不变,绝不写出半截的 YAML 或吞掉注释。
+ * 读取已经容忍这些写法,写入不跟着放宽。
  */
 function assertEditable(content: string, keys: readonly string[], path: string): void {
-  const bad = keys.filter(k => frontmatterKeyState(content, k) === 'unsafe');
-  if (bad.length > 0) throw new Error(`「${path}」里属性 ${bad.join('、')} 的写法插件无法安全修改(例如写成了多行的 [ … ]、重复出现、或冒号前有空格),为避免改坏这篇笔记,已停止。请在 Obsidian 里把它改成一行(如 aliases: [甲, 乙])或块列表后再试。`);
+  const s = isSimplePropertyArea(content);
+  if (!s.ok) throw new Error(`「${path}」第 ${s.line} 行:${s.why}。这篇笔记的属性区写法插件不能安全修改,为避免改坏它,已停止;请在 Obsidian 里直接改 ${keys.join('、')}。`);
 }
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 

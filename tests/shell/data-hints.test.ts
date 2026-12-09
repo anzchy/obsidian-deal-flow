@@ -267,8 +267,8 @@ describe('identity edits refuse a multi-line aliases list instead of half-writin
     const P = '项目/示例项目甲.md';
     fake.store.set(P, fake.store.get(P)!.replace('aliases: []', 'aliases: [\n  甲,\n  乙\n]'));
     const before = fake.store.get(P);
-    await expect(addAliasToDeal(fake.app as never, dealId, '丙')).rejects.toThrow(/属性 aliases 的写法插件无法安全修改/);
-    await expect(renameDealNote(fake.app as never, dealId, '示例项目丙')).rejects.toThrow(/无法安全修改/);
+    await expect(addAliasToDeal(fake.app as never, dealId, '丙')).rejects.toThrow(/属性区写法插件不能安全修改.*aliases/);
+    await expect(renameDealNote(fake.app as never, dealId, '示例项目丙')).rejects.toThrow(/不能安全修改/);
     expect(fake.store.get(P)).toBe(before);
   });
 });
@@ -280,31 +280,20 @@ describe('identity edits share the writer\'s value span (r2 H1)', () => {
     const { fake, dealId } = await seed();
     fake.store.set(P, fake.store.get(P)!.replace('aliases: []', 'aliases: [甲别名,\n]'));
     const before = fake.store.get(P);
-    await expect(addAliasToDeal(fake.app as never, dealId, '丙')).rejects.toThrow(/属性 aliases 的写法插件无法安全修改/);
-    await expect(renameDealNote(fake.app as never, dealId, '示例项目丙')).rejects.toThrow(/无法安全修改/);
+    await expect(addAliasToDeal(fake.app as never, dealId, '丙')).rejects.toThrow(/属性区写法插件不能安全修改.*aliases/);
+    await expect(renameDealNote(fake.app as never, dealId, '示例项目丙')).rejects.toThrow(/不能安全修改/);
     expect(fake.store.get(P)).toBe(before);
     expect(fake.store.has('项目/示例项目丙.md')).toBe(false);
   });
-  it('`aliases: # 旧称` with a block list: 为项目添加别名 works and changes only the list lines', async () => {
-    const { fake, dealId } = await seed();
-    fake.store.set(P, fake.store.get(P)!.replace('aliases: []', 'aliases: # 旧称\n  - 甲\n  - 乙'));
-    const before = fake.store.get(P)!;
-    const at = before.split('\n').indexOf('aliases: # 旧称') + 1;
-    await addAliasToDeal(fake.app as never, dealId, '丙');
-    const after = fake.store.get(P)!;
-    expect(parseFrontmatter(after).data.aliases).toEqual(['甲', '乙', '丙']);
-    // 字节上只有这三行(键与两个列表项)换成一行,其余逐字节不变
-    const b = before.split('\n');
-    expect(after).toBe([...b.slice(0, at - 1), 'aliases: [甲, 乙, 丙]', ...b.slice(at + 2)].join('\n'));
-  });
-  it('`aliases: # 旧称` with a block list: 重命名项目 works, only name/aliases/title lines change', async () => {
-    const { fake, dealId } = await seed();
-    fake.store.set(P, fake.store.get(P)!.replace('aliases: []', 'aliases: # 旧称\n  - 甲'));
-    const plan = await renameDealNote(fake.app as never, dealId, '示例项目丙');
-    const after = fake.store.get(plan.toPath)!;
-    expect(parseFrontmatter(after).data.aliases).toEqual(['甲', '示例项目甲']);
-    expect(after).not.toMatch(/^\s*- 甲$/m);
-    expect(after).not.toContain('# 旧称');
-    expect(after.match(/^aliases:/gm)).toHaveLength(1);
+  it('`aliases: # 旧称` with a block list (and a comment between items): both commands refuse, note byte-for-byte (r3 H4)', async () => {
+    for (const form of ['aliases: # 旧称\n  - 甲\n  - 乙', 'aliases:\n  - 甲\n  # 说明\n  - 乙']) {
+      const { fake, dealId } = await seed();
+      fake.store.set(P, fake.store.get(P)!.replace('aliases: []', form));
+      const before = fake.store.get(P);
+      await expect(addAliasToDeal(fake.app as never, dealId, '丙')).rejects.toThrow(/第 \d+ 行:.*属性区写法插件不能安全修改.*请在 Obsidian 里直接改 aliases/);
+      await expect(renameDealNote(fake.app as never, dealId, '示例项目丙')).rejects.toThrow(/不能安全修改.*name、aliases/);
+      expect(fake.store.get(P), form).toBe(before);
+      expect(fake.store.has('项目/示例项目丙.md')).toBe(false);
+    }
   });
 });

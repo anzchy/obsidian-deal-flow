@@ -167,7 +167,7 @@ import { setFrontmatterKey } from '../../src/core/frontmatter';
 const CUSTOM = '-备注: 合法属性\n回访:二期: 值\n多行: |\n  第一行\t带 Tab\n  \t以 Tab 开头\n';
 const addCustom = (t: string): string => t.replace(/\n---\n/, `\n${CUSTOM}---\n`);
 
-describe('valid user properties never lock a report (r1 H1)', () => {
+describe('valid user properties never lock a report; events with them are read-only (r1 H1, r3)', () => {
   it('on the report, a plain event and a locked event: loads, edits and saves, and every custom line is kept', () => {
     const v = saved();
     let locked = v.get('事件/ev-00000003.md')!;
@@ -178,14 +178,17 @@ describe('valid user properties never lock a report (r1 H1)', () => {
     const l = loadReport(v, '作者甲', W)!;
     expect(l.rows.map(r => r.eventId)).toEqual(['ev-00000001', 'ev-00000003', 'ev-00000002']);
     expect(l.rows[1]!.locked).toBeDefined();
-    // 改普通事件的正文 → 生成编辑保存计划并落到 vault 上
-    const rows = l.rows.map(r => (r.eventId === 'ev-00000001' ? { ...r, text: '第一条(改过)' } : r));
+    // 审计 r3:事件笔记的属性区不是简单属性区(块文字、Tab)→ 按受保护处理,只读;周报本身照常编辑保存
+    expect(l.rows[0]!.locked).toMatch(/插件读不全\(事件笔记第 \d+ 行:.*\),按受保护处理/);
+    expect(() => buildSave(v, { author: '作者甲', week: W, rows: l.rows.map(r => (r.eventId === 'ev-00000001' ? { ...r, text: '改' } : r)), base: l.snapshot }, rng('0000000a'))).toThrowError(/不可修改/);
+    // 改普通事件(没有自定义属性)的正文 → 生成编辑保存计划并落到 vault 上
+    const rows = l.rows.map(r => (r.eventId === 'ev-00000002' ? { ...r, text: '第二条(改过)' } : r));
     const r = buildSave(v, { author: '作者甲', week: W, rows, base: l.snapshot }, rng('0000000a'));
     for (const x of r.replaces) v.set(x.path, x.after);
-    expect(r.replaces.map(x => x.path).sort()).toEqual([RP, '事件/ev-00000001.md'].sort());
+    expect(r.replaces.map(x => x.path).sort()).toEqual([RP, '事件/ev-00000002.md'].sort());
     for (const p of [RP, '事件/ev-00000001.md', '事件/ev-00000003.md']) expect(v.get(p), p).toContain(CUSTOM);
-    expect(v.get('事件/ev-00000001.md')).toContain('第一条(改过)');
-    expect(loadReport(v, '作者甲', W)!.rows[0]!.text).toBe('第一条(改过)');
+    expect(v.get('事件/ev-00000002.md')).toContain('第二条(改过)');
+    expect(loadReport(v, '作者甲', W)!.rows.find(x => x.eventId === 'ev-00000002')!.text).toBe('第二条(改过)');
   });
 });
 
@@ -276,10 +279,11 @@ describe('r1b G3: valid YAML on a report and its events loads and saves', () => 
     const v = saved();
     for (const p of [RP, '事件/ev-00000001.md']) v.set(p, v.get(p)!.replace(/\n---\n/, `\n${extra}---\n`));
     const l = loadReport(v, '作者甲', W)!;
-    const rows = l.rows.map(r => (r.eventId === 'ev-00000001' ? { ...r, text: '改过' } : r));
+    expect(l.rows[0]!.locked).toMatch(/按受保护处理/); // 事件的属性区不简单(审计 r3)
+    const rows = l.rows.map(r => (r.eventId === 'ev-00000002' ? { ...r, text: '改过' } : r));
     const r = buildSave(v, { author: '作者甲', week: W, rows, base: l.snapshot }, rng('0000000a'));
     for (const x of r.replaces) v.set(x.path, x.after);
     for (const p of [RP, '事件/ev-00000001.md']) expect(v.get(p)).toContain(extra);
-    expect(loadReport(v, '作者甲', W)!.rows[0]!.text).toBe('改过');
+    expect(loadReport(v, '作者甲', W)!.rows.find(x => x.eventId === 'ev-00000002')!.text).toBe('改过');
   });
 });

@@ -42,12 +42,20 @@ describe('createEngagementAndOpen', () => {
 
   it('edits only the summary line of a project note the user has hand-edited', async () => {
     const { fake, deal } = await seed();
-    const handEdited = fake.store.get(deal.path)!.replace('tags: [deal]', 'tags: [deal]\n# 我的备注\nowner:\n  name: 张三\n');
+    const handEdited = fake.store.get(deal.path)!.replace('tags: [deal]', 'tags: [deal]\n# 我的备注\nowner: 张三');
     fake.store.set(deal.path, handEdited);
     await createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '主基金' }, () => '11111111', '2026-12-03');
     const after = fake.store.get(deal.path)!;
-    expect(after).toContain('# 我的备注\nowner:\n  name: 张三\n');
+    expect(after).toContain('# 我的备注\nowner: 张三\n');
     expect(after).toContain('engagement_summary: [主基金 · 线索]');
+  });
+  it('a project note whose property area is not simple (nested property) is not touched; the engagement is still created (r3)', async () => {
+    const { fake, deal } = await seed();
+    const handEdited = fake.store.get(deal.path)!.replace('tags: [deal]', 'tags: [deal]\nowner:\n  name: 张三');
+    fake.store.set(deal.path, handEdited);
+    await createEngagementAndOpen(fake.app as never, { dealId: deal.id, fund: '主基金' }, () => '11111111', '2026-12-03');
+    expect(fake.store.get(deal.path)).toBe(handEdited);
+    expect([...fake.store.keys()].some(k => k.startsWith('跟进/'))).toBe(true);
   });
 });
 

@@ -244,7 +244,7 @@ export function activityPlan(vault: VaultFiles, scope?: ActivityScope): Activity
   for (const [path, want] of derivedFields(vault, scope, a)) {
     const content = vault.get(path);
     if (content === undefined) continue;
-    // 用一个不可能存在的键探测整篇:混用换行、frontmatter 没闭合时任何键都无法安全改
+    // 整篇不是简单属性区(isSimplePropertyArea,审计 r3)时任何键都不写
     if (frontmatterKeyState(content, '\u0000') === 'unsafe') {
       if (Object.entries(want).some(([k, v]) => !sameDerived(k, parseFrontmatter(content).data[k], v))) skipped.push(path);
       continue;
@@ -276,7 +276,7 @@ export const activityEdits = (vault: VaultFiles, scope?: ActivityScope): NoteEdi
 export function describeActivityProblems(p: Pick<ActivityPlan, 'skipped' | 'conflicts' | 'attribution'>, max = 3): string[] {
   const out: string[] = [];
   const list = (xs: string[]): string => xs.slice(0, max).join('、') + (xs.length > max ? ` 等 ${xs.length} 处` : '');
-  if (p.skipped.length > 0) out.push(`有 ${p.skipped.length} 篇笔记无法安全修改(例如混用了两种换行),「最近一次」等派生值没有更新:${list(p.skipped)}。`);
+  if (p.skipped.length > 0) out.push(`有 ${p.skipped.length} 篇笔记的属性区写法插件不能安全修改(例如带注释或嵌套的属性、块文字、混用两种换行),「最近一次」等派生值没有更新:${list(p.skipped)};请在 Obsidian 里把属性区改成简单写法,或直接改这些属性。`);
   if (p.conflicts.length > 0) out.push(`有 ${p.conflicts.length} 个属性已被你自己使用或写法无法安全定位,插件没有改它们:${list(p.conflicts.map(c => `${c.path} 的 ${c.key}`))}。`);
   if (p.attribution.length > 0) out.push(`有 ${p.attribution.length} 条事件指向的跟进属于别的项目,没有计入该跟进的计时:${list(p.attribution.map(c => c.eventPath))}。`);
   return out;

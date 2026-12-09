@@ -47,10 +47,12 @@ describe('createEngagement', () => {
   });
 
   it('patches only the summary line and leaves hand-edited properties alone', () => {
-    const v = vault({ '项目/甲.md': deal('d-1', '示例项目甲', 'nested:\n  a: 1\n# 手写\n') });
+    const v = vault({ '项目/甲.md': deal('d-1', '示例项目甲', 'owner: 作者甲\n# 手写\n') });
     const r = createEngagement(v, { dealId: 'd-1', fund: '主基金' }, rng('a1b2c3d4'), TODAY);
     const p = r.patches[0]!;
-    expect(setFrontmatterKey(v.get(p.path)!, p.key, p.value)).toContain('nested:\n  a: 1\n# 手写\n');
+    expect(setFrontmatterKey(v.get(p.path)!, p.key, p.value)).toContain('owner: 作者甲\n# 手写\n');
+    // 审计 r3:有嵌套属性的项目笔记不是简单属性区,写入拒绝
+    expect(() => setFrontmatterKey(deal('d-1', '示例项目甲', 'nested:\n  a: 1\n'), p.key, p.value)).toThrowError(/不能安全修改/);
   });
 });
 

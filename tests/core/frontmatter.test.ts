@@ -61,14 +61,15 @@ describe('parseFrontmatter: re-audit regressions', () => {
 });
 
 describe('frontmatterKeyState (audit r2 H2)', () => {
-  it('reports indented children / continuation lines as unsafe, block lists and comments as ok', async () => {
+  it('whole-area simplicity: indented children, continuation lines, comments between items are unsafe; plain block lists are ok', async () => {
     const { frontmatterKeyState } = await import('../../src/core/frontmatter');
     expect(frontmatterKeyState('---\na:\n  b: 1\n---\n', 'a')).toBe('unsafe');
     expect(frontmatterKeyState('---\na:\n  续行\nc: 1\n---\n', 'a')).toBe('unsafe');
     expect(frontmatterKeyState('---\na: 文\n  续行\n---\n', 'a')).toBe('unsafe');
-    expect(frontmatterKeyState('---\na:\n  - x\n  # 注释\n\n  - y\nc: 1\n---\n', 'a')).toBe('ok');
+    expect(frontmatterKeyState('---\na:\n  - x\n  # 注释\n\n  - y\nc: 1\n---\n', 'a')).toBe('unsafe'); // 列表项之间的注释与空行(审计 r3 H4)
+    expect(frontmatterKeyState('---\na:\n  - x\n  - y\n# 列表后的注释\nc: 1\n---\n', 'a')).toBe('ok');
     expect(frontmatterKeyState('---\na:\n- x\n- y\n---\n', 'a')).toBe('ok');
-    expect(frontmatterKeyState('---\na: 2026-01-01\nb:\n  c: 1\n---\n', 'a')).toBe('ok');
+    expect(frontmatterKeyState('---\na: 2026-01-01\nb:\n  c: 1\n---\n', 'a')).toBe('unsafe'); // 别处的嵌套也让整块不简单(审计 r3)
     expect(frontmatterKeyState('---\na:\n---\n', 'a')).toBe('ok');
   });
 });

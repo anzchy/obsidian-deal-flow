@@ -162,10 +162,10 @@ describe('renameDeal (DEAL-03)', () => {
     const after = applyRenameToContent(before, renameDeal(vault({ '项目/示例项目甲.md': before }), 'd-1', '示例项目丙'));
     expect(after).toBe('--- \ndeal_id: d-1\nname: 示例项目丙\n# 示例项目甲\naliases: [示例项目甲]\n--- \n# 示例项目丙\n');
   });
-  it('block-list aliases with a commented-out item survive a rename as valid YAML', () => {
+  it('block-list aliases with a commented-out item are not simple: the rename is refused instead of swallowing the comment (r3 H4)', () => {
     const before = '---\ndeal_id: d-1\nname: 示例项目甲\naliases:\n  - 甲\n#   - 旧称\n  - 乙\ntags: [deal]\n---\n# 示例项目甲\n';
-    const after = applyRenameToContent(before, renameDeal(vault({ '项目/示例项目甲.md': before }), 'd-1', '示例项目丙'));
-    expect(parseFrontmatter(after).data).toMatchObject({ deal_id: 'd-1', name: '示例项目丙', aliases: ['甲', '乙', '示例项目甲'], tags: ['deal'] });
+    const plan = renameDeal(vault({ '项目/示例项目甲.md': before }), 'd-1', '示例项目丙');
+    expect(() => applyRenameToContent(before, plan)).toThrowError(/第 6 行:列表项之间.*不能安全修改|不能安全修改.*第 6 行/);
   });
 });
 

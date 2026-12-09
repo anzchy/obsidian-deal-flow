@@ -1,4 +1,4 @@
-import { brokenBlockData, frontmatterProblems, parseFrontmatter, propertyLine } from './frontmatter';
+import { brokenBlockData, frontmatterProblems, isSimplePropertyArea, parseFrontmatter, propertyLine, propertyValueKind } from './frontmatter';
 import { listDeals, type Deal } from './deals';
 import { FOLDERS } from './paths';
 import type { VaultFiles } from './bases';
@@ -22,7 +22,20 @@ function hasDealTag(data: Record<string, unknown>, body: string): boolean {
     const list = Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[,\s]+/) : [];
     if (list.some(isDeal)) return true;
   }
-  return /(^|\s)#deal(\/\S*)?(?=\s|$)/im.test(body);
+  // 代码围栏(``` 与 ~~~)里的 #deal 不是标签(审计 r3 M3)
+  return /(^|\s)#deal(\/\S*)?(?=\s|$)/im.test(withoutCodeFences(body));
+}
+
+/** 去掉正文里的代码围栏块(``` 或 ~~~ 开头的行到同样的结束行;没有结束行就到文末)。 */
+function withoutCodeFences(body: string): string {
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (const l of body.split('\n')) {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(l);
+    if (fence === null) { if (m) { fence = m[1]!; continue; } out.push(l); }
+    else if (m && m[1]![0] === fence[0] && m[1]!.length >= fence.length && l.trim() === m[1]) fence = null;
+  }
+  return out.join('\n');
 }
 
 export function findDealNoteProblems(vault: VaultFiles): NoteProblem[] {
@@ -63,9 +76,12 @@ export function findDealNoteProblems(vault: VaultFiles): NoteProblem[] {
     }
     // aliases 写成 true/false 或行内映射:插件忽略或误读了它(审计 r2 M1)
     const al = data.aliases;
-    if (typeof al === 'boolean' || (typeof al === 'string' && /^\{/.test(al.trim()))) {
+    if (typeof al === 'boolean' || propertyValueKind(content, 'aliases') === 'map') { // 按词法区分映射与引号里的文字(审计 r3 M2)
       out.push({ path, line: at('aliases'), message: `属性 aliases 应是别名列表(如 aliases: [甲, 乙]),现在是「${show(al)}」,插件没法把它当成别名;请改成列表` });
     }
+    // 属性区不是简单属性区:台账照常读,但插件不会改这篇笔记(审计 r3)
+    const simple = fp.length === 0 ? isSimplePropertyArea(content) : { ok: true as const };
+    if (!simple.ok) out.push({ path, line: simple.line, message: `从这一行起的写法插件读不全(${simple.why});台账照常显示,但「重命名项目」「为项目添加别名」与派生属性(如「最近一次」)不会修改这篇笔记。要让插件能改,请把属性区改成简单写法(一行一个属性,不带注释、嵌套与多行文字)` });
     if (deal.nameless) out.push({ path, line: at('name'), message: '缺少属性 name(或它不是一段文字),插件用笔记路径代替项目名显示;请写上 name: 项目名' });
     if (!hasDealTag(data, body)) out.push({ path, line: at('tags'), message: '没有 deal 标签,不会出现在「项目台账」视图里(写周报的联想和时间线不受影响);在属性 tags 里加上 deal 即可' });
   }

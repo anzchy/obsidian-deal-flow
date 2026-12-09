@@ -55,7 +55,8 @@ describe('H2: multi-line and single-line lists parse the same, so deletion prote
           try { buildSave(v, { author: '作者甲', week: W, rows: keep, base: load(v).snapshot, confirmedRemovals: ['ev-00000003'] }, rng('0000000a')); return false; }
           catch (e) { expect((e as Error).message).toMatch(/不可删除/); return true; }
         };
-        expect(refused(multi)).toBe(refused(single));
+        // 审计 r3:多行写法不在简单属性区里,事件一律按受保护处理(失败即安全);单行写法按读出的值判断
+        expect(refused(multi)).toBe(true);
         expect(refused(single)).toBe(isProtectedEvent({ [key]: a! }));
       });
     }
@@ -68,22 +69,21 @@ describe('H2: multi-line and single-line lists parse the same, so deletion prote
   });
 });
 
-describe('H1: the safety check and the writer share one value span; unsure means refuse, note untouched', () => {
+describe('H1 (r2, tightened in r3): anything outside the simple property area is refused, note untouched', () => {
   const t = (...l: string[]) => ['---', 'deal_id: d-1', 'name: 示例项目甲', ...l, 'tags: [deal]', '---', '# 示例项目甲', ''].join('\n');
   it('a closer alone at column 0 is part of the value: unsafe, and the writer refuses instead of leaving an orphan ]', () => {
     const c = t('aliases: [甲别名,', ']');
     expect(parseFrontmatter(c).data.aliases).toEqual(['甲别名']);
     expect(frontmatterKeyState(c, 'aliases')).toBe('unsafe');
     expect(() => setFrontmatterKey(c, 'aliases', ['甲别名', '乙'])).toThrowError(UnsafePropertyError);
-    expect(() => setFrontmatterKey(c, 'aliases', ['甲别名', '乙'])).toThrowError(/第 4 行的属性 aliases 写成了多行的 \[ … \]/);
+    expect(() => setFrontmatterKey(c, 'aliases', ['甲别名', '乙'])).toThrowError(/第 4 行:列表或花括号没有在这一行闭合.*请在 Obsidian 里直接改 aliases/);
     expect(frontmatterProblems(c, ['aliases', 'tags'])).toEqual([]); // 读得懂,只是不能安全改写
   });
-  it('a comment after the key, then a block list: safe, and only those lines change', () => {
+  it('a comment after the key, then a block list: not simple, refused instead of swallowing the comments (r3 H4)', () => {
     const c = t('aliases: # 旧称', '  - 甲', '  # 中间的注释', '  - 乙', '# 列表后面的注释');
-    expect(parseFrontmatter(c).data.aliases).toEqual(['甲', '乙']);
-    expect(frontmatterKeyState(c, 'aliases')).toBe('ok');
-    const out = setFrontmatterKey(c, 'aliases', ['甲', '乙', '丙']);
-    expect(out).toBe(t('aliases: [甲, 乙, 丙]', '# 列表后面的注释'));
+    expect(parseFrontmatter(c).data.aliases).toEqual(['甲', '乙']); // 读取照常
+    expect(frontmatterKeyState(c, 'aliases')).toBe('unsafe');
+    expect(() => setFrontmatterKey(c, 'aliases', ['甲', '乙', '丙'])).toThrowError(UnsafePropertyError);
   });
   it('other unsure spans are refused: unclosed list, nested map, continuation lines, space before the colon, duplicates', () => {
     for (const bad of [['aliases: [甲,', 'x: 1'], ['aliases:', '  a: 1'], ['aliases: 甲', '  续行'], ['aliases: 甲', '- 乙'], ['aliases : [甲]'], ['aliases: [甲]', 'aliases: [乙]'], ['aliases: "甲', '  乙"']]) {
@@ -97,20 +97,22 @@ describe('H1: the safety check and the writer share one value span; unsure means
     v.set(EV('ev-00000001'), v.get(EV('ev-00000001'))!.replace('engagement_id: eng-1', 'engagement_id: [eng-1,\n]'));
     expect(loadErr(v)).toMatch(/事件「事件\/ev-00000001\.md」第 4 行:跟进\(engagement_id\)「\[eng-1\]」不是一段文字/);
   });
-  it('report: re-picking the engagement on a value the writer cannot locate safely is refused with its line; the event note is not rewritten', () => {
-    const v = saved();
-    const before = v.get(EV('ev-00000002'))!.replace('engagement_id:', 'engagement_id: "\n  "');
-    v.set(EV('ev-00000002'), before);
-    const l = load(v);
-    expect(l.rows.some(r => r.eventId === 'ev-00000002')).toBe(true);
-    const rows = l.rows.map(r => (r.eventId === 'ev-00000002' ? { ...r, dealId: 'd-1', engagementId: 'eng-1' } : r));
-    try { buildSave(v, { author: '作者甲', week: W, rows, base: l.snapshot }, rng('0000000a')); expect.unreachable(); }
-    catch (e) { expect(e).toBeInstanceOf(ReportError); expect((e as Error).message).toMatch(/事件「事件\/ev-00000002\.md」第 4 行的属性 engagement_id 写成了多行的引号文字/); }
-    expect(v.get(EV('ev-00000002'))).toBe(before);
+  it('report: an event whose engagement_id is not simple (multi-line quoted, comment after the key) is read-only: not modified, not deleted (r3)', () => {
+    for (const form of ['engagement_id: "\n  "', 'engagement_id: # 备注']) {
+      const v = saved();
+      const before = v.get(EV('ev-00000002'))!.replace('engagement_id:', form);
+      v.set(EV('ev-00000002'), before);
+      const l = load(v);
+      expect(l.rows.find(r => r.eventId === 'ev-00000002')!.locked, form).toMatch(/事件笔记第 4 行.*按受保护处理/);
+      const rows = l.rows.map(r => (r.eventId === 'ev-00000002' ? { ...r, dealId: 'd-1', engagementId: 'eng-1' } : r));
+      expect(() => buildSave(v, { author: '作者甲', week: W, rows, base: l.snapshot }, rng('0000000a')), form).toThrowError(/不可修改/);
+      expect(() => buildSave(v, { author: '作者甲', week: W, rows: l.rows.filter(r => r.eventId !== 'ev-00000002'), base: l.snapshot, confirmedRemovals: ['ev-00000002'] }, rng('0000000a')), form).toThrowError(/不可删除/);
+      expect(v.get(EV('ev-00000002'))).toBe(before);
+    }
   });
-  it('report: re-picking the engagement under `engagement_id: # 备注` changes only that line', () => {
+  it('report: re-picking the engagement on a simple event changes only that line', () => {
     const v = saved();
-    v.set(EV('ev-00000001'), v.get(EV('ev-00000001'))!.replace('engagement_id: eng-1', 'engagement_id: # 备注'));
+    v.set(EV('ev-00000001'), v.get(EV('ev-00000001'))!.replace('engagement_id: eng-1', 'engagement_id:'));
     const l = load(v);
     expect(l.rows[0]!.engagementId).toBe(PROJECT_ONLY);
     const before = v.get(EV('ev-00000001'))!;

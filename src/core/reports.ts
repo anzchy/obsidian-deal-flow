@@ -1,4 +1,4 @@
-import { frontmatterProblems, parseFrontmatter, propertyLine, serializeFrontmatter, setFrontmatterKey, setNoteBody, UnsafePropertyError, type FormatProblem, type Frontmatter, type Value } from './frontmatter';
+import { frontmatterProblems, isSimplePropertyArea, parseFrontmatter, propertyLine, propertyValueKind, serializeFrontmatter, setFrontmatterKey, setNoteBody, UnsafePropertyError, type FormatProblem, type Frontmatter, type Value } from './frontmatter';
 import { listDeals, type Deal } from './deals';
 import { attributableEngagements, engagementLabels, listEngagements, type Engagement } from './engagements';
 import { activityPlan, describeActivityProblems, type ActivityScope } from './activity';
@@ -344,7 +344,12 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
       // 读不出 event_id 的事件笔记:按文件名在事件目录(含子目录,如归档)里找,且它的归属(source)指向这份周报,
       // 或属性区写坏了读不出归属(审计 r2 M3)。恰好一篇时才说出位置;找不到或不止一篇就不猜。
       const named = [...vault.keys()].filter(p => p.startsWith(`${FOLDERS.events}/`) && p.toLowerCase().endsWith(`/${id}.md`.toLowerCase()));
-      const cands = named.filter(p => { const c = vault.get(p)!; return frontmatterProblems(c, EVENT_KEYS).length > 0 || sourcePointsTo(parseFrontmatter(c).data.source, path); });
+      // 先排除明确归属别处的(source 读得出、却指向另一份周报),再看归属匹配或读不出归属的(审计 r3 M4)
+      const cands = named.filter(p => {
+        const src = parseFrontmatter(vault.get(p)!).data.source;
+        if (sourcePointsTo(src, path)) return true;
+        return typeof src !== 'string' || src.trim() === '';
+      });
       if (named.length === 0) throw bad(`${listedAt} 找不到事件笔记,插件不能在这里编辑它。`);
       if (cands.length !== 1) throw bad(`${listedAt} 读不出来:它的事件笔记没找到或有多处${named.length > 1 ? `(${named.join('、')})` : ''},插件不能在这里编辑它。`);
       const conv = cands[0]!;
@@ -387,12 +392,17 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
     if (!isValidDate(day)) throw bad(`里的事件「${ev.path}」${evAt('day')}日期(day)「${show(ev.data.day)}」不是有效日期(应写成 ${addDays(week, 2)} 这样)。${FIX_TAIL}`);
     if (mondayOf(day) !== week) throw bad(`里的事件「${ev.path}」${evAt('day')}日期 ${day} 不在这一周(${week} 至 ${addDays(week, 6)})。${FIX_TAIL}`);
     // 跟进写成列表、true/false(含多行的 [ … ]):不能当成「仅项目」显示,否则重选跟进再保存会改写一个读不准的值(审计 r2 H1、M1)
-    if (!isBlank(ev.data.engagement_id) && typeof ev.data.engagement_id !== 'string') {
+    // 不加引号的 {…} 是映射,解析结果却是一段文字:按词法判断(审计 r3 M2)
+    if ((!isBlank(ev.data.engagement_id) && typeof ev.data.engagement_id !== 'string') || propertyValueKind(ev.text, 'engagement_id') === 'map') {
       throw bad(`里的事件「${ev.path}」${evAt('engagement_id')}跟进(engagement_id)「${show(ev.data.engagement_id)}」不是一段文字,应写成一个跟进 ID,或留空表示仅项目。${FIX_TAIL}`);
     }
     const eng = strOf(ev.data.engagement_id);
     const row: Row = { dealId, type, text: oneLine(ev.body), day, engagementId: eng ?? PROJECT_ONLY, eventId: id };
-    if (isProtectedEvent(ev.data)) row.locked = lockLabel(ev.data);
+    // 属性区不是简单属性区:解析结果不可信(转义键、显式键、合并键、锚点、单独的回车符…可能藏着或改写了 outcome/reason),
+    // 失败即安全——按受保护处理,不可删除或修改;说明以「读不全」为准,不显示读错的值(审计 r3 H1、H2)
+    const simple = isSimplePropertyArea(ev.text);
+    if (!simple.ok) row.locked = `的内容插件读不全(事件笔记第 ${simple.line} 行:${simple.why}),按受保护处理`;
+    else if (isProtectedEvent(ev.data)) row.locked = lockLabel(ev.data);
     if (isLockedEvent(ev.data)) row.stageEvent = true;
     rows.push(row);
     events.push({ id, path: ev.path, text: ev.text });

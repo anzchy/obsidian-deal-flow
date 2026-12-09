@@ -15,6 +15,9 @@ const eng = (id: string, dealId: string) => [`跟进/${id}.md`, `---\nengagement
 const ev = (id: string, dealId: string, engId: string, day: string) => [`事件/${id}.md`, `---\nevent_id: ${id}\ndeal_id: ${dealId}\nengagement_id: ${engId}\ntype: 进展\nweek: 2026-11-30\nday: ${day}\nauthor: 作者甲\nsource: "[[周报/2026-W49-作者甲]]"\n---\n正文\n`] as const;
 const note = (fm: string, body = '# 示例项目甲\n') => `---\n${fm}\n---\n${body}`;
 const P = '项目/示例项目甲.md';
+/** 审计 r3:合法但不在简单属性区白名单里的写法——台账照读,只有一条「从第 N 行起插件读不全」的提示 */
+const onlyNotSimple = (problems: ReadonlyArray<{ line: number | null; message: string }>, line: number) =>
+  expect(problems).toEqual([expect.objectContaining({ line, message: expect.stringMatching(/写法插件读不全.*「重命名项目」「为项目添加别名」.*不会修改这篇笔记/) })]);
 const vault = (dealNote: string, extra: Array<readonly [string, string]> = []) =>
   new Map<string, string>([[P, dealNote], eng('eng-1', 'd-1'), ev('ev-1', 'd-1', 'eng-1', '2026-12-03'), ...extra]);
 
@@ -46,7 +49,7 @@ describe('hand-edited deal notes keep the ledger and timeline right (DATA-03)', 
     expect(r.deal).toMatchObject({ name: '示例项目甲(新名)', aliases: ['甲', '甲公司'], sector: '具身智能' });
     expect(suggestDeals(r.deals, '甲公司')[0]?.deal.id).toBe('d-1');
     expect(r.status?.lastActivity).toBe('2026-12-03'); // 时间线(按 deal_id 归属的事件)不受影响
-    expect(r.problems).toEqual([]);
+    onlyNotSimple(r.problems, 7); // 行尾注释
   });
 
   it('string/list mixed up: aliases as a single string, name/sector/deal_id as one-item lists still work', () => {
@@ -64,12 +67,10 @@ describe('hand-edited deal notes keep the ledger and timeline right (DATA-03)', 
     const v = vault(note(fm));
     const r = readAll(v);
     expect(r.deal?.name).toBe('示例项目甲');
-    expect(r.problems).toEqual([]);
-    // 派生属性补上之后,用户的属性一个字节都不变
-    const e = r.plan.edits.find(x => x.path === P)!;
-    const after = applyNoteEdit(v.get(P)!, e);
-    expect(after).toContain('contacts:\n  ceo: 某人\n  cfo: 某人乙\nnotes: |\n  第一行\n  last_activity: 不是属性\n备注: 用户自己的\nlast_activity_note: 用户的');
-    expect(parseFrontmatter(after).data.last_activity).toBe('2026-12-03');
+    onlyNotSimple(r.problems, 7); // 嵌套的 contacts
+    // 审计 r3:属性区不简单时派生属性不写,整篇列入 skipped,一个字节都不改
+    expect(r.plan.edits.some(x => x.path === P)).toBe(false);
+    expect(r.plan.skipped).toContain(P);
   });
 
   it('derived properties deleted by hand are rebuilt from events, not treated as errors', () => {
@@ -168,7 +169,9 @@ describe('r1 H1 / M1', () => {
   it('valid user properties (name starting with -, name with a colon, Tab in multi-line text) raise no warning and keep the deal', () => {
     const r = readAll(vault(note('deal_id: d-1\nname: 示例项目甲\ntags: [deal]\n-备注: 合法属性\n回访:二期: 值\n多行: |\n  第一行\t带 Tab\n  \t以 Tab 开头\nurl:https://不是插件的键')));
     expect(r.deal?.name).toBe('示例项目甲');
-    expect(r.problems).toEqual([]);
+    onlyNotSimple(r.problems, 7); // 块文字(没有格式告警,只有「插件读不全」)
+    const plain = readAll(vault(note('deal_id: d-1\nname: 示例项目甲\ntags: [deal]\n-备注: 合法属性\n回访:二期: 值')));
+    expect(plain.problems).toEqual([]); // 以 - 开头、带冒号的属性名在白名单里
   });
 
   it('deal tag kept but deal_id deleted: the note is named, with what to do, and the text is not touched', () => {
@@ -214,7 +217,8 @@ describe('r1b G2 / G3 / G4 on deal notes', () => {
   it("G3: '' escapes, quotes in a map, multi-line flow tags (still counts as the deal tag), Tab in block text: no warning", () => {
     const r = readAll(vault(note("deal_id: d-1\nname: 'O''Reilly #1'\ntags: [\n\n  deal,\n  重点\n]\nsector: {\"a #b\": 1}\nmeta: {\n  a: 1\n}\nnotes: |\n  \t内容带 Tab")));
     expect(r.deal?.name).toBe("O'Reilly #1");
-    expect(r.problems).toEqual([]);
+    onlyNotSimple(r.problems, 4); // 引号里的 ' #' 不是注释(第 3 行简单);多行的 [ … ] 从第 4 行起不简单,提示停在第一处
+
   });
   it('G4: deal_id empty or [] -> its line, and no reference to problems above', () => {
     for (const v of ['deal_id:', 'deal_id: []']) {
