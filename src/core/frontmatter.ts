@@ -339,7 +339,8 @@ export function isSimplePropertyArea(content: string): Simplicity {
   }
   const lines = f.block === '' ? [] : f.block.split('\n');
   const seen = new Set<string>();
-  let prev: 'none' | 'emptyKey' | 'item' = 'none';
+  let prev: 'none' | 'emptyKey' | 'item' | 'gap' = 'none';
+  let gapLine = 0; // 空值的键或列表项之后第一处空行/注释的行号:下面再出现列表项就是「夹着」
   let itemIndent = -1;
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i]!;
@@ -347,14 +348,13 @@ export function isSimplePropertyArea(content: string): Simplicity {
     const no_ = (why: string): Simplicity => ({ ok: false, line: no, why });
     if (l.includes('\t')) return no_('有 Tab');
     if (l.trim() === '' || /^ *#/.test(l)) {
-      // 夹在 `键:` 与列表项之间、或列表项之间的空行与注释:替换列表时会被吞掉,不简单
-      const next = lines.slice(i + 1).find(x => x.trim() !== '' && !/^ *#/.test(x));
-      if (prev !== 'none' && next !== undefined && /^ *-( |$)/.test(next)) return no_('列表项之间(或属性与它的列表项之间)夹着空行或注释');
-      prev = 'none';
+      if (prev === 'emptyKey' || prev === 'item') { prev = 'gap'; gapLine = no; }
       continue;
     }
     const item = /^( *)-( +(.*)|)$/.exec(l);
     if (item) {
+      // 夹在 `键:` 与列表项之间、或列表项之间的空行与注释:替换列表时会被吞掉,不简单(审计 r3 H4)
+      if (prev === 'gap') return { ok: false, line: gapLine, why: '列表项之间(或属性与它的列表项之间)夹着空行或注释' };
       if (prev === 'none') return no_('列表项前面没有属性名');
       if (prev === 'item' && item[1]!.length !== itemIndent) return no_('同一个列表的缩进不一致');
       itemIndent = item[1]!.length;

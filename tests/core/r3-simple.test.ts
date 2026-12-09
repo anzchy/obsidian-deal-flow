@@ -54,6 +54,8 @@ const FORMS: Array<[string, string, boolean]> = [
   ['escaped key', '"\\x6futcome": 放弃', false],
   ['explicit key', '? outcome\n: 放弃', false],
   ['merge key', '基础: &x {outcome: 放弃}\n<<: *x', false],
+  ['merge key with an inline map', '<<: {outcome: 放弃}', false],
+  ['comment after an empty key', '备注: # 只是注释', false],
   ['anchor on a list', '别名们: &x [旧名]', false],
   ['alias value', 'my_note: *x', false],
   ['anchor on outcome', 'outcome: &a 放弃', false],
@@ -178,9 +180,11 @@ describe('notes the plugin writes itself are always simple (r3 M1)', () => {
 
 describe('r3 M2: value kinds come from the lexer', () => {
   it('a quoted "{原称}" alias is text (no hint); an unquoted {old: eng-1} engagement_id is refused on load', () => {
-    const v = new Map([['项目/示例项目甲.md', '---\ndeal_id: d-1\nname: 示例项目甲\naliases: ["{原称}"]\ntags: [deal]\n---\n']]);
-    expect(findDealNoteProblems(v)).toEqual([]);
-    expect(listDeals(v)[0]!.aliases).toEqual(['{原称}']);
+    for (const form of ['aliases: "{原称}"', 'aliases: ["{原称}"]']) {
+      const v = new Map([['项目/示例项目甲.md', `---\ndeal_id: d-1\nname: 示例项目甲\n${form}\ntags: [deal]\n---\n`]]);
+      expect(findDealNoteProblems(v), form).toEqual([]);
+      expect(listDeals(v)[0]!.aliases, form).toEqual(['{原称}']);
+    }
     const w = new Map([['项目/示例项目甲.md', '---\ndeal_id: d-1\nname: 示例项目甲\naliases: {原称: 1}\ntags: [deal]\n---\n']]);
     expect(findDealNoteProblems(w)).toContainEqual(expect.objectContaining({ line: 4, message: expect.stringContaining('属性 aliases 应是别名列表') }));
     const r = saved();
@@ -192,7 +196,7 @@ describe('r3 M2: value kinds come from the lexer', () => {
 describe('r3 M3: #deal inside a code fence is not a tag', () => {
   it('``` and ~~~ fences are ignored; a real #deal in the text still counts', () => {
     for (const fence of ['```', '~~~']) {
-      const v = new Map([['项目/说明.md', `# 说明\n\n${fence}\n标签写法:#deal\n${fence}\n`]]);
+      const v = new Map([['项目/说明.md', `# 说明\n\n${fence}\n标签写法: #deal\n#deal\n${fence}\n`]]);
       expect(findDealNoteProblems(v), fence).toEqual([]);
     }
     const real = new Map([['项目/示例项目甲.md', '---\nname: 示例项目甲\n---\n这是 #deal 项目\n']]);
