@@ -230,3 +230,16 @@ describe('r3 L1: format check and write safety agree', () => {
     expect(() => setFrontmatterKey(t, 'aliases', ['乙'])).toThrowError(/第 4 行:双引号没有配对/);
   });
 });
+
+describe('a stage change whose engagement note is not simple: the save is refused before anything is written (r3)', () => {
+  it('buildSave throws with the line; the vault is unchanged', () => {
+    const v = saved();
+    const engBefore = v.get('跟进/eng-1.md')!.replace('started: 2026-01-01', 'started: 2026-01-01\nowner:\n  n: 1');
+    v.set('跟进/eng-1.md', engBefore);
+    const snapshot = new Map(v);
+    const l = loadReport(v, '作者甲', W)!;
+    expect(() => buildSave(v, { author: '作者甲', week: W, rows: [...l.rows, row({ type: '决策', text: '推进', engagementId: 'eng-1', stage: { toStage: '深入' } })], base: l.snapshot }, rng('0000000a')))
+      .toThrowError(/第 9 行:有缩进的内容.*请在 Obsidian 里直接改/);
+    expect(v).toEqual(snapshot);
+  });
+});
