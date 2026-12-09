@@ -1,11 +1,11 @@
-import { parseFrontmatter, serializeFrontmatter, setFrontmatterKey, setNoteBody, type Frontmatter } from './frontmatter';
+import { frontmatterProblems, isSimplePropertyArea, parseFrontmatter, propertyLine, propertyValueKind, serializeFrontmatter, setFrontmatterKey, setNoteBody, UnsafePropertyError, type FormatProblem, type Frontmatter, type Value } from './frontmatter';
 import { listDeals, type Deal } from './deals';
-import { attributableEngagements, listEngagements, type Engagement } from './engagements';
+import { attributableEngagements, engagementLabels, listEngagements, type Engagement } from './engagements';
 import { activityPlan, describeActivityProblems, type ActivityScope } from './activity';
 import { applyNoteEdit, describeStageChange, isLockedEvent, isProtectedEvent, resolveStageChange, stageChangeEdits, stageEventFields, type NoteEdit, type StageChange, type StageChangeInput } from './stages';
 import { EV_MARK, firstDifference, groupByDeal, oneLine, parseBody, renderBody, sourcePointsTo } from './report-format';
 import { FOLDERS } from './paths';
-import { addDays, authorKey, isValidDate, mondayOf, reportPath } from './weeks';
+import { addDays, authorKey, isoWeekKey, isValidDate, mondayOf, reportPath } from './weeks';
 import type { VaultFiles, Write } from './bases';
 
 export type EventType = '进展' | '决策' | '待办';
@@ -60,6 +60,52 @@ export interface BuiltSave {
 export type ReportErrorCode = 'rows-invalid' | 'empty' | 'report-exists' | 'id-exhausted' | 'load-mismatch' | 'stale' | 'locked' | 'confirm-removal';
 export class ReportError extends Error {
   constructor(public readonly code: ReportErrorCode, message: string) { super(message); this.name = 'ReportError'; }
+}
+
+/** 这份已存周报载入不了的原因(load-mismatch 的说明);能载入或不存在时为 null。其余错误照常抛出。 */
+function unloadableReason(vault: VaultFiles, author: string, week: string): string | null {
+  try { loadReport(vault, author, week); return null; }
+  catch (e) { if (e instanceof ReportError && e.code === 'load-mismatch') return e.message; throw e; }
+}
+
+/**
+ * 保存失败时弹窗里显示的话(issue #11):说清发生了什么、数据现在是什么状态、下一步做什么。
+ * - invalid:表格或数据本身的问题(ReportError),原话已经说清楚了,原样显示;
+ * - failed:保存失败,本次写入已撤回(保存日志的回滚);
+ * - pending:提交状态无法确认,文件与保存日志都保留,等重启后的恢复收尾;
+ * - paused:写入已暂停,本次保存没有开始。
+ * 这几种情况下弹窗都保持打开,草稿还在。
+ */
+/**
+ * 弹窗里的草稿写成纯文字(审计 r1 H2):保存结果待确认、需要重启时,草稿只在这个弹窗里,重启后若恢复是回滚就取不回来,
+ * 所以先让用户整份复制留底。每行一条记录:「项目 · 类型 · 日期 · 跟进(或仅项目) · 阶段变化:内容」,最后是公司事务。
+ * 只依赖传入的数据,不读盘、不联网。
+ */
+export function draftText(
+  draft: { author: string; week: string; rows: readonly Row[]; affairs: readonly string[] },
+  deals: readonly Deal[], engagements: readonly Engagement[],
+): string {
+  const label = engagementLabels(engagements);
+  const out = [`周报草稿 · ${draft.author.trim() || '(未填作者)'} · ${isValidDate(draft.week) ? `${isoWeekKey(draft.week)}(${mondayOf(draft.week)} 这一周)` : draft.week}`, ''];
+  for (const r of draft.rows) {
+    const deal = deals.find(d => d.id === r.dealId)?.name ?? '(未选公司)';
+    const eng = r.engagementId === PROJECT_ONLY ? '仅项目' : r.engagementId ? (label[r.engagementId] ?? r.engagementId) : '';
+    const st = r.stage && ((r.stage.toStage ?? '') !== '' || (r.stage.outcome ?? '') !== '')
+      ? `阶段变化 ${r.stage.outcome ? `结局 ${r.stage.outcome}` : `→ ${r.stage.toStage}`}${(r.stage.reason ?? '').trim() ? `(原因:${oneLine(r.stage.reason!)})` : ''}` : '';
+    out.push(`- ${[deal, r.type, r.day, eng, st].filter(x => x !== '').join(' · ')}:${oneLine(r.text)}`);
+  }
+  const affairs = draft.affairs.map(a => a.trim()).filter(a => a !== '');
+  if (affairs.length > 0) out.push('', '公司事务:', ...affairs.map(a => `- ${a}`));
+  return out.join('\n') + '\n';
+}
+
+export type SaveFailureKind = 'invalid' | 'failed' | 'pending' | 'paused';
+export function saveFailureText(kind: SaveFailureKind, message: string): string {
+  if (kind === 'invalid') return message;
+  const m = message.trim().replace(/[。.]$/, '');
+  if (kind === 'pending') return `周报保存的结果待确认:${m}。草稿只在这个弹窗里,重启后可能取不回来:请先点下面的「复制完整草稿」留底,再按上面的说明重启 Obsidian,恢复完成后打开「写周报」核对。`;
+  if (kind === 'paused') return `${m}。草稿还在这里;如果要重启,请先点下面的「复制完整草稿」留底。`;
+  return `周报没有保存:${m}。草稿还在这里,处理好后可以再点「保存周报」。`;
 }
 
 /** 一行记录归属到哪条跟进:返回跟进 ID(null 表示只属于项目),或还差什么。归属永远由人选择或唯一时自动,不做任何模糊匹配。 */
@@ -176,6 +222,18 @@ export function normalizeAffairs(lines: readonly string[]): string[] {
 }
 
 const strOf = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
+const isBlank = (v: unknown): boolean => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+/** 提示里显示一个属性值:列表写成 [甲, 乙],其余原样。 */
+const show = (v: unknown): string => (Array.isArray(v) ? `[${v.map(x => String(x)).join(', ')}]` : String(v));
+/** 插件从周报与事件笔记里读的属性:格式检查只管它们(审计 r1 H1:用户自己加的属性一律不管)。 */
+const REPORT_KEYS = ['type', 'week', 'author'] as const;
+const EVENT_KEYS = ['event_id', 'deal_id', 'engagement_id', 'type', 'week', 'day', 'author', 'source', 'stage_from', 'stage_to', 'outcome', 'reason'] as const;
+/** 被手工改坏、插件不能编辑时,告诉用户下一步。 */
+const FIX_TAIL = '插件不能在这里编辑它;请在 Obsidian 里按上面的位置改正,再打开「写周报」。';
+/** 格式问题逐条写成「第 N 行:…」,最多 3 条,其余给数量。 */
+function listProblems(ps: readonly FormatProblem[]): string {
+  return ps.slice(0, 3).map(p => `第 ${p.line} 行:${p.message}`).join(';') + (ps.length > 3 ? `;另有 ${ps.length - 3} 处` : '');
+}
 
 /** 锁定事件的只读说明,如「推进:初聊 → 深入」「结局:放弃」。 */
 function lockLabel(data: Record<string, unknown>): string {
@@ -209,10 +267,37 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
   // 两种换行混用的笔记,插件改它时会停下(与跟进笔记的口径一致);载入时就说清楚,而不是等到保存才报错
   const mixed = (t: string): boolean => t.includes('\r\n') && /(^|[^\r])\n/.test(t);
   if (mixed(text)) throw bad('里混用了两种换行符(Windows 与 Unix),插件不能在这里编辑它;请先在编辑器里统一换行,或直接在 Obsidian 里编辑。');
+  // 属性区写坏(DATA-04):先按行报格式问题——此时属性读出来的值不可信,不能再拿它们去比对
+  const fmBad = frontmatterProblems(text, REPORT_KEYS);
+  if (fmBad.length > 0) throw bad(`${listProblems(fmBad)}。插件读不懂这份周报的属性,${FIX_TAIL}`);
   const { data, body } = parseFrontmatter(text);
-  if (data.type !== 'weekly' || data.week !== week || data.author !== author) throw bad('的属性(type、week、author)与这份周报对不上,插件不能在这里编辑它;请在 Obsidian 里检查。');
-  const { ids, affairs } = parseBody(body);
-  if (new Set(ids).size !== ids.length) throw bad(`里同一条记录出现了两次(${ids.find((x, i) => ids.indexOf(x) !== i)}),插件不能在这里编辑它。`);
+  {
+    const at = (key: string): string => { const n = propertyLine(text, key); return n === null ? '' : `第 ${n} 行:`; };
+    // 没有这个属性与写了但留空分开说;留空的给出行号(审计 r2 L1)
+    const missing = (key: string): string => (propertyLine(text, key) === null ? `缺少属性 ${key}` : `${at(key)}属性 ${key} 是空的`);
+    const p: string[] = [];
+    if (isBlank(data.type)) p.push(`${missing('type')}(应为 weekly)`);
+    else if (data.type !== 'weekly') p.push(`${at('type')}属性 type 是「${show(data.type)}」,应为 weekly`);
+    if (isBlank(data.week)) p.push(`${missing('week')}(应为 ${week},这一周的周一)`);
+    else if (typeof data.week !== 'string' || !isValidDate(data.week)) p.push(`${at('week')}属性 week「${show(data.week)}」不是有效日期(应写成 ${week})`);
+    else if (data.week !== week) {
+      p.push(mondayOf(data.week) === week
+        ? `${at('week')}属性 week 是 ${data.week},应写这一周的周一 ${week}`
+        : `${at('week')}属性 week 是 ${data.week},与文件名里的周次 ${isoWeekKey(week)} 对不上(这一周的周一是 ${week})`);
+    }
+    if (isBlank(data.author)) p.push(`${missing('author')}(应为「${author}」)`);
+    else if (data.author !== author) p.push(`${at('author')}属性 author 是「${show(data.author)}」,与文件名里的作者「${author}」对不上`);
+    if (p.length > 0) throw bad(`${p.join(';')}。${FIX_TAIL}`);
+  }
+  const { ids, affairs, idLines } = parseBody(body);
+  // 正文里的第 i 行(从 0 起)在整篇笔记里是第几行(与编辑器一致,从 1 起)
+  const normText = text.replace(/\r\n/g, '\n'); // 与 parseFrontmatter 相同的规范化,正文是它的后缀
+  const bodyStart = normText.slice(0, normText.length - body.length).split('\n').length;
+  const fileLine = (i: number): number => bodyStart + i;
+  {
+    const dup = ids.findIndex((x, i) => ids.indexOf(x) !== i);
+    if (dup !== -1) throw bad(`第 ${fileLine(idLines[ids.indexOf(ids[dup]!)]!)} 行和第 ${fileLine(idLines[dup]!)} 行是同一条记录(${ids[dup]}),请删掉其中一行。${FIX_TAIL}`);
+  }
 
   const byId = new Map<string, Array<{ path: string; text: string; data: Frontmatter; body: string }>>();
   const owned: string[] = [];
@@ -225,27 +310,99 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
     if (sourcePointsTo(fm.data.source, path)) owned.push(id);
   }
   const stray = owned.find(id => !ids.includes(id));
-  if (stray) throw bad(`里没有列出事件 ${stray},但这篇事件笔记说它来自这份周报;插件不能在这里编辑它,请在 Obsidian 里检查。`);
+  if (stray) {
+    // 正文里还有这条记录的痕迹:说出是哪一行、错在哪(标记写坏了,或记录跑到了项目小节之外)
+    // 按标记的结构找(审计 r1 M2):只认写成 `<!-- ev:ID -->` 样子(允许空格与位置不对)的那一行;正文里只是提到这个 ID 的不算。
+    // 恰好一行时才写行号,找不到或不止一行就不猜。
+    const bl = body.split('\n');
+    const markRe = new RegExp(`<!--\\s*ev\\s*:\\s*${stray.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*-->`);
+    const hits = bl.map((l, i) => (markRe.test(l) ? i : -1)).filter(i => i !== -1);
+    if (hits.length === 1) {
+      const at = hits[0]!;
+      const m = EV_MARK.exec(bl[at]!);
+      throw bad(m && m[1] === stray
+        ? `第 ${fileLine(at)} 行的记录 ${stray} 不在项目小节下(可能被移到了「公司事务」里,或上面的项目小节标题被改坏了);记录要写在「## [[项目]]」小节下面。${FIX_TAIL}`
+        : `第 ${fileLine(at)} 行像是记录 ${stray},但行尾的记录标记写法不对(应为「<!-- ev:${stray} -->」,放在行尾)。${FIX_TAIL}`);
+    }
+    // 文件名是周报里列出的某条记录,只是 event_id 被改成了别的(审计 r1 M2):说出这篇笔记的实际位置
+    for (const note of byId.get(stray) ?? []) {
+      const base = note.path.replace(/^.*\//, '').replace(/\.md$/, '');
+      const k = ids.indexOf(base);
+      if (k === -1) continue;
+      const n = propertyLine(note.text, 'event_id');
+      throw bad(`第 ${fileLine(idLines[k]!)} 行列出的记录 ${base} 对应的事件笔记「${note.path}」${n === null ? '' : `第 ${n} 行:`}属性 event_id 是「${stray}」,应为 ${base}。${FIX_TAIL}`);
+    }
+    throw bad(`里没有列出事件 ${stray},但这篇事件笔记说它来自这份周报;插件不能在这里编辑它,请在 Obsidian 里检查。`);
+  }
   const deals = listDeals(vault);
   const rows: Row[] = [];
   const events: ReportSnapshot['events'] = [];
-  for (const id of ids) {
+  for (const [k, id] of ids.entries()) {
     const list = byId.get(id) ?? [];
-    if (list.length === 0) throw bad(`列出的记录 ${id} 找不到事件笔记,插件不能在这里编辑它。`);
-    if (list.length > 1) throw bad(`列出的记录 ${id} 有 ${list.length} 篇事件笔记(${list.map(x => x.path).join('、')},可能是同步冲突的副本),插件不能在这里编辑它。`);
+    const listedAt = `第 ${fileLine(idLines[k]!)} 行列出的记录 ${id}`;
+    if (list.length === 0) {
+      // 读不出 event_id 的事件笔记:按文件名在事件目录(含子目录,如归档)里找,且它的归属(source)指向这份周报,
+      // 或属性区写坏了读不出归属(审计 r2 M3)。恰好一篇时才说出位置;找不到或不止一篇就不猜。
+      const named = [...vault.keys()].filter(p => p.startsWith(`${FOLDERS.events}/`) && p.toLowerCase().endsWith(`/${id}.md`.toLowerCase()));
+      // 先排除明确归属别处的(source 读得出、却指向另一份周报),再看归属匹配或读不出归属的(审计 r3 M4)
+      const cands = named.filter(p => {
+        const src = parseFrontmatter(vault.get(p)!).data.source;
+        if (sourcePointsTo(src, path)) return true;
+        return typeof src !== 'string' || src.trim() === '';
+      });
+      if (named.length === 0) throw bad(`${listedAt} 找不到事件笔记,插件不能在这里编辑它。`);
+      if (cands.length !== 1) throw bad(`${listedAt} 读不出来:它的事件笔记没找到或有多处${named.length > 1 ? `(${named.join('、')})` : ''},插件不能在这里编辑它。`);
+      const conv = cands[0]!;
+      const fp = frontmatterProblems(vault.get(conv)!, EVENT_KEYS);
+      if (fp.length > 0) throw bad(`${listedAt} 读不出来:事件「${conv}」${listProblems(fp)}。${FIX_TAIL}`);
+      // 文件还在,只是 event_id 被清空或改掉了(审计 r1 M2):说出实际位置,而不是「找不到事件笔记」
+      const ct = vault.get(conv)!;
+      const got = parseFrontmatter(ct).data.event_id;
+      const n = propertyLine(ct, 'event_id');
+      const where = n === null ? '缺少属性 event_id' : `第 ${n} 行:属性 event_id ${isBlank(got) ? '是空的' : `是「${show(got)}」`}`;
+      throw bad(`${listedAt} 对应的事件笔记「${conv}」文件还在,但读不出 event_id:${where},应为 ${id}。${FIX_TAIL}`);
+    }
+    if (list.length > 1) throw bad(`${listedAt} 有 ${list.length} 篇事件笔记(${list.map(x => x.path).join('、')},可能是同步冲突的副本),插件不能在这里编辑它。`);
     const ev = list[0]!;
     if (mixed(ev.text)) throw bad(`里的事件「${ev.path}」混用了两种换行符(Windows 与 Unix),插件不能在这里编辑这份周报;请先统一换行。`);
-    if (!sourcePointsTo(ev.data.source, path) || ev.data.author !== author || ev.data.week !== week) throw bad(`列出的记录 ${id} 的事件笔记「${ev.path}」不属于这份周报(来源、作者或周不一致),插件不能在这里编辑它。`);
+    const evBad = frontmatterProblems(ev.text, EVENT_KEYS);
+    if (evBad.length > 0) throw bad(`里的事件「${ev.path}」${listProblems(evBad)}。${FIX_TAIL}`);
+    const evAt = (key: string): string => { const n = propertyLine(ev.text, key); return n === null ? '' : `第 ${n} 行:`; };
+    const evMissing = (key: string): string => (propertyLine(ev.text, key) === null ? `缺少属性 ${key}` : `${evAt(key)}属性 ${key} 是空的`);
+    { // 来源、作者、周分别点名(审计 r1 M2)
+      const p: string[] = [];
+      if (!sourcePointsTo(ev.data.source, path)) p.push(isBlank(ev.data.source) ? evMissing('source') : `${evAt('source')}来源(source)是「${show(ev.data.source)}」,应为「[[${path.replace(/\.md$/, '')}]]」`);
+      if (ev.data.author !== author) p.push(isBlank(ev.data.author) ? evMissing('author') : `${evAt('author')}作者(author)是「${show(ev.data.author)}」,应为「${author}」`);
+      if (ev.data.week !== week) p.push(isBlank(ev.data.week) ? evMissing('week') : `${evAt('week')}周(week)是 ${show(ev.data.week)},应为 ${week}`);
+      if (p.length > 0) throw bad(`列出的记录 ${id} 的事件笔记「${ev.path}」不属于这份周报:${p.join(';')}。${FIX_TAIL}`);
+    }
     const dealId = strOf(ev.data.deal_id);
-    if (dealId === null || !deals.some(d => d.id === dealId)) throw bad(`里的事件「${ev.path}」指向的项目找不到,插件不能在这里编辑它。`);
+    if (dealId === null) {
+      // 留空与写成别的样子(列表、true/false)分开说(审计 r1 G5)
+      throw bad(isBlank(ev.data.deal_id)
+        ? `里的事件「${ev.path}」${evMissing('deal_id')}(它属于哪个项目)。${FIX_TAIL}`
+        : `里的事件「${ev.path}」${evAt('deal_id')}项目(deal_id)「${show(ev.data.deal_id)}」不是一段文字,应写成 deal_id: d-xxxxxxxx 这样的一个 ID。${FIX_TAIL}`);
+    }
+    if (!deals.some(d => d.id === dealId)) throw bad(`里的事件「${ev.path}」${evAt('deal_id')}项目(deal_id)「${dealId}」找不到对应的项目笔记。${FIX_TAIL}`);
     const type = ev.data.type as EventType;
-    if (!EVENT_TYPES.includes(type)) throw bad(`里的事件「${ev.path}」类型无效。`);
+    if (isBlank(ev.data.type)) throw bad(`里的事件「${ev.path}」${evMissing('type')}(应为 ${EVENT_TYPES.join('、')} 之一)。${FIX_TAIL}`);
+    if (!EVENT_TYPES.includes(type)) throw bad(`里的事件「${ev.path}」${evAt('type')}类型(type)是「${show(ev.data.type)}」,只能是 ${EVENT_TYPES.join('、')}。${FIX_TAIL}`);
     const day = strOf(ev.data.day) ?? '';
-    if (!isValidDate(day)) throw bad(`里的事件「${ev.path}」日期无效。`);
-    if (mondayOf(day) !== week) throw bad(`里的事件「${ev.path}」的日期 ${day} 不在这一周。`);
+    if (isBlank(ev.data.day)) throw bad(`里的事件「${ev.path}」${evMissing('day')}(记在哪一天)。${FIX_TAIL}`);
+    if (!isValidDate(day)) throw bad(`里的事件「${ev.path}」${evAt('day')}日期(day)「${show(ev.data.day)}」不是有效日期(应写成 ${addDays(week, 2)} 这样)。${FIX_TAIL}`);
+    if (mondayOf(day) !== week) throw bad(`里的事件「${ev.path}」${evAt('day')}日期 ${day} 不在这一周(${week} 至 ${addDays(week, 6)})。${FIX_TAIL}`);
+    // 跟进写成列表、true/false(含多行的 [ … ]):不能当成「仅项目」显示,否则重选跟进再保存会改写一个读不准的值(审计 r2 H1、M1)
+    // 不加引号的 {…} 是映射,解析结果却是一段文字:按词法判断(审计 r3 M2)
+    if ((!isBlank(ev.data.engagement_id) && typeof ev.data.engagement_id !== 'string') || propertyValueKind(ev.text, 'engagement_id') === 'map') {
+      throw bad(`里的事件「${ev.path}」${evAt('engagement_id')}跟进(engagement_id)「${show(ev.data.engagement_id)}」不是一段文字,应写成一个跟进 ID,或留空表示仅项目。${FIX_TAIL}`);
+    }
     const eng = strOf(ev.data.engagement_id);
     const row: Row = { dealId, type, text: oneLine(ev.body), day, engagementId: eng ?? PROJECT_ONLY, eventId: id };
-    if (isProtectedEvent(ev.data)) row.locked = lockLabel(ev.data);
+    // 属性区不是简单属性区:解析结果不可信(转义键、显式键、合并键、锚点、单独的回车符…可能藏着或改写了 outcome/reason),
+    // 失败即安全——按受保护处理,不可删除或修改;说明以「读不全」为准,不显示读错的值(审计 r3 H1、H2)
+    const simple = isSimplePropertyArea(ev.text);
+    if (!simple.ok) row.locked = `的内容插件读不全(事件笔记第 ${simple.line} 行:${simple.why}),按受保护处理`;
+    else if (isProtectedEvent(ev.data)) row.locked = lockLabel(ev.data);
     if (isLockedEvent(ev.data)) row.stageEvent = true;
     rows.push(row);
     events.push({ id, path: ev.path, text: ev.text });
@@ -253,8 +410,7 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
   const groups = groupByDeal(rows).map(([dealId, list]) => ({ deal: deals.find(d => d.id === dealId)!, items: list.map(r => ({ id: r.eventId!, type: r.type, text: r.text })) }));
   const diff = firstDifference(body, renderBody(week, groups, affairs), deals);
   if (diff) {
-    const norm = text.replace(/\r\n/g, '\n'); // 与 parseFrontmatter 相同的规范化,正文是它的后缀
-    const line = norm.slice(0, norm.length - body.length).split('\n').length + diff.index;
+    const line = fileLine(diff.index);
     const m = EV_MARK.exec(diff.expected) ?? EV_MARK.exec(diff.actual);
     const ev = m ? events.find(e => e.id === m[1]) : undefined;
     throw bad(ev
@@ -290,13 +446,22 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
   let loaded: LoadedReport | null = null;
   if (input.base) {
     const b = input.base;
-    const stale = (): ReportError => new ReportError('stale', `「${b.path}」或其中的事件在你载入之后被改动过(同步、别的编辑器都可能),为避免覆盖,已取消。请关掉弹窗重新打开「写周报」。`);
+    const stale = (): ReportError => {
+      // 改动之后它载入不了(被改坏了):把坏在哪里一并说出来,否则用户重新打开只会再看到一次失败
+      const why = unloadableReason(vault, author, week);
+      return new ReportError('stale', why === null
+        ? `「${b.path}」或其中的事件在你载入之后被改动过(同步、别的编辑器都可能),为避免覆盖,已取消。请关掉弹窗重新打开「写周报」。`
+        : `「${b.path}」或其中的事件在你载入之后被改动过,为避免覆盖,已取消(草稿还在)。它现在的格式有问题:${why}`);
+    };
     if (b.author !== author || b.week !== week) throw new ReportError('stale', '这份草稿是从另一位作者或另一周的周报载入的,不能保存到这里。请重新载入。');
     if (existing !== b.path || vault.get(b.path) !== b.text) throw stale();
     for (const e of b.events) if (vault.get(e.path) !== e.text) throw stale();
     loaded = loadReport(vault, author, week); // 再查一遍归属(同步新增的同 ID 副本等)
     if (!loaded || JSON.stringify(loaded.snapshot.events.map(e => [e.id, e.path])) !== JSON.stringify(b.events.map(e => [e.id, e.path]))) throw stale();
   } else if (existing !== null) {
+    // 已存周报被手工改坏、载入不了(DATA-04):绝不把它当成空周报覆盖,拒绝并说出坏在哪里
+    const why = unloadableReason(vault, author, week);
+    if (why !== null) throw new ReportError('report-exists', `这位作者本周已经有一篇周报,但插件载入不了它,所以这次没有保存(那篇周报没有被改动,草稿还在):${why}`);
     throw new ReportError('report-exists', `「${existing}」已存在。请先载入这份周报再编辑(打开「写周报」时会自动载入这位作者本周的周报)。`);
   }
 
@@ -358,10 +523,17 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
     if (i.orig.locked) continue; // 锁定事件的笔记永不重写
     const snap = snapshotOf(i.id);
     let c = snap.text;
-    if (i.dealId !== i.orig.dealId) c = setFrontmatterKey(c, 'deal_id', i.dealId);
-    if (i.engagementId !== attrOf(i.orig)) c = setFrontmatterKey(c, 'engagement_id', i.engagementId);
-    if (i.type !== i.orig.type) c = setFrontmatterKey(c, 'type', i.type);
-    if (i.day !== i.orig.day) c = setFrontmatterKey(c, 'day', i.day);
+    // 属性的写法读不准(多行的 [ … ]、重复…)时在写之前停下并说出位置,笔记不动(审计 r2 H1)
+    const set = (text: string, key: string, value: Value): string => {
+      try { return setFrontmatterKey(text, key, value); } catch (e) {
+        if (e instanceof UnsafePropertyError) throw new ReportError('rows-invalid', `事件「${snap.path}」${e.message}`);
+        throw e;
+      }
+    };
+    if (i.dealId !== i.orig.dealId) c = set(c, 'deal_id', i.dealId);
+    if (i.engagementId !== attrOf(i.orig)) c = set(c, 'engagement_id', i.engagementId);
+    if (i.type !== i.orig.type) c = set(c, 'type', i.type);
+    if (i.day !== i.orig.day) c = set(c, 'day', i.day);
     if (oneLine(i.text) !== i.orig.text) c = setNoteBody(c, `${oneLine(i.text)}\n`);
     if (c !== snap.text) { replaces.push({ path: snap.path, before: snap.text, after: c }); updated.push(i); }
   }
@@ -435,7 +607,12 @@ function withActivity(vault: VaultFiles, writes: readonly Write[], replaces: rea
   for (const r of removes) { noteDeal(r.before, r.path); after.delete(r.path); }
   for (const e of edits) {
     const c = after.get(e.path);
-    if (c !== undefined) after.set(e.path, applyNoteEdit(c, e));
+    if (c === undefined) continue;
+    try { after.set(e.path, applyNoteEdit(c, e)); } catch (err) {
+      // 属性区不是简单属性区:在写任何东西之前拒绝,说出是哪篇笔记(审计 r3)
+      if (err instanceof UnsafePropertyError) throw new ReportError('rows-invalid', `「${e.path}」${err.message}`);
+      throw err;
+    }
   }
   // 阶段变化总伴随一条决策事件(新建或替换),所以它的项目已在 touched 里:并行摘要随派生属性一起由 activityPlan 重算(审计 r2 M1)
   if (touched.size === 0) return { edits: [...edits], warnings: [], scope: null };

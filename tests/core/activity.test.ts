@@ -244,34 +244,34 @@ describe('never silently overwrites the user\'s own properties (audit F3)', () =
     expect(describeActivityProblems(plan).join('\n')).toMatch(/2 个属性.*last_activity/);
   });
 
-  it('a multi-line block value (`last_activity: |`) is the user\'s and stays byte for byte', () => {
+  // 审计 r3:属性区不是简单属性区(块文字、`key : 值`、重复键…)时整篇不写,列入 skipped 并在提示里说明,原文逐字节不变
+  it('a multi-line block value (`last_activity: |`): the whole note is skipped and reported, byte for byte', () => {
     const note = '---\ndeal_id: d-1\nname: 示例项目甲\ntags: [deal]\nengagement_summary: [主基金 · 尽调]\nlast_activity: |\n  多行的\n  用户内容\n---\n正文\n';
-    const { plan, before, out } = run(note);
-    expect(out.get(D)).toContain('last_activity: |\n  多行的\n  用户内容\n');
-    expect(plan.conflicts.some(c => c.key === 'last_activity')).toBe(true);
-    expect(without(out.get(D)!, patchedKeys(plan, D))).toBe(without(before.get(D)!, patchedKeys(plan, D)));
+    const { plan, out } = run(note);
+    expect(out.get(D)).toBe(note);
+    expect(plan.skipped).toContain(D);
+    expect(plan.edits.some(e => e.path === D)).toBe(false);
+    expect(describeActivityProblems(plan).join('\n')).toMatch(/属性区写法插件不能安全修改/);
   });
 
-  it('`key : value` (space before the colon) is refused instead of appending a duplicate key', () => {
+  it('`key : value` (space before the colon): the note is skipped, never a duplicate key', () => {
     const [p, c] = eng('eng-a', 'd-1');
     const spaced = c.replace('---\n跟进', 'deal : 我的项目\n---\n跟进');
     const { plan, out } = run(deal('d-1', '示例项目甲')[1], spaced);
-    expect(plan.conflicts).toContainEqual(expect.objectContaining({ path: p, key: 'deal' }));
-    expect(out.get(p)!.match(/^deal\s*:/gm)).toHaveLength(1);
-    expect(out.get(p)).toContain('deal : 我的项目\n');
+    expect(plan.skipped).toContain(p);
+    expect(out.get(p)).toBe(spaced);
   });
 
-  it('a duplicated key is refused (no third copy, neither copy changed)', () => {
+  it('a duplicated key: the note is skipped (no third copy, neither copy changed)', () => {
     const note = '---\ndeal_id: d-1\nname: 示例项目甲\ntags: [deal]\nengagement_summary: [主基金 · 尽调]\nlast_activity: 2026-01-01\nlast_activity: 2026-02-02\n---\n';
     const { plan, out } = run(note);
-    expect(plan.conflicts).toContainEqual(expect.objectContaining({ path: D, key: 'last_activity' }));
-    expect(out.get(D)!.match(/^last_activity:/gm)).toHaveLength(2);
-    expect(out.get(D)).toContain('last_activity: 2026-01-01\nlast_activity: 2026-02-02\n');
+    expect(plan.skipped).toContain(D);
+    expect(out.get(D)).toBe(note);
   });
 
-  it('an old plugin-written value is replaced in place; everything else byte for byte (BOM, CRLF, nested YAML, comments, no final newline)', () => {
+  it('an old plugin-written value is replaced in place; everything else byte for byte (BOM, CRLF, standalone comments, no final newline)', () => {
     const lines = ['﻿---', 'deal_id: d-1', 'name: 示例项目甲', 'tags: [deal]', '# 用户的注释', 'engagement_summary:', '  - 主基金 · 尽调',
-      'meta:', '  owner: 作者甲', '  nested:', '    - a', 'last_activity: 2026-01-01', 'stale_from: 2026-02-01', 'extra: "a: b"', '---', '# 示例项目甲', '正文最后一行没有换行'];
+      'owner: 作者甲', 'last_activity: 2026-01-01', 'stale_from: 2026-02-01', 'extra: "a: b"', '---', '# 示例项目甲', '正文最后一行没有换行'];
     const note = lines.join('\r\n');
     const { plan, before, out } = run(note);
     const after = out.get(D)!;
@@ -377,15 +377,15 @@ describe('a same-named key with indented children is the user\'s: never swallowe
     ['nested mapping under deal on an engagement', ENG, 'deal', '---\nengagement_id: eng-a\ndeal_id: d-1\nfund_id: 主基金\nstage: 尽调\noutcome:\nstarted: 2026-09-01\ndeal:\n  name: 我的项目\n  owner: 作者甲\n---\n跟进\n'],
   ];
   for (const [name, path, key, text] of cases) {
-    it(`${name}: the key is skipped and reported, everything else byte for byte`, () => {
-      const { plan, before, after, strip } = runOn(path, text);
-      expect(plan.conflicts).toContainEqual(expect.objectContaining({ path, key }));
-      expect(plan.edits.find(e => e.path === path)?.patches.map(p => p.key) ?? []).not.toContain(key);
-      expect(strip(after)).toBe(strip(before));
+    it(`${name}: the note is not simple, so it is skipped and reported, byte for byte (r3)`, () => {
+      const { plan, before, after } = runOn(path, text);
+      expect(plan.skipped).toContain(path);
+      expect(plan.edits.some(e => e.path === path)).toBe(false);
+      expect(after).toBe(before);
       expect(after.match(new RegExp(`^${key}:`, 'gm'))).toHaveLength(1);
     });
   }
-  it('a block list summary (plugin-shaped) is still replaced normally', () => {
+  it('a block list summary (plugin-shaped) followed by a standalone comment is still replaced normally', () => {
     const { plan } = runOn(D, '---\ndeal_id: d-1\nname: 示例项目甲\ntags: [deal]\nengagement_summary:\n  - 主基金 · 线索\n# 注释\n---\n');
     expect(plan.edits.find(e => e.path === D)!.patches).toContainEqual({ key: 'engagement_summary', value: ['主基金 · 尽调'] });
   });

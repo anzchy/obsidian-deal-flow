@@ -1,4 +1,4 @@
-import { parseFrontmatter, serializeFrontmatter, setFrontmatterKey } from './frontmatter';
+import { aliasWriteSafety, parseFrontmatter, serializeFrontmatter, setFrontmatterKey, UnsafePropertyError, type Frontmatter } from './frontmatter';
 import { FOLDERS, pathSet, sanitizeFileName, uniqueNotePath } from './paths';
 import type { VaultFiles, Write } from './bases';
 
@@ -13,17 +13,44 @@ export class DealError extends Error {
 
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** 项目目录下带 deal_id 的笔记即项目;其余笔记忽略。 */
+/**
+ * 单值属性的值:一段文字,或只有一项文字的列表(在 Obsidian 的属性面板里把文字属性改成列表就会这样,DATA-03);其余为 null。
+ * 不去首尾空白(ID 原样比较),但全是空白的算没有。
+ */
+export function singleText(v: unknown): string | null {
+  const x = Array.isArray(v) ? (v.length === 1 ? v[0] : null) : v;
+  return typeof x === 'string' && x.trim() !== '' ? x : null;
+}
+
+/** 项目笔记的 name:一段文字或只有一项文字的列表;没有可用的名字为 null。listDeals 与外壳的改名/加别名共用这一份口径(审计 r1 G1)。 */
+export const dealNameOf = (data: Frontmatter): string | null => singleText(data.name);
+/** 项目笔记的 aliases:列表里的非空文字;写成一段文字算一个别名。与 listDeals 同一份口径(审计 r1 G1)。 */
+export function dealAliasesOf(data: Frontmatter): string[] {
+  return aliasTextValues(data).filter(a => a.trim() !== '');
+}
+
+/** 写回时保留每一个文字值，含联想不使用的空白项。 */
+export function aliasTextValues(data: Frontmatter): string[] {
+  const raw = typeof data.aliases === 'string' ? [data.aliases] : Array.isArray(data.aliases) ? data.aliases : [];
+  return raw.filter((a): a is string => typeof a === 'string');
+}
+
+/**
+ * 项目目录下带 deal_id 的笔记即项目;其余笔记忽略。
+ * 手工编辑后的写法都容忍(DATA-03):deal_id、name、sector 写成只有一项的列表照样读;aliases 写成一段文字算一个别名。
+ * 读不懂的地方由 findDealNoteProblems(deal-notes.ts)报告,这里不抛错。
+ */
 export function listDeals(vault: VaultFiles): Deal[] {
   const out: Deal[] = [];
   for (const [path, content] of vault) {
     if (!path.startsWith(`${FOLDERS.deals}/`) || !path.endsWith('.md')) continue;
     const { data } = parseFrontmatter(content);
-    if (typeof data.deal_id !== 'string' || data.deal_id === '') continue;
-    const aliases = Array.isArray(data.aliases) ? data.aliases.filter((a): a is string => typeof a === 'string') : [];
-    const sector = typeof data.sector === 'string' ? data.sector.trim() : '';
-    const named = typeof data.name === 'string' && data.name.trim() !== '';
-    out.push({ id: data.deal_id, name: named ? data.name as string : path, aliases, path, ...(sector !== '' ? { sector } : {}), ...(named ? {} : { nameless: true as const }) });
+    const id = singleText(data.deal_id);
+    if (id === null) continue;
+    const aliases = dealAliasesOf(data);
+    const sector = (singleText(data.sector) ?? '').trim();
+    const name = dealNameOf(data);
+    out.push({ id, name: name ?? path, aliases, path, ...(sector !== '' ? { sector } : {}), ...(name !== null ? {} : { nameless: true as const }) });
   }
   return out;
 }
@@ -157,7 +184,7 @@ export function addAlias(vault: VaultFiles, dealId: string, alias: string): { de
   const a = alias.trim().replace(/\s+/g, ' ');
   if (a === '') throw new DealError('alias-empty', '别名不能为空');
   if (norm(a) === norm(deal.name) || deal.aliases.some(x => norm(x) === norm(a))) throw new DealError('alias-duplicate', `「${a}」已经是这个项目的名字或别名`);
-  return { deal, aliases: [...deal.aliases, a] };
+  return { deal, aliases: [...aliasTextValues(parseFrontmatter(vault.get(deal.path)!).data), a] };
 }
 
 export interface RenamePlan {
@@ -179,7 +206,7 @@ export function renameDeal(vault: VaultFiles, dealId: string, newNameRaw: string
   if (newName === deal.name.trim().replace(/\s+/g, ' ')) throw new DealError('name-unchanged', '新名字和现在的名字一样');
   const fileBase = sanitizeFileName(newName);
   if (fileBase === '') throw new DealError('name-unusable', '项目名里没有可用于文件名的字符');
-  const aliases = deal.aliases.filter(a => norm(a) !== norm(newName));
+  const aliases = aliasTextValues(parseFrontmatter(vault.get(deal.path)!).data).filter(a => norm(a) !== norm(newName));
   // 笔记里本来没有名字时,回退用的路径不是「旧名」,不能留成别名
   if (!deal.nameless && norm(deal.name) !== norm(newName) && !aliases.some(a => norm(a) === norm(deal.name))) aliases.push(deal.name);
   const currentFile = deal.path.replace(/^.*\//, '').replace(/\.md$/, '');
@@ -196,6 +223,10 @@ export function renameDeal(vault: VaultFiles, dealId: string, newNameRaw: string
 
 /** 把改名写进笔记内容:改 name 与 aliases 两个属性(其余字节原样),并把正文里的首个 `# 旧名` 标题同步成新名。 */
 export function applyRenameToContent(content: string, plan: RenamePlan): string {
+  if (!plan.deal.nameless) {
+    const safety = aliasWriteSafety(content, true);
+    if (!safety.ok) throw new UnsafePropertyError('name、aliases', safety.line, safety.why);
+  }
   let out = setFrontmatterKey(content, 'name', plan.newName);
   out = setFrontmatterKey(out, 'aliases', plan.aliases);
   const eol = out.includes('\r\n') ? '\r\n' : '\n';

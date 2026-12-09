@@ -31,7 +31,7 @@ describe('ReportModal', () => {
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲', async () => ({ add: [], keep: [], remove: [], files: [] }), async () => { throw new Error('第 1 行请选公司。'); });
     m.open(); const el = (m as unknown as { contentEl: FakeEl }).contentEl;
     el.find('button', 'save')!.fire('click'); await tick();
-    expect((m as unknown as { contentEl: FakeEl }).contentEl.find('div', 'deal-flow-msg')!.text).toBe('第 1 行请选公司。');
+    expect((m as unknown as { contentEl: FakeEl }).contentEl.find('div', 'deal-flow-msg')!.text).toBe('周报没有保存:第 1 行请选公司。草稿还在这里,处理好后可以再点「保存周报」。'); // issue #11:失败说明带上状态与下一步
     expect((m as unknown as { opened: boolean }).opened).toBe(true);
   });
   it('shows what a preview would write: the count, the certain report path, and that event ids come at save time', async () => {
@@ -117,7 +117,7 @@ describe('buttons are disabled while a save or preview is running (audit low)', 
     expect(el().find('button', 'preview')!.disabled).toBe(true);
     fail(new Error('磁盘已满')); await tick();
     expect(el().find('button', 'save')!.disabled).toBe(false);
-    expect(el().find('div', 'deal-flow-msg')!.text).toBe('磁盘已满');
+    expect(el().find('div', 'deal-flow-msg')!.text).toBe('周报没有保存:磁盘已满。草稿还在这里,处理好后可以再点「保存周报」。'); // issue #11:失败说明带上状态与下一步
   });
 });
 
@@ -215,7 +215,7 @@ describe('modal state under async races (audit high, round 2)', () => {
 
     el().find('button', 'save')!.fire('click'); await tick();
     expect(el().find('div', 'deal-flow-plan')).toBeUndefined();
-    expect(el().find('div', 'deal-flow-msg')!.text).toBe('磁盘已满');
+    expect(el().find('div', 'deal-flow-msg')!.text).toBe('周报没有保存:磁盘已满。草稿还在这里,处理好后可以再点「保存周报」。'); // issue #11:失败说明带上状态与下一步
     expect(el().find('input', 'author')!.value).toBe('作者丙');
     expect(el().find('div', 'deal-flow-rows')!.children).toHaveLength(2);
     expect(row().find('select', 'deal')!.value).toBe('d-1');

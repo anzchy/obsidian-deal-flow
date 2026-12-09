@@ -8,6 +8,7 @@ import { describeRebuild, loadSavedReport, openBase, readManagedBases, rebuildAc
 import { StageChangeModal } from './shell/StageChangeModal';
 import { BaselineModal } from './shell/BaselineModal';
 import { baselineCandidates, findStageViolations, type StageViolation } from './core/stages';
+import { describeDealNoteProblems, findDealNoteProblems } from './core/deal-notes';
 import { BaseUpdateModal } from './shell/BaseUpdateModal';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
@@ -186,8 +187,12 @@ export default class DealFlowPlugin extends Plugin {
       id: 'check-stages',
       name: '检查跟进数据',
       callback: () => reportErrors(async () => {
-        const v = findStageViolations(await readStageFiles(this.app));
-        new Notice(v.length === 0 ? '跟进数据一致:每条跟进的阶段与结局都能由决策事件解释。' : describeViolations(v, 8), v.length === 0 ? 5000 : 15000);
+        const files = await readStageFiles(this.app);
+        const v = findStageViolations(files);
+        const notes = findDealNoteProblems(files); // 手工改过的项目笔记(DATA-03)
+        if (v.length === 0 && notes.length === 0) { new Notice('跟进数据一致:每条跟进的阶段与结局都能由决策事件解释;项目笔记的属性都能读懂。', 5000); return; }
+        if (v.length > 0) new Notice(describeViolations(v, 8), 15000);
+        if (notes.length > 0) new Notice(describeDealNoteProblems(notes, 8), 15000);
       }),
     });
     this.addCommand({
@@ -226,10 +231,20 @@ export default class DealFlowPlugin extends Plugin {
         if (n > 0) new Notice(`上次保存时中断,已回滚 ${n} 个未完成的文件,请重新保存。`, 10000);
         await ensureScaffold(this.app);
         // 阶段只能经校验动作变化;但用户仍可能在 Obsidian 里直接改属性。启动时核对一次,对不上就说清楚(不自动改回)。检查失败不阻塞启动。
-        try {
-          const bad = findStageViolations(await readStageFiles(this.app));
-          if (bad.length > 0) new Notice(describeViolations(bad, 3), 15000);
-        } catch { /* 只是提示 */ }
+        // 阶段检查与项目笔记检查共用一次读盘(审计 r1 G7);读不了就两项都跳过,不阻塞启动
+        let stageFiles: Map<string, string> | null = null;
+        try { stageFiles = await readStageFiles(this.app); } catch { /* 只是提示 */ }
+        if (stageFiles !== null) {
+          try {
+            const bad = findStageViolations(stageFiles);
+            if (bad.length > 0) new Notice(describeViolations(bad, 3), 15000);
+          } catch { /* 只是提示 */ }
+          // 项目笔记被手工改得插件读不懂、或会让台账/时间线显示不对(DATA-03):说出哪篇、第几行。只读,不改文件;失败不阻塞启动。
+          try {
+            const notes = findDealNoteProblems(stageFiles);
+            if (notes.length > 0) new Notice(describeDealNoteProblems(notes, 3), 15000);
+          } catch { /* 只是提示 */ }
+        }
         // 「最近一次」与超期起算日是按事件算出的派生属性:插件自己的保存会一并更新;插件之外的改动(删了事件笔记、同步带来的事件)
         // 在启动时按事件重建一次(VIEW-06)。失败不阻塞启动,可用命令「重建「最近一次」与超期」重试。
         try {

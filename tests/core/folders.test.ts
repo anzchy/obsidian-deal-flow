@@ -20,11 +20,14 @@ describe('normalizeFolderPath', () => {
 
 describe('setDefaultFolder / getDefaultFolder', () => {
   it('records the path as a plain property and touches nothing else', () => {
-    const src = deal('# 手写\nowner:\n  n: 1\n');
+    const src = deal('# 手写\nowner: 作者甲\n');
     const out = setDefaultFolder(src, '/Users/x/材料/甲');
-    expect(out).toContain('# 手写\nowner:\n  n: 1\n');
+    expect(out).toContain('# 手写\nowner: 作者甲\n');
     expect(parseFrontmatter(out).data.default_folder).toBe('/Users/x/材料/甲');
     expect(out.endsWith('# 示例项目甲\n')).toBe(true);
+  });
+  it('a nested property elsewhere makes the property area not simple: refused, nothing written (r3)', () => {
+    expect(() => setDefaultFolder(deal('owner:\n  n: 1\n'), '/a/b')).toThrowError(/不能安全修改.*default_folder/);
   });
   it('replaces an earlier value instead of adding a second line', () => {
     const out = setDefaultFolder(setDefaultFolder(deal(), '/a/b'), '/c/d');

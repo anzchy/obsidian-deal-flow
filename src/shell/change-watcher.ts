@@ -1,5 +1,9 @@
 import type { App, EventRef } from 'obsidian';
 
+export type VaultWrite =
+  | { kind: 'create' | 'modify'; path: string }
+  | { kind: 'rename'; path: string; oldPath: string };
+
 /**
  * 在一次需要「确认的就是写进去的」的操作期间,盯着 vault 里相关路径的新增、修改、删除、移动。
  * 验证扫描是顺序读文件的:扫描过程中同步新增或改动的文件,扫描本身看不到;有了监听,一发现变化就取消。
@@ -15,22 +19,33 @@ export class ChangeWatcher {
   private refs: EventRef[] = [];
 
   private readonly writing = new Set<string>();
+  private ownWrite?: VaultWrite;
 
   constructor(private readonly app: App, private readonly watch: (path: string) => boolean) {}
 
   beginOwnWrite(path: string): void { this.writing.add(path); }
   endOwnWrite(path: string): void { this.writing.delete(path); }
 
+  /** 只忽略这一次调用应当发出的通知，连同事件种类和移动的起点一起核对。 */
+  async duringOwnWrite<T>(write: VaultWrite, run: () => Promise<T>): Promise<T> {
+    this.ownWrite = write;
+    try { return await run(); }
+    finally { this.ownWrite = undefined; }
+  }
+
   start(): void {
     const v = this.app.vault as unknown as { on?: (name: string, cb: (f: { path: string }, old?: string) => void) => EventRef };
     if (typeof v.on !== 'function') return;
     const flag = (p: string | undefined): void => { if (p !== undefined && this.watch(p)) this.changed.add(p); };
-    const modify = (p: string): void => { if (this.watch(p) && !this.writing.has(p)) this.changed.add(p); };
+    const own = (kind: VaultWrite['kind'], path: string, old?: string): boolean => {
+      const write = this.ownWrite;
+      return write?.kind === kind && write.path === path && (write.kind !== 'rename' || write.oldPath === old);
+    };
     try {
-      this.refs.push(v.on('create', f => flag(f.path)));
-      this.refs.push(v.on('modify', f => modify(f.path)));
+      this.refs.push(v.on('create', f => { if (!own('create', f.path)) flag(f.path); }));
+      this.refs.push(v.on('modify', f => { if (!this.writing.has(f.path) && !own('modify', f.path)) flag(f.path); }));
       this.refs.push(v.on('delete', f => flag(f.path)));
-      this.refs.push(v.on('rename', (f, old) => { flag(f.path); flag(old); }));
+      this.refs.push(v.on('rename', (f, old) => { if (!own('rename', f.path, old)) { flag(f.path); flag(old); } }));
     } catch (e) {
       this.stop(); // 注册到一半失败:已经注册的先清掉
       throw e;
