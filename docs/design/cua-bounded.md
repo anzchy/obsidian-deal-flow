@@ -14,12 +14,22 @@ cua-bounded.mjs start/stop/status/check ──只调用 status / stop / serve / 
 - M = 仓库里的 `.claude/skills/codex-acceptance/cua/obsidian-bounded.yaml`。正式使用**只能**用它,并核对 sha256 等于脚本里的 `PINNED_MANIFEST_SHA256`(不是普通文件或哈希不符就 R4 失败)。`--manifest` 只给测试用:必须设置了 `CUA_DRIVER_BIN`(假驱动),并且 `--state-dir` 与正式状态目录按 realpath 比较**互不包含**(不相等、不是它的祖先或后代,符号链接别名也算),否则用法错误。
 - 默认 socket(`~/Library/Caches/cua-driver/cua-driver.sock`)上的任何守护进程都视为**无限制**,因为本流程从不在那里起守护进程。
 
-## 守护进程状态:三态
+## 常规查询与启动轮询
 `cua-driver status [--socket]` 的结果解析为:
 只认真机实测(0.73.1)的两种形状:
 - `running`:退出码 0,**stdout** 第一行是 `Cua Driver daemon is running`,两个流里都没有 `not running`(另从 stdout 取 `permission mode`、`capability manifest … valid=true`、`capability manifest sha256`)。
 - `not-running`:退出码 **1**,stdout 为空,**stderr 恰好只有一行** `Cua Driver daemon is not running`(真机就写在 stderr;stderr 里多出任何诊断文字都不算)。
 - `unknown`:其它一切(超时——`--driver-timeout-s`,默认 30 秒、进程出错、别的退出码、两种说法冲突、认不出的输出)。**`unknown` 一律按失败处理。**
+
+本次 `start` 拉起自己的受限 `serve` 后,启动轮询额外识别 `starting`。要求退出码 1、stdout 为空、stderr 恰为以下三行(可带一个末尾换行),Socket S 和锁路径 `S.lock` 逐一匹配本次启动的目标:
+
+```text
+Cua Driver daemon is starting
+  socket: S
+  lock held: S.lock
+```
+
+`starting` 与 `not-running` 共用原有轮询间隔(200 ms 后过信号检查点)和总预算(`--start-timeout-s`,默认 15 秒)。正式就绪仍需完成 `start` 的所有检查并写入启动记录。预检、默认 socket、`check --strict`、`status`、`stop` 和回滚后的停机查询遇到 `starting` 仍返回 `unknown`。
 
 `permissions status --json` 也要求退出码 0,否则按读不到权限处理。
 
@@ -38,7 +48,7 @@ cua-bounded.mjs start/stop/status/check ──只调用 status / stop / serve / 
 
 **窗口身份是规程,不是技术强制**:能力清单按应用(`md.obsidian`)放行,守护进程分不清库;R5 只在 `start` 之后与 Codex 开始前的 `check --strict` 两个时间点检查。验收期间只允许打开 `vault` 一个 Obsidian 窗口,靠规程保证。只输出窗口数量与固定文字,**不回显 `cua-driver` 的任何输出**(可能含真实库的窗口标题)。
 
-**回滚**:`start` 从起子进程(或沿用已有守护进程)开始,用 try/catch 包住后续每一步:窗口检查、读清单、写启动记录等抛出的异常,以及 SIGINT/SIGTERM,都走同一个回滚。信号处理:`start` 一开始就装上处理器(预检之后的所有停机分支——已有非 bounded 守护进程、沿用核对不过后的停机——都在保护内);处理器只记下第一个信号;各步之间的检查点先让出一次事件循环(信号经事件循环送达,而启动步骤多是同步调用)再判断;`catch` 里 `await` 完整回滚之后 `finally` 才卸载处理器,所以回滚途中再收到信号只打印「回滚进行中」、不提前退出;结束后以 130(SIGINT)/143(SIGTERM)退出。预检刚结束、还没起停任何守护进程时收到信号,直接按信号退出码退出,不做回滚。(用假驱动实测:信号落在一次同步的 `cua-driver` 调用期间时,这次调用本身会失败,于是走该规则的失败回滚,退出码同样是 130/143。检查点里「先让出事件循环」是另一道防线,覆盖信号落在两次同步调用之间的情况,这一点没有能稳定复现的黑盒测试。)启动后的查询结果是 `unknown` 时立即回滚(只有 `not-running` 才继续等)。回滚步骤:
+**回滚**:`start` 从起子进程(或沿用已有守护进程)开始,用 try/catch 包住后续每一步:窗口检查、读清单、写启动记录等抛出的异常,以及 SIGINT/SIGTERM,都走同一个回滚。信号处理:`start` 一开始就装上处理器(预检之后的所有停机分支——已有非 bounded 守护进程、沿用核对不过后的停机——都在保护内);处理器只记下第一个信号;各步之间的检查点先让出一次事件循环(信号经事件循环送达,而启动步骤多是同步调用)再判断;`catch` 里 `await` 完整回滚之后 `finally` 才卸载处理器,所以回滚途中再收到信号只打印「回滚进行中」、不提前退出;结束后以 130(SIGINT)/143(SIGTERM)退出。预检刚结束、还没起停任何守护进程时收到信号,直接按信号退出码退出,不做回滚。(用假驱动实测:信号落在一次同步的 `cua-driver` 调用期间时,这次调用本身会失败,于是走该规则的失败回滚,退出码同样是 130/143。检查点里「先让出事件循环」是另一道防线,覆盖信号落在两次同步调用之间的情况,这一点没有能稳定复现的黑盒测试。)启动后的查询结果是 `unknown` 时立即回滚(仅 `not-running` 或符合上述条件的 `starting` 继续等待)。回滚步骤:
 1. 两个 socket 都 `stop`;有本次起的后台子进程就 `SIGTERM`(等 3 秒)→ `SIGKILL`(等 2 秒)。
 2. 然后在同一个 `--stop-timeout-s` 预算内**重新查询**两个 socket(不用回滚前的结果);还在跑的(例如子进程在第一次 `stop` 之后才开始监听)再 `stop` 一次。
 3. 两边都 `not-running` 且子进程已退出,才删 pid 文件与启动记录并打印「已确认停掉」;否则打印「停止未确认」。
@@ -65,7 +75,7 @@ cua-bounded.mjs start/stop/status/check ──只调用 status / stop / serve / 
 - `status` 不核对磁盘上的清单文件是否在启动后被改过(`start` 沿用时会核对)。
 
 ## 没验证
-- 对真实 `cua-driver` 的 `start`/`stop`/`status` 全流程没在真机跑过;只用假的可执行文件测试。
+- #78 的正式脚本仅完成假驱动回归,仍待 macOS 冷启动独立复验 `start` → `check --strict` → `stop`。Issue #78 记录的真机结果来自内存补丁,当时未部署 #72 构建,也未重跑 #72 功能验收。
 - 真实 `call list_windows` 的输出形状(本机受限守护进程授权已过期,没取到样本);解析兼容「数组」「`{windows:[…]}`」「`structuredContent.windows`」三种,不符就失败。
 - 真实 `cua-driver stop` 是同步还是异步停止;脚本按异步处理(轮询 5 秒)。
 - `call list_windows --socket <受限 socket>` 在守护进程刚好消失时会不会拉起守护进程。

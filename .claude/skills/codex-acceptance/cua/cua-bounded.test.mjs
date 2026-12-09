@@ -277,6 +277,82 @@ test('start:正常启动——bounded、窗口唯一,写启动记录(0600)、状
   assert.ok(existsSync(h.pidFile), '假 serve 写了 pid 文件');
 });
 
+test('start:自有 serve 从 starting 变为 running (bounded) 后写启动记录', T, (t) => {
+  const h = env(t, { serve: { starting: { remaining: 1 }, sha: 'abc123' } });
+  const r = h.cmd('start');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(h.read().daemons[h.sock].starting.remaining, 0, '假驱动必须实际返回过 starting');
+  assert.match(r.out, /PASS R5/);
+  const rec = JSON.parse(readFileSync(h.record, 'utf8'));
+  assert.equal(rec.socket, h.sock);
+  assert.equal(rec.pid, h.read().servePid);
+  assert.equal(rec.daemonManifestSha256, 'abc123');
+  const strict = h.cmd('check', '--strict');
+  assert.equal(strict.code, 0, strict.out);
+});
+
+test('start:自有 serve 一直返回 starting 时等到启动超时再回滚', T, (t) => {
+  const h = env(t, { serve: { starting: {} } });
+  const r = h.cmd('start', '--start-timeout-s', '0.6');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /0\.6s 内没确认起来\(状态 starting\)/);
+  const { calls, daemons } = h.read();
+  const serve = calls.findIndex(([cmd]) => cmd === 'serve');
+  const stop = calls.findIndex(([cmd]) => cmd === 'stop');
+  const polls = calls.slice(serve + 1, stop).filter(([cmd, , sock]) => cmd === 'status' && sock === h.sock);
+  assert.ok(polls.length >= 2, '回滚前必须继续轮询');
+  assert.deepEqual(daemons, {});
+  assert.equal(existsSync(h.record), false);
+  assert.equal(existsSync(h.pidFile), false);
+  assert.match(r.out, /已确认停掉/);
+});
+
+test('start:starting 形状或路径不符时立即按 unknown 回滚', T, async (t) => {
+  for (const [name, change] of Object.entries({
+    'socket 不同': { socket: '/tmp/different.sock' },
+    '锁路径不同': { lock: '/tmp/different.sock.lock' },
+    '退出码不是 1': { code: 3 },
+    'stdout 非空': { stdout: '\n' },
+    'stderr 多出诊断': { extra: '\nwarning: unexpected lock' },
+    'stderr 行间多出空行': { separator: '\n\n' },
+    'stderr 没有按行分隔': { separator: ' ' },
+  })) {
+    await t.test(name, (t) => {
+      const h = env(t, { serve: { starting: { remaining: 1, ...change } } });
+      const r = h.cmd('start');
+      assert.equal(r.code, 1, r.out);
+      assert.match(r.out, /状态 unknown/);
+      assert.match(r.out, /已确认停掉/);
+      assert.equal(existsSync(h.record), false);
+    });
+  }
+});
+
+test('start/check/status:受限 socket 的 starting 在预检和查询时仍是 unknown', T, (t) => {
+  const h = env(t);
+  h.setDaemon(h.sock, { mode: 'bounded', starting: {} });
+  for (const [cmd, args, message] of [
+    ['start', [], /无法确认受限 socket 的状态/],
+    ['check', [], /状态 unknown/],
+    ['check', ['--strict'], /状态 unknown/],
+    ['status', [], /:unknown/],
+  ]) {
+    const r = h.cmd(cmd, ...args);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, message);
+  }
+  assert.ok(h.read().calls.every(([cmd]) => cmd === 'status' || cmd === 'permissions'));
+});
+
+test('start:默认 socket 返回 starting 时仍拒绝启动', T, (t) => {
+  const h = env(t);
+  h.setDaemon('default', { mode: 'standard', starting: { socket: '/tmp/default.sock', lock: '/tmp/default.sock.lock' } });
+  const r = h.cmd('start');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /无法确认默认 socket/);
+  assert.ok(h.read().calls.every(([cmd]) => cmd === 'status' || cmd === 'permissions'));
+});
+
 test('start:状态目录或 serve.log 是符号链接时拒绝', T, (t) => {
   const h = env(t);
   const real = join(h.dir, 'elsewhere');
@@ -601,6 +677,20 @@ test('stop:两个 socket 都停掉(延迟退出,要轮询)并确认 not running,
   assert.match(r.out, /not-running/);
   assert.equal(existsSync(h.record), false);
   assert.equal(existsSync(h.pidFile), false);
+});
+
+test('stop:受限 socket 仍返回 starting 时状态为 unknown,停止未确认且保留启动记录', T, (t) => {
+  const h = env(t);
+  assert.equal(h.cmd('start').code, 0);
+  const before = readFileSync(h.record, 'utf8');
+  h.setDaemon(h.sock, { mode: 'bounded', starting: {} });
+  h.patch({ stopFails: [h.sock] });
+  const r = h.cmd('stop');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /受限 socket:unknown/);
+  assert.match(r.out, /停止未确认/);
+  assert.equal(readFileSync(h.record, 'utf8'), before);
+  assert.ok(existsSync(h.pidFile));
 });
 
 test('stop:状态查询挂起时,单次查询按剩余期限截短,总时长不超过 --stop-timeout-s 太多', T, (t) => {
