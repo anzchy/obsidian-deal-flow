@@ -23,6 +23,9 @@ export class Plugin {
   commands: Command[] = [];
   constructor(public app: unknown, public manifest: unknown) {}
   addCommand(c: Command): Command { this.commands.push(c); return c; }
+  /** registerView:只记下视图类型与工厂,测试自己用工厂造视图。 */
+  views = new Map<string, (leaf: unknown) => unknown>();
+  registerView(type: string, factory: (leaf: unknown) => unknown): void { this.views.set(type, factory); }
   private data: unknown = null;
   async loadData(): Promise<unknown> { return this.data; }
   async saveData(d: unknown): Promise<void> { this.data = d; }
@@ -75,6 +78,17 @@ export class Modal {
   close(): void { this.opened = false; this.onClose(); }
   onOpen(): void {}
   onClose(): void {}
+}
+
+/** 只读视图的最小替身:contentEl 是 FakeEl;onOpen/onClose 由测试调用。 */
+export class ItemView {
+  contentEl = new FakeEl('div'); containerEl = new FakeEl('div');
+  app: unknown;
+  constructor(public leaf: { app?: unknown } & Record<string, unknown>) { this.app = leaf.app; }
+  getViewType(): string { return ''; }
+  getDisplayText(): string { return ''; }
+  async onOpen(): Promise<void> {}
+  async onClose(): Promise<void> {}
 }
 
 export function normalizePath(p: string): string { return p; }

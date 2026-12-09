@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * styles.css 的静态不变量(DESIGN.md §10)。样式的实际渲染只能真机看,但下面这些能在没有浏览器时守住:
- * - 作用域:每条规则都在 `.df-modal` 之下,不会泄漏到 Obsidian 其他界面或别的插件(审计 H1);
+ * - 作用域:每条规则都在对应的插件容器之下,不会泄漏到 Obsidian 其他界面或别的插件(审计 H1);
  * - 按钮优先级:按钮规则写成 `button.df-xxx`,才压得过 Obsidian 自带的 `button:not(.clickable-icon)`;
  * - 深色主题:下拉箭头的颜色按主题分开(真机验收发现,深色下写死的灰色箭头看不清)。
  */
@@ -30,8 +30,8 @@ describe('styles.css', () => {
     expect(selectors().length).toBeGreaterThan(40);
   });
 
-  it('scopes every rule under .df-modal so nothing leaks into the rest of Obsidian', () => {
-    const scoped = new RegExp(`^(\\.theme-(light|dark) )?\\.df-modal${END}`);
+  it('scopes every rule to the dialog or the rollup view', () => {
+    const scoped = new RegExp(`^(\\.theme-(light|dark) )?\\.(df-modal|deal-flow-rollup)${END}`);
     expect(selectors().filter(s => !scoped.test(s))).toEqual([]);
   });
 
