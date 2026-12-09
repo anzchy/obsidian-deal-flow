@@ -87,6 +87,6 @@ describe('scaffold races (audit #8)', () => {
   it('two ensureScaffold calls at once neither fail nor duplicate', async () => {
     const fake = makeFakeApp();
     await Promise.all([ensureScaffold(fake.app as never), ensureScaffold(fake.app as never), ensureScaffold(fake.app as never)]);
-    expect([...fake.store.keys()].sort()).toEqual(['视图/事件.base', '视图/超期未动.base', '视图/跟进.base', '视图/跟进看板.base', '视图/项目.base', '设置/基金.md'].sort());
+    expect([...fake.store.keys()].sort()).toEqual(['视图/事件.base', '视图/超期未动.base', '视图/跟进.base', '视图/跟进看板.base', '视图/项目.base', '视图/周报.base', '视图/已结束.base', '设置/基金.md'].sort());
   });
 });
