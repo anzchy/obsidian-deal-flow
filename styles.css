@@ -71,14 +71,18 @@
 .df-modal .df-field > label.df-fl { display: flex; flex-direction: column; gap: 6px; }
 .df-modal .df-label { font-size: 12px; color: var(--df-muted); }
 .df-modal .df-hint { font-size: 12px; line-height: 1.6; color: var(--df-muted); }
+.df-modal .df-week-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.df-modal .df-week-picker[hidden], .df-modal .week-note:empty { display: none; }
 
 .df-modal input[type="text"],
+.df-modal input.week-date,
 .df-modal select {
   box-sizing: border-box; width: 100%; height: var(--df-h);
   padding: 0 10px; font: inherit; font-size: 13px; color: var(--df-text);
   background: var(--df-bg); border: 1px solid var(--df-border);
   border-radius: var(--df-r-control); box-shadow: none; outline: none;
 }
+.df-modal input.week-date { width: auto; }
 .df-modal input[type="text"]::placeholder { color: var(--df-faint); }
 .df-modal select {
   appearance: none; -webkit-appearance: none; padding-right: 26px; cursor: pointer;
@@ -90,8 +94,10 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%23c4c4cc' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
 }
 .df-modal input[type="text"]:hover,
+.df-modal input.week-date:hover,
 .df-modal select:hover { border-color: var(--df-faint); }
 .df-modal input[type="text"]:focus-visible,
+.df-modal input.week-date:focus-visible,
 .df-modal select:focus-visible { border-color: var(--df-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-accent) 22%, transparent); }
 .df-modal input:disabled, .df-modal select:disabled { opacity: .5; cursor: default; background-color: var(--df-surface); }
 .df-modal select option { background: var(--df-bg); color: var(--df-text); }

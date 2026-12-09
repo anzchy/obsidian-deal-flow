@@ -27,9 +27,10 @@ export function addDays(date: string, n: number): string {
 export function isoWeekKey(date: string): string {
   const t = toUtc(date);
   t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
-  const yearStart = Date.UTC(t.getUTCFullYear(), 0, 1);
-  const week = Math.ceil(((t.getTime() - yearStart) / 86_400_000 + 1) / 7);
-  return `${t.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+  const yearStart = new Date(t);
+  yearStart.setUTCMonth(0, 1);
+  const week = Math.ceil(((t.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+  return `${String(t.getUTCFullYear()).padStart(4, '0')}-W${String(week).padStart(2, '0')}`;
 }
 
 export function authorKey(author: string): string {

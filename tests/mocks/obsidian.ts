@@ -35,6 +35,9 @@ export class FakeEl {
   constructor(tag = 'div') { this.tag = tag; }
   empty(): void { for (const c of this.children) c.parent = null; this.children = []; }
   setText(t: string): void { this.text = t; }
+  hidden = false;
+  focused = false;
+  focus(): void { this.focused = true; }
   createEl(tag: string, o: { text?: string; cls?: string; type?: string; placeholder?: string; value?: string; attr?: Record<string, string | number | boolean | null> } = {}): FakeEl {
     const e = new FakeEl(tag);
     e.text = o.text ?? ''; e.cls = o.cls ?? ''; e.value = o.value ?? '';

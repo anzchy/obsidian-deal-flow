@@ -450,7 +450,7 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
       // 改动之后它载入不了(被改坏了):把坏在哪里一并说出来,否则用户重新打开只会再看到一次失败
       const why = unloadableReason(vault, author, week);
       return new ReportError('stale', why === null
-        ? `「${b.path}」或其中的事件在你载入之后被改动过(同步、别的编辑器都可能),为避免覆盖,已取消。请关掉弹窗重新打开「写周报」。`
+        ? `「${b.path}」或其中的事件在你载入之后被改动过(同步、别的编辑器都可能),为避免覆盖,已取消。请先留底草稿，再重新打开「写周报」并选择 ${isoWeekKey(week)}。`
         : `「${b.path}」或其中的事件在你载入之后被改动过,为避免覆盖,已取消(草稿还在)。它现在的格式有问题:${why}`);
     };
     if (b.author !== author || b.week !== week) throw new ReportError('stale', '这份草稿是从另一位作者或另一周的周报载入的,不能保存到这里。请重新载入。');
@@ -461,8 +461,8 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
   } else if (existing !== null) {
     // 已存周报被手工改坏、载入不了(DATA-04):绝不把它当成空周报覆盖,拒绝并说出坏在哪里
     const why = unloadableReason(vault, author, week);
-    if (why !== null) throw new ReportError('report-exists', `这位作者本周已经有一篇周报,但插件载入不了它,所以这次没有保存(那篇周报没有被改动,草稿还在):${why}`);
-    throw new ReportError('report-exists', `「${existing}」已存在。请先载入这份周报再编辑(打开「写周报」时会自动载入这位作者本周的周报)。`);
+    if (why !== null) throw new ReportError('report-exists', `这位作者在 ${isoWeekKey(week)} 已经有一篇周报,但插件载入不了它,所以这次没有保存(那篇周报没有被改动,草稿还在):${why}`);
+    throw new ReportError('report-exists', `「${existing}」已存在。请先载入这位作者在 ${isoWeekKey(week)} 的周报再编辑。`);
   }
 
   const deals = listDeals(vault);
