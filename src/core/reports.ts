@@ -607,7 +607,12 @@ function withActivity(vault: VaultFiles, writes: readonly Write[], replaces: rea
   for (const r of removes) { noteDeal(r.before, r.path); after.delete(r.path); }
   for (const e of edits) {
     const c = after.get(e.path);
-    if (c !== undefined) after.set(e.path, applyNoteEdit(c, e));
+    if (c === undefined) continue;
+    try { after.set(e.path, applyNoteEdit(c, e)); } catch (err) {
+      // 属性区不是简单属性区:在写任何东西之前拒绝,说出是哪篇笔记(审计 r3)
+      if (err instanceof UnsafePropertyError) throw new ReportError('rows-invalid', `「${e.path}」${err.message}`);
+      throw err;
+    }
   }
   // 阶段变化总伴随一条决策事件(新建或替换),所以它的项目已在 touched 里:并行摘要随派生属性一起由 activityPlan 重算(审计 r2 M1)
   if (touched.size === 0) return { edits: [...edits], warnings: [], scope: null };

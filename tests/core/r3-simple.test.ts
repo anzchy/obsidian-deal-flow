@@ -239,7 +239,7 @@ describe('a stage change whose engagement note is not simple: the save is refuse
     const snapshot = new Map(v);
     const l = loadReport(v, '作者甲', W)!;
     expect(() => buildSave(v, { author: '作者甲', week: W, rows: [...l.rows, row({ type: '决策', text: '推进', engagementId: 'eng-1', stage: { toStage: '深入' } })], base: l.snapshot }, rng('0000000a')))
-      .toThrowError(/第 9 行:有缩进的内容.*请在 Obsidian 里直接改/);
+      .toThrowError(/^「跟进\/eng-1\.md」这篇笔记的属性区写法插件不能安全修改\(第 9 行:有缩进的内容.*请在 Obsidian 里直接改/);
     expect(v).toEqual(snapshot);
   });
 });
