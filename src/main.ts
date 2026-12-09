@@ -18,7 +18,9 @@ import { NewDealModal } from './shell/NewDealModal';
 import { DealIdentityModal } from './shell/DealIdentityModal';
 import { addAliasToDeal, renameDealNote } from './shell/deal-identity';
 import { NewEngagementModal } from './shell/NewEngagementModal';
-import { readStageFiles, readVaultFiles } from './shell/vault-port';
+import { asFile, readStageFiles, readVaultFiles } from './shell/vault-port';
+import { meetingRollup, weeksWithReports } from './core/rollup';
+import { ROLLUP_VIEW_TYPE, RollupView } from './shell/RollupView';
 import { reportErrors } from './shell/report';
 import { WritesPausedError } from './shell/lock';
 
@@ -211,6 +213,27 @@ export default class DealFlowPlugin extends Plugin {
       openBase(this.app, path, msg => new Notice(msg, 15000), readRecordedBaseVersions(await this.loadData()));
     this.addCommand({ id: 'open-board', name: '打开跟进看板', callback: () => reportErrors(() => openManaged(BOARD_BASE_PATH)) });
     this.addCommand({ id: 'open-stale', name: '打开超期未动', callback: () => reportErrors(() => openManaged(STALE_BASE_PATH)) });
+    // 例会汇总(VIEW-08):只读视图,打开、换周、刷新时读一遍 vault(含周报与事件),不写任何文件
+    this.registerView(ROLLUP_VIEW_TYPE, leaf => new RollupView(leaf, {
+      load: async week => { const files = await readVaultFiles(this.app, true); return { rollup: meetingRollup(files, week), weeks: weeksWithReports(files) }; },
+      open: path => reportErrors(async () => {
+        const f = asFile(this.app, path);
+        if (!f) { new Notice(`找不到「${path}」,它可能已被移走或删除。请点「刷新」。`); return; }
+        await this.app.workspace.getLeaf('tab').openFile(f); // 在另一个标签页打开,汇总页留着
+      }),
+      today: () => localToday(),
+    }));
+    this.addCommand({
+      id: 'open-rollup',
+      name: '打开例会汇总',
+      callback: () => reportErrors(async () => {
+        const existing = this.app.workspace.getLeavesOfType(ROLLUP_VIEW_TYPE)[0];
+        if (existing) { await this.app.workspace.revealLeaf(existing); return; } // 只开一个,再次运行时聚焦它
+        const leaf = this.app.workspace.getLeaf('tab');
+        await leaf.setViewState({ type: ROLLUP_VIEW_TYPE, active: true });
+        await this.app.workspace.revealLeaf(leaf);
+      }),
+    });
     this.addCommand({
       id: 'rebuild-activity',
       name: '重建「最近一次」与超期',

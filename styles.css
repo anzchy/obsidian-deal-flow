@@ -192,3 +192,17 @@
   .df-modal .df-head, .df-modal .df-body, .df-modal .df-foot { padding-left: 16px; padding-right: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .df-modal * { transition: none !important; animation: none !important; } }
+
+/* ── 例会汇总(VIEW-08):只读标签页;状态靠文字(「汇总不完整」「⚠」),不靠颜色 ── */
+.deal-flow-rollup { padding: 12px 18px; }
+.deal-flow-rollup .deal-flow-rollup-title { font-size: 16px; font-weight: 600; color: var(--text-normal); }
+.deal-flow-rollup .deal-flow-rollup-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 6px; }
+.deal-flow-rollup .deal-flow-rollup-scope { font-size: 12px; color: var(--text-muted); }
+.deal-flow-rollup .deal-flow-rollup-reports { margin: 10px 0; font-size: 13px; color: var(--text-muted); }
+.deal-flow-rollup .deal-flow-rollup-reports a { margin-right: 12px; cursor: pointer; }
+.deal-flow-rollup .deal-flow-rollup-incomplete { margin: 10px 0; padding: 8px 12px; border: 1px solid var(--background-modifier-border); border-left-width: 3px; border-radius: 6px; }
+.deal-flow-rollup button.deal-flow-rollup-link { margin-inline-start: 6px; font-size: 12px; }
+.deal-flow-rollup li.deal-flow-rollup-problem { cursor: pointer; }
+.deal-flow-rollup li.deal-flow-rollup-problem:hover { background: var(--background-modifier-hover); }
+.deal-flow-rollup li.has-change { font-weight: 600; }
+.deal-flow-rollup .deal-flow-rollup-empty, .deal-flow-rollup .deal-flow-rollup-error { margin: 16px 0; color: var(--text-muted); }

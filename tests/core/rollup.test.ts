@@ -80,8 +80,12 @@ describe('meetingRollup: merge every author of the chosen week by project (VIEW-
     const other = vault(BASE, report('作者丙', [['项目/甲', '示例项目甲', [{ id: 'ev-c1', deal: 'd-1', eng: 'eng-a', text: '上一周的', day: '2026-11-25', author: '' }]]], [], '2026-11-23', '2026-W48'));
     const both = new Map([...v, ...other]);
     expect(meetingRollup(both, '2026-12-06')).toEqual(meetingRollup(both, W));
-    expect(meetingRollup(both, '2026-12-03').projects.flatMap(p => p.items.map(i => i.eventId))).not.toContain('ev-c1');
-    expect(meetingRollup(both, '2026-11-26').projects.flatMap(p => p.items.map(i => i.eventId))).toEqual(['ev-c1']);
+    const current = meetingRollup(both, '2026-12-03');
+    const previous = meetingRollup(both, '2026-11-26');
+    expect(current.reports.map(n => n.author)).toEqual(['作者甲', '作者乙']);
+    expect(current.projects.flatMap(p => p.items.map(i => i.eventId))).not.toContain('ev-c1');
+    expect(previous.reports.map(n => n.author)).toEqual(['作者丙']);
+    expect(previous.projects.flatMap(p => p.items.map(i => i.eventId))).toEqual(['ev-c1']);
   });
 
   it('an empty week returns an empty rollup', () => {

@@ -159,14 +159,17 @@ export function meetingRollup(vault: VaultFiles, dateInWeek: string): MeetingRol
     groups.set(dealId, [...(groups.get(dealId) ?? []), i]);
   }
   const order = new Map(notes.map((n, k) => [n.path, k] as const));
+  const sortName = new Map<string, string>();
   const projects: RollupProject[] = [...groups].map(([dealId, list]) => {
     const d: Deal | undefined = dealById.get(dealId);
+    sortName.set(dealId, d?.name ?? dealId);
     return {
       dealId, missing: !d, name: d ? labels[dealId] ?? d.name : `项目找不到(${dealId})`,
       // 报告已按作者排好;稳定排序保留同一作者周报里的顺序
       items: [...list].sort((a, b) => order.get(a.reportPath)! - order.get(b.reportPath)!),
     };
   });
-  projects.sort((a, b) => Number(a.missing) - Number(b.missing) || byText(a.name, b.name) || byPath(a.dealId, b.dealId));
+  // 按项目名排序(同名的显示名里带了文件名,但排序只看项目名),名称相同按 deal_id;项目找不到的放最后
+  projects.sort((a, b) => Number(a.missing) - Number(b.missing) || byText(sortName.get(a.dealId)!, sortName.get(b.dealId)!) || byPath(a.dealId, b.dealId));
   return { week, isoWeek: isoWeekKey(week), reports, projects, affairs, problems };
 }

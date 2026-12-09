@@ -17,6 +17,11 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
   const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
   const directly = (dir: string, all: Iterable<string>) => [...all].filter(p => parentOf(p) === dir);
   const opened: string[] = [];
+  /** 打开的文件与打开位置(getLeaf 的参数,如 'tab') */
+  const openedIn: Array<[string, unknown]> = [];
+  const viewStates: Array<{ type: string; active?: boolean }> = [];
+  const leaves: Array<{ viewType?: string }> = [];
+  const revealed: unknown[] = [];
   const renamed: Array<[string, string]> = [];
   let layoutCallbacks: Array<() => void> = [];
   const failOn: { rmdir?: (path: string) => Error | undefined; create?: (path: string) => Error | undefined; delete?: (path: string) => Error | undefined; rename?: (path: string) => Error | undefined; process?: (path: string) => Error | undefined } = {};
@@ -92,14 +97,25 @@ export function makeFakeApp(initial: Record<string, string> = {}) {
     workspace: {
       onLayoutReady: (cb: () => void) => { layoutCallbacks.push(cb); },
       getActiveFile: () => (state.active ? new TFile(state.active) : null),
-      getLeaf: () => ({ openFile: async (f: TFile) => { opened.push(f.path); } }),
+      // 标签页:openFile 记录打开的文件;setViewState 记录视图状态,并让 getLeavesOfType 找得到它
+      getLeaf: (where?: unknown) => {
+        const leaf: { viewType?: string; where?: unknown; app?: unknown; openFile: (f: TFile) => Promise<void>; setViewState: (s: { type: string; active?: boolean }) => Promise<void> } = {
+          where,
+          openFile: async (f: TFile) => { opened.push(f.path); openedIn.push([f.path, where]); },
+          setViewState: async (s: { type: string; active?: boolean }) => { leaf.viewType = s.type; viewStates.push(s); if (!leaves.includes(leaf)) leaves.push(leaf); },
+        };
+        leaf.app = app;
+        return leaf;
+      },
+      getLeavesOfType: (type: string) => leaves.filter(l => l.viewType === type),
+      revealLeaf: async (leaf: unknown) => { revealed.push(leaf); },
     },
   };
   /** 模拟「别处(同步、别的编辑器)」改了文件:写入内容并触发与 Obsidian 一致的事件 */
   const externalWrite = (path: string, content: string): void => { const had = store.has(path); store.set(path, content); emit(had ? 'modify' : 'create', path); };
   const externalDelete = (path: string): void => { store.delete(path); emit('delete', path); };
   return {
-    app, store, folders, hiddenFiles, lag, opened, renamed, failOn, state, externalWrite, externalDelete, emit, listenerCount: () => handlers.length,
+    app, store, folders, hiddenFiles, lag, opened, openedIn, viewStates, leaves, revealed, renamed, failOn, state, externalWrite, externalDelete, emit, listenerCount: () => handlers.length,
     runLayoutReady: async () => { const cbs = layoutCallbacks; layoutCallbacks = []; cbs.forEach(c => c()); await new Promise(r => setTimeout(r, 0)); },
   };
 }
