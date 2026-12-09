@@ -51,13 +51,15 @@ export async function readStageFiles(app: App): Promise<Map<string, string>> {
   return out;
 }
 
-export async function ensureFolder(app: App, path: string): Promise<void> {
+export async function ensureFolder(
+  app: App, path: string, createFolder: (path: string) => Promise<unknown> = p => app.vault.createFolder(p),
+): Promise<void> {
   const parts = path.split('/').slice(0, -1);
   let cur = '';
   for (const p of parts) {
     cur = cur ? `${cur}/${p}` : p;
     if (!app.vault.getAbstractFileByPath(cur)) {
-      try { await app.vault.createFolder(cur); }
+      try { await createFolder(cur); }
       catch (e) { if (!app.vault.getAbstractFileByPath(cur)) throw e; /* 别处刚建好了,视为成功 */ }
     }
   }

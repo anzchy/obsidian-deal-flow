@@ -238,7 +238,7 @@ describe('rename and add alias on hand-edited deal notes (r1 G1)', () => {
   const shapes: Array<[string, (t: string) => string, string[]]> = [
     ['name as a one-item list', t => t.replace('name: 示例项目甲', 'name: [示例项目甲]'), []],
     ['aliases as a single string', t => t.replace('aliases: []', 'aliases: 甲'), ['甲']],
-    ['aliases list with a blank item', t => t.replace('aliases: []', 'aliases:\n  - 甲\n  - ""'), ['甲']],
+    ['aliases list with a blank item', t => t.replace('aliases: []', 'aliases:\n  - 甲\n  - ""'), ['甲', '']],
   ];
   for (const [label, edit, aliases] of shapes) {
     it(`${label}: 为项目添加别名 succeeds and keeps the user's own property`, async () => {
@@ -295,5 +295,55 @@ describe('identity edits share the writer\'s value span (r2 H1)', () => {
       expect(fake.store.get(P), form).toBe(before);
       expect(fake.store.has('项目/示例项目丙.md')).toBe(false);
     }
+  });
+});
+
+describe('identity edits preserve old alias values', () => {
+  const path = '项目/示例项目甲.md';
+
+  it.each([
+    ['aliases: ["旧\\x20名"]', 4],
+    ['aliases: {"x":"甲 # 乙"}', 4],
+    ['aliases: [[甲, 乙], 丙]', 4],
+    ['aliases: [甲: 乙]', 4],
+    ['aliases: [甲, true, null, 12]', 4],
+    ['aliases: 2026', 4],
+    ['aliases:\n  - 甲\n  - {乙: 丙}', 6],
+    ['aliases:\n  - "旧\\x20名"', 5],
+  ])('refuses %s before changing either the note or its path', async (aliases, line) => {
+    const { fake, dealId } = await seed();
+    const before = fake.store.get(path)!.replace('aliases: []', aliases);
+    fake.store.set(path, before);
+
+    for (const edit of [addAliasToDeal, renameDealNote]) {
+      await expect(edit(fake.app as never, dealId, '示例新名')).rejects.toThrow('「' + path + '」第 ' + line + ' 行');
+      expect(fake.store.get(path)).toBe(before);
+      expect(fake.renamed).toEqual([]);
+    }
+  });
+
+  it('rejects an unsupported alias introduced while the command is open', async () => {
+    const { fake, dealId } = await seed();
+    const external = fake.store.get(path)!.replace('aliases: []', 'aliases: ["旧\\x20名"]');
+    const vault = fake.app.vault;
+    const process = vault.process;
+    vault.process = (file, edit) => {
+      if (file.path === path) fake.externalWrite(path, external);
+      return process(file, edit);
+    };
+
+    await expect(renameDealNote(fake.app as never, dealId, '新项目')).rejects.toThrow('「' + path + '」第 4 行');
+    expect(fake.store.get(path)).toBe(external);
+    expect(fake.renamed).toEqual([]);
+  });
+
+  it('keeps quoted punctuation, escapes, duplicate and blank text through both writes', async () => {
+    const { fake, dealId } = await seed();
+    const aliases = ['甲,乙', '乙 # 丙', "旧'名", '旧\t名', '旧\\名', '   ', '甲,乙', '{原称}', '12', '甲:\u00a0乙'];
+    fake.store.set(path, fake.store.get(path)!.replace('aliases: []', 'aliases: ["甲,乙", "乙 # 丙", \'旧\'\'名\', "旧\\t名", "旧\\\\名", "   ", "甲,乙", "{原称}", "12", "甲:\u00a0乙",]'));
+    await addAliasToDeal(fake.app as never, dealId, '另一个名字');
+    expect(parseFrontmatter(fake.store.get(path)!).data.aliases).toEqual([...aliases, '另一个名字']);
+    const plan = await renameDealNote(fake.app as never, dealId, '示例新名');
+    expect(parseFrontmatter(fake.store.get(plan.toPath)!).data.aliases).toEqual([...aliases, '另一个名字', '示例项目甲']);
   });
 });

@@ -4,6 +4,7 @@ import type { Write } from '../core/bases';
 import type { Remove, Replace } from '../core/reports';
 import { applyNoteEdit, type NoteEdit } from '../core/stages';
 import { asFile, ensureFolder } from './vault-port';
+import type { VaultWrite } from './change-watcher';
 import { WritesPausedError, blockWrites, serialized, unblockWrites } from './lock';
 
 // 不用点号开头的文件名:Obsidian 的文件索引会忽略隐藏文件,恢复时可能读不到。
@@ -288,6 +289,11 @@ export interface ExtraOps {
   revalidate?: (phase: 'before-write' | 'before-commit') => Promise<void>;
   /** 整批的最后一道检查:在写提交标记的那次写入里(同步、最后一刻)执行一次,**不论有没有 edits**;抛错就取消并回滚(审计 r2 M2) */
   lastCheck?: () => void;
+  /** 周报提交:监听本批暂存路径，按单次调用归属通知，并在提交标记前逐字节核对所有写入。 */
+  reportGuard?: {
+    watchStaged: (dir: string) => void;
+    write: <T>(op: VaultWrite, run: () => Promise<T>) => Promise<T>;
+  };
 }
 
 /** 内部无锁版本,供已在 runReportSave / serialized 内的调用方使用。 */
@@ -339,19 +345,25 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
   const batch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const removed: Removed[] = removes.map((r, i) => ({ path: r.path, staged: `${STAGE_ROOT}/${batch}/${i}-${r.path.replace(/^.*\//, '')}`, before: r.before }));
   if (!journalPathsSafe({ created: paths, modified, removed })) throw new Error('内部错误:这次保存涉及的笔记有重复或超出允许的目录,已取消。');
+  const guard = extra.reportGuard;
+  if (removed.length > 0) guard?.watchStaged(STAGE_ROOT + '/' + batch);
+  const write = <T>(op: VaultWrite, run: () => Promise<T>): Promise<T> => guard ? guard.write(op, run) : run();
+  const ensureTargetFolder = (path: string): Promise<void> =>
+    ensureFolder(app, path, p => write({ kind: 'create', path: p }, () => app.vault.createFolder(p)));
   const done: string[] = [];
   const created: TFile[] = [];
   const applied: Modified[] = [];
   const moved: Removed[] = [];
+  let checkingCommit = false;
   let unknownCommit = false; // 写提交标记报错、读回日志也没读到:提交状态不明,不回滚、不动日志
   const meta = (committed?: boolean): string => JSON.stringify({ batch, created: paths, ...(paths.length > 0 ? { createdText: writes.map(w => w.content) } : {}), ...(modified.length > 0 ? { modified } : {}), ...(removed.length > 0 ? { removed } : {}), ...(committed ? { committed: true } : {}) } satisfies Journal);
   await ensureFolder(app, JOURNAL_PATH);
   const journal = await app.vault.create(JOURNAL_PATH, meta());
   try {
     for (const w of writes) {
-      await ensureFolder(app, w.path);
+      await ensureTargetFolder(w.path);
       done.push(w.path);
-      created.push(await app.vault.create(w.path, w.content));
+      created.push(await write({ kind: 'create', path: w.path }, () => app.vault.create(w.path, w.content)));
     }
     for (const [i, m] of modified.entries()) {
       const f = asFile(app, m.path);
@@ -359,26 +371,38 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
       let drifted = false;
       applied.push(m); // 先登记再写:写入其实已生效却报错时,回滚也会按实际内容核对并还原
       edits[i]?.onWrite?.('start');
-      try { await app.vault.process(f, cur => { if (cur !== m.before) { drifted = true; return cur; } return m.after; }); }
-      finally { edits[i]?.onWrite?.('end'); }
+      try {
+        await write({ kind: 'modify', path: m.path }, () =>
+          app.vault.process(f, cur => { if (cur !== m.before) { drifted = true; return cur; } return m.after; }));
+      } finally { edits[i]?.onWrite?.('end'); }
       if (drifted) throw new Error(`「${m.path}」在保存过程中被改动过,为避免覆盖,已取消保存。`);
     }
     for (const r of removed) {
       const f = asFile(app, r.path);
       if (!f) throw new Error(`要移除的「${r.path}」已经不在了(可能被别处删除或移走),为避免误判,已取消保存。`);
       if ((await app.vault.read(f)) !== r.before) throw new Error(`「${r.path}」在保存过程中被改动过,为避免丢掉改动,已取消保存。`);
-      await ensureFolder(app, r.staged);
+      await ensureTargetFolder(r.staged);
       moved.push(r); // 先登记再移:移动其实已生效却报错时,回滚也会把它移回
-      await app.vault.rename(f, r.staged);
+      await write({ kind: 'rename', path: r.staged, oldPath: r.path }, () => app.vault.rename(f, r.staged));
       const sf = asFile(app, r.staged);
       // 读和移之间别处改了它:移到暂存区的就不是确认时的内容,取消(回滚会把它原样移回)
       if (!sf || (await app.vault.read(sf)) !== r.before) throw new Error(`「${r.path}」在保存过程中被改动过,为避免丢掉改动,已取消保存。`);
     }
+    checkingCommit = true;
     await revalidateAll(edits, 'before-commit'); await extra.revalidate?.('before-commit'); // 提交之前再整体验证一次:期间被同步改过(含新增的冲突副本)就回滚,不留下「确认的是旧版本」的记录
+    if (guard) {
+      const expected = [...writes, ...modified.map(m => ({ path: m.path, content: m.after }))];
+      for (const { path, content } of expected) {
+        const file = asFile(app, path);
+        if (!file || (await app.vault.read(file)) !== content) {
+          throw new Error(`「${path}」在保存过程中被改动过,已取消保存。`);
+        }
+      }
+    }
     // 移到暂存区的笔记,在核对之后、提交之前又被改过(同步):提交后会删掉它,所以取消(回滚时把改过的那份放回原处并报告,不会丢)
     for (const r of removed) {
       const sf = asFile(app, r.staged);
-      if (!sf || (await app.vault.read(sf)) !== r.before) throw new Error(`「${r.path}」在保存过程中被改动过,为避免丢掉改动,已取消保存。`);
+      if (!sf || (await app.vault.read(sf)) !== r.before || (guard && occupied(app, r.path))) throw new Error(`「${r.path}」在保存过程中被改动过,为避免丢掉改动,已取消保存。`);
     }
     // 写「已提交」标记。这次写入的回调里的检查是**最后一个可以取消的点**:标记一旦落盘就是提交,之后不再有取消(否则取消过程中一次崩溃,
     // 重启时会把半截回滚当成功)。标记写完之后到达的外部编辑,就是操作完成之后的正常编辑,与任何实现都无法区分。
@@ -414,6 +438,8 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     try { await dropEmptyBatchDirs(app, moved); } catch { /* 空目录留着无害 */ }
     for (const m of [...applied].reverse()) { try { if ((await restoreIfUnchanged(app, m)) === 'changed') notRestored.push(m.path); } catch { rolledBack = false; } }
     for (const [i, p] of done.entries()) { try { if ((await removeCreated(app, p, writes[i]?.content)) === 'changed') notRestored.push(`${p}(不是这次保存写的,没有删除)`); } catch { rolledBack = false; } }
+    // 最后核对发现的冲突若留下了无法自动还原的外部编辑,交由启动恢复核对并提示。
+    if (guard && checkingCommit && notRestored.length > 0) rolledBack = false;
     if (rolledBack) { try { await removeJournal(app); } catch { /* 日志保留,下次启动再处理 */ } }
     // 回滚前这些笔记又被别处改过,没有自动还原:不能只报原来的错,否则用户不知道它们的阶段可能已经变了
     const base = e instanceof Error ? e.message : String(e);

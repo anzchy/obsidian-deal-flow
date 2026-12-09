@@ -26,8 +26,13 @@ export function singleText(v: unknown): string | null {
 export const dealNameOf = (data: Frontmatter): string | null => singleText(data.name);
 /** 项目笔记的 aliases:列表里的非空文字;写成一段文字算一个别名。与 listDeals 同一份口径(审计 r1 G1)。 */
 export function dealAliasesOf(data: Frontmatter): string[] {
+  return aliasTextValues(data).filter(a => a.trim() !== '');
+}
+
+/** 写回时保留每一个文字值，含联想不使用的空白项。 */
+export function aliasTextValues(data: Frontmatter): string[] {
   const raw = typeof data.aliases === 'string' ? [data.aliases] : Array.isArray(data.aliases) ? data.aliases : [];
-  return raw.filter((a): a is string => typeof a === 'string' && a.trim() !== '');
+  return raw.filter((a): a is string => typeof a === 'string');
 }
 
 /**
@@ -179,7 +184,7 @@ export function addAlias(vault: VaultFiles, dealId: string, alias: string): { de
   const a = alias.trim().replace(/\s+/g, ' ');
   if (a === '') throw new DealError('alias-empty', '别名不能为空');
   if (norm(a) === norm(deal.name) || deal.aliases.some(x => norm(x) === norm(a))) throw new DealError('alias-duplicate', `「${a}」已经是这个项目的名字或别名`);
-  return { deal, aliases: [...deal.aliases, a] };
+  return { deal, aliases: [...aliasTextValues(parseFrontmatter(vault.get(deal.path)!).data), a] };
 }
 
 export interface RenamePlan {
@@ -201,7 +206,7 @@ export function renameDeal(vault: VaultFiles, dealId: string, newNameRaw: string
   if (newName === deal.name.trim().replace(/\s+/g, ' ')) throw new DealError('name-unchanged', '新名字和现在的名字一样');
   const fileBase = sanitizeFileName(newName);
   if (fileBase === '') throw new DealError('name-unusable', '项目名里没有可用于文件名的字符');
-  const aliases = deal.aliases.filter(a => norm(a) !== norm(newName));
+  const aliases = aliasTextValues(parseFrontmatter(vault.get(deal.path)!).data).filter(a => norm(a) !== norm(newName));
   // 笔记里本来没有名字时,回退用的路径不是「旧名」,不能留成别名
   if (!deal.nameless && norm(deal.name) !== norm(newName) && !aliases.some(a => norm(a) === norm(deal.name))) aliases.push(deal.name);
   const currentFile = deal.path.replace(/^.*\//, '').replace(/\.md$/, '');

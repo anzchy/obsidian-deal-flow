@@ -10,7 +10,7 @@ import { systemFolderPort, type FolderPort } from './folder-port';
 import { applyNoteEdit, baselineCandidates, baselineEdit, candidateKey, findStageViolations, relatedEventsOf, type BaselineCandidate } from '../core/stages';
 import { buildSave, buildStageDecision, loadReport, type LoadedReport, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
 import { FOLDERS } from '../core/paths';
-import { runReportSave, writeAtomicallyUnlocked } from './journal';
+import { runReportSave, STAGE_ROOT, writeAtomicallyUnlocked, type ExtraOps } from './journal';
 import { ChangeWatcher } from './change-watcher';
 import { applyWrites, asFile, existingPaths, isStagePath, modifyNote, readStageFiles, readVaultFiles } from './vault-port';
 import { serialized } from './lock';
@@ -96,19 +96,30 @@ export class ActivityChangedError extends Error {
 
 /**
  * 派生属性(「最近一次」、超期起算日、并行摘要)的写入保护(审计 M1):
- * - 从读快照之前起盯着 项目/跟进/事件 目录;这一批自己写的路径不算(它们由守卫与保存日志的逐字节比对保护);
+ * - 从读快照前监听项目、跟进与事件。周报保存还监听本篇周报及本批暂存路径，只豁免单次实际写入发出的通知；
+ *   其它派生重建入口沿用原来的路径豁免。
  * - 提交之前重新读这几个目录,按同一个范围重算派生值,磁盘上的必须已经全部一致(期间新增、改动、删掉的事件都会让它不一致);
  * - 写提交标记的那一刻再查一次监听。任何一步不成立就抛 ActivityChangedError,写入器整批回滚。
  */
-function activityProtection(app: App): {
+function activityProtection(app: App, forReport = false): {
   start: () => void; stop: () => void;
-  bind: (own: readonly string[], scope: ActivityScope | null | 'all') => { revalidate: (phase: 'before-write' | 'before-commit') => Promise<void>; lastCheck: () => void };
+  reportGuard: NonNullable<ExtraOps['reportGuard']>;
+  bind: (own: readonly string[], scope: ActivityScope | null | 'all', reportPath?: string) => { revalidate: (phase: 'before-write' | 'before-commit') => Promise<void>; lastCheck: () => void };
 } {
-  const watcher = new ChangeWatcher(app, isStagePath);
+  let stagedDir: string | undefined;
+  const reportRoot = FOLDERS.reports;
+  const watcher = new ChangeWatcher(app, path => isStagePath(path) || (forReport && (
+    path === reportRoot || path.startsWith(reportRoot + '/') ||
+    (stagedDir !== undefined && (path === STAGE_ROOT || path === stagedDir || path.startsWith(stagedDir + '/')))
+  )));
   return {
     start: () => watcher.start(),
     stop: () => watcher.stop(),
-    bind: (own, scope) => {
+    reportGuard: {
+      watchStaged: dir => { stagedDir = dir; },
+      write: (op, run) => watcher.duringOwnWrite(op, run),
+    },
+    bind: (own, scope, reportPath) => {
       // 自己写的路径,以及为它们建出来的上级目录(例如新 vault 第一次保存时建的「事件」目录;真实 Obsidian 建目录也派发 create 事件,审计 r2 H1)。
       // 只豁免这些目录本身;别处在监听范围里新建的其他目录或文件仍会取消。
       const mine = new Set<string>();
@@ -117,7 +128,11 @@ function activityProtection(app: App): {
         for (let i = 1; i <= parts.length; i++) mine.add(parts.slice(0, i).join('/'));
       }
       const quiet = (): void => {
-        const ext = [...watcher.changed].filter(p => !mine.has(p.toLowerCase()));
+        const ext = [...watcher.changed].filter(p => {
+          if (!forReport) return !mine.has(p.toLowerCase());
+          const inReports = p === reportRoot || p.startsWith(reportRoot + '/');
+          return !inReports || p.toLowerCase() === reportPath?.toLowerCase() || reportPath?.toLowerCase().startsWith(p.toLowerCase() + '/');
+        });
         if (ext.length > 0) throw new ActivityChangedError(`保存过程中有相关笔记被别处改动、新增或移走(${ext.slice(0, 3).join('、')}${ext.length > 3 ? ' 等' : ''}),「最近一次」等派生值可能依据的是旧内容,已取消这次写入。请重试。`);
       };
       return {
@@ -142,20 +157,18 @@ function activityProtection(app: App): {
 export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
   const warnings: string[] = [];
   const { plan, path } = await runReportSave(async () => {
-    const guard = activityProtection(app);
+    const guard = activityProtection(app, true);
     try {
       guard.start();
       const files = await readVaultFiles(app, true);
       const built = buildSave(files, input, random);
       const { writes, plan, edits, replaces, removes } = built;
       const path = plan.report!;
-      const expected = new Map<string, string>([...writes.map(w => [w.path, w.content] as const), ...replaces.map(r => [r.path, r.after] as const)]);
-      const protect = guard.bind([...writes.map(w => w.path), ...replaces.map(r => r.path), ...removes.map(r => r.path), ...edits.map(e => e.path)], built.activityScope);
+      const protect = guard.bind([], built.activityScope, path);
       const revalidate = async (phase: 'before-write' | 'before-commit'): Promise<void> => {
         await protect.revalidate(phase);
         if (phase !== 'before-commit' || !input.base) return;
         const now = await readVaultFiles(app, true);
-        for (const [p, c] of expected) if (now.get(p) !== c) throw new Error(`「${p}」在保存过程中被改动过,为避免覆盖,已取消保存。`);
         let again: LoadedReport | null;
         try { again = loadReport(now, input.author, input.week); } catch (e) { throw new Error(`保存过程中这份周报的事件被别处改动过(${e instanceof Error ? e.message : String(e)}),已取消保存。`); }
         const got = (again?.rows ?? []).map(r => r.eventId!).sort().join(',');
@@ -163,7 +176,7 @@ export async function saveReport(app: App, input: ReportInput, random: () => str
         if (again === null || got !== want) throw new Error('保存过程中这份周报的事件被别处改动过,已取消保存。');
       };
       warnings.push(...built.warnings); // 没能更新派生值的笔记(审计 M3)
-      await writeAtomicallyUnlocked(app, writes, edits, { replaces, removes, revalidate, lastCheck: protect.lastCheck, warn: m => warnings.push(m) }); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
+      await writeAtomicallyUnlocked(app, writes, edits, { replaces, removes, revalidate, lastCheck: protect.lastCheck, reportGuard: guard.reportGuard, warn: m => warnings.push(m) }); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
       return { plan, path };
     } finally {
       guard.stop();

@@ -693,3 +693,104 @@ describe('device tests B3/C: emptied batch folders are removed although a non-re
   });
 });
 
+
+describe('external edits during the final report commit checks', () => {
+  const editedEvent = '事件/ev-10000000.md';
+  const removedEvent = '事件/ev-10000001.md';
+  const addedEvent = '事件/ev-20000000.md';
+  const externalVersion = (text: string) => setFrontmatterKey(text, '同步备注', '保留我的修改');
+
+  it('rejects when an already-read event changes during the final report scan; recovery reopens the old report', async () => {
+    const { fake, deal } = await seed();
+    const input = await editInput(fake, deal.id);
+    const before = new Map(fake.store);
+    const external = externalVersion(before.get(editedEvent)!);
+    const vault = fake.app.vault;
+    const read = vault.read;
+    let injected = false;
+    vault.read = async f => {
+      const content = await read(f);
+      if (!injected && f.path === RP && content.includes('第一条(改过)')) {
+        injected = true;
+        fake.externalWrite(editedEvent, external);
+      }
+      return content;
+    };
+
+    await expect(saveReport(fake.app as never, input, rng(20000000))).rejects.toThrow(CommitPendingError);
+    expect(injected).toBe(true);
+    expect(fake.store.get(editedEvent)).toBe(external);
+    expect(fake.store.get(RP)).toBe(before.get(RP));
+    expect(fake.store.get(removedEvent)).toBe(before.get(removedEvent));
+    expect(fake.store.has(addedEvent)).toBe(false);
+    expect(JSON.parse(fake.store.get(JOURNAL_PATH)!).committed).toBeUndefined();
+    await expect(saveReport(fake.app as never, input, rng(20000000))).rejects.toThrow(WritesPausedError);
+
+    const warnings = vi.fn();
+    await recoverPending(fake.app as never, warnings);
+    expect(warnings).toHaveBeenCalledWith(expect.stringContaining(editedEvent));
+    expect(fake.store).toEqual(before.set(editedEvent, external));
+    expect((await loaded(fake)).rows.map(r => r.text)).toEqual(['第一条', '第二条', '第三条']);
+    await saveReport(fake.app as never, await editInput(fake, deal.id), rng(20000000));
+    expect((await loaded(fake)).rows.map(r => r.text)).toEqual(['第一条(改过)', '新插入', '第三条']);
+    expect(parseFrontmatter(fake.store.get(editedEvent)!).data['同步备注']).toBe('保留我的修改');
+    expect(fake.listenerCount()).toBe(0);
+  });
+
+  it.each(['report', 'staged event', 'edited event'])('sees a late notification for the %s in the commit-marker callback', async target => {
+    const { fake, deal } = await seed();
+    const input = await editInput(fake, deal.id);
+    const before = new Map(fake.store);
+    const originalPath = { report: RP, 'staged event': removedEvent, 'edited event': editedEvent }[target]!;
+    const external = externalVersion(before.get(originalPath)!);
+    const vault = fake.app.vault;
+    const process = vault.process;
+    vault.process = (f, fn) => process(f, content => {
+      if (f.path === JOURNAL_PATH) fake.externalWrite(target === 'staged event' ? stagedFiles(fake)[0]! : originalPath, external);
+      return fn(content);
+    });
+
+    await expect(saveReport(fake.app as never, input, rng(20000000))).rejects.toThrow('已取消');
+    expect(fake.store.get(originalPath)).toBe(external);
+    expect(fake.store.get(editedEvent)).toBe(target === 'edited event' ? external : before.get(editedEvent));
+    expect(fake.store.has(addedEvent)).toBe(false);
+    expect(stagedFiles(fake)).toEqual([]);
+    const warn = vi.fn();
+    await recoverPending(fake.app as never, warn);
+    expect(fake.store).toEqual(before.set(originalPath, external));
+    expect((await loaded(fake)).rows.map(r => r.text)).toEqual(['第一条', '第二条', '第三条']);
+    expect(fake.listenerCount()).toBe(0);
+  });
+
+  it('checks newly created event bytes even when an edit emits no notification', async () => {
+    const { fake, deal } = await seed();
+    const event = '事件/ev-20000000.md';
+    const report = '周报/2026-W49-作者乙.md';
+    const create = fake.app.vault.create;
+    let external = '';
+    fake.app.vault.create = async (path, content) => {
+      const file = await create(path, content);
+      if (path === event) {
+        external = setFrontmatterKey(externalVersion(content), 'source', '[[其他来源]]');
+        fake.store.set(path, external);
+      }
+      return file;
+    };
+    const input = { author: '作者乙', week: W, rows: [{ dealId: deal.id, type: '进展' as const, text: '甲的新进展', day: W }] };
+
+    await expect(saveReport(fake.app as never, input, rng(20000000))).rejects.toThrow(CommitPendingError);
+    expect(external).not.toBe('');
+    expect(fake.store.get(event)).toBe(external);
+    expect(fake.store.has(report)).toBe(false);
+    expect(JSON.parse(fake.store.get(JOURNAL_PATH)!).committed).toBeUndefined();
+    const warn = vi.fn();
+    await recoverPending(fake.app as never, warn);
+    expect(fake.store.get(event)).toBe(external);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(event));
+    expect(await loadSavedReport(fake.app as never, '作者乙', W)).toBeNull();
+    await saveReport(fake.app as never, input, rng(30000000));
+    expect((await loadSavedReport(fake.app as never, '作者乙', W))?.rows.map(r => r.text)).toEqual(['甲的新进展']);
+    expect(fake.store.get(event)).toBe(external);
+  });
+});

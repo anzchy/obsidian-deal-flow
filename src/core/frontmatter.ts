@@ -6,15 +6,27 @@ export type Value = Scalar | Scalar[];
 export type Frontmatter = Record<string, Value>;
 
 const RESERVED = new Set(['true', 'false', 'null', '~', '']);
+const YAML_NUMBER = /^[+-]?(?:0x[0-9a-f]+|0o[0-7]+|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|\.inf|\.nan)$/i;
+const YAML_DATE = /^\d{4}-\d{1,2}-\d{1,2}(?:$|[Tt ])/;
+const resolvesAsNonText = (s: string): boolean => RESERVED.has(s.toLowerCase()) || YAML_NUMBER.test(s) || YAML_DATE.test(s);
+
+function decodeQuotedText(t: string): string | undefined {
+  if (/^"(?:[^"\\]|\\.)*"$/.test(t)) {
+    try { return JSON.parse(t) as string; } catch { return undefined; }
+  }
+  if (/^'(?:[^']|'')*'$/.test(t)) return t.slice(1, -1).replace(/''/g, "'");
+  return undefined;
+}
 
 function parseScalar(raw: string): Scalar {
   const t = raw.trim();
   if (t === '' || t === 'null' || t === '~') return null;
   if (t === 'true') return true;
   if (t === 'false') return false;
-  if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
-    try { return JSON.parse(t) as string; } catch { return t.slice(1, -1); }
-  }
+  const quoted = decodeQuotedText(t);
+  if (quoted !== undefined) return quoted;
+  // 旧笔记仍尽力显示；写入前会拒绝无法无损解码的别名。
+  if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) return t.slice(1, -1);
   if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) return t.slice(1, -1).replace(/''/g, "'");
   return t;
 }
@@ -35,7 +47,7 @@ function splitInline(inner: string): string[] {
     else if (ch === ',') { out.push(cur); cur = ''; }
     else cur += ch;
   }
-  if (cur.trim() !== '') out.push(cur); // 只丢掉末尾逗号后面的空项;显式的 null、"" 原样保留(单行与多行一致,审计 r2 H2)
+  if (/[^ \t]/.test(cur)) out.push(cur); // 只丢掉末尾逗号后面的空项;显式的 null、"" 原样保留(单行与多行一致,审计 r2 H2)
   return out;
 }
 
@@ -204,7 +216,7 @@ export function parseFrontmatter(text: string): { data: Frontmatter; body: strin
     const v = span.value;
     if (span.kind === 'flow' && v.startsWith('[') && !span.open) {
       const joined = span.end > i ? joinFlow(lines, i, span.end, v) : v;
-      data[sk.key] = joined.endsWith(']') ? splitInline(joined.slice(1, -1)).map(parseScalar) : parseScalar(joined);
+      data[sk.key] = joined.endsWith(']') ? splitInline(joined.slice(1, -1).trimEnd()).map(parseScalar) : parseScalar(joined);
     } else if (span.kind === 'empty') {
       const items = lines.slice(i + 1, span.end + 1).filter(l => /^\s*-(\s|$)/.test(l)).map(l => parseScalar(stripComment(l.replace(/^\s*-\s*/, ''))));
       data[sk.key] = items.length > 0 ? items : null;
@@ -221,25 +233,27 @@ function unquoteKey(k: string): string {
   return k;
 }
 
-function needsQuote(s: string): boolean {
-  if (RESERVED.has(s.toLowerCase())) return true;
+function needsQuote(s: string, textProperty: boolean): boolean {
+  if (RESERVED.has(s.toLowerCase()) || (textProperty && resolvesAsNonText(s))) return true;
   if (s !== s.trim()) return true;
   if (/^[-?:,[\]{}#&*!|>'"%@`]/.test(s)) return true;
-  if (/: |:$|\s#|[\n\r\t\u0085\u2028\u2029]/.test(s)) return true; // `\s#` 含不换行空格等所有空白后跟 #
+  if (/: |:$|\s#|[\n\r\t\u0085\u2028\u2029]/.test(s)) return true; // 空白后跟 # 会被当成注释
+  if (textProperty && /:\s|[\x00-\x1f\x7f-\x9f]/.test(s)) return true;
   if (s.includes(',') || s.includes('[') || s.includes(']') || s.includes('{') || s.includes('}')) return true;
   return false;
 }
 
-function fmtScalar(v: Scalar): string {
+function fmtScalar(v: Scalar, textProperty: boolean): string {
   if (v === null) return '';
   if (typeof v === 'boolean') return v ? 'true' : 'false';
   // JSON 不转义 U+0085/U+2028/U+2029:手动转成 \uXXXX,插件写出的笔记永远是简单属性区(审计 r3 M1)
-  return needsQuote(v) ? JSON.stringify(v).replace(/[\u0085\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : v;
+  return needsQuote(v, textProperty) ? JSON.stringify(v).replace(textProperty ? /[\x7f-\x9f\u2028\u2029]/g : /[\u0085\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : v;
 }
 
 function fmtLine(k: string, v: Value): string {
-  if (Array.isArray(v)) return `${k}: [${v.map(fmtScalar).join(', ')}]`;
-  return v === null ? `${k}:` : `${k}: ${fmtScalar(v)}`;
+  const textProperty = k === 'aliases' || k === 'name';
+  if (Array.isArray(v)) return `${k}: [${v.map(item => fmtScalar(item, textProperty)).join(', ')}]`;
+  return v === null ? `${k}:` : `${k}: ${fmtScalar(v, textProperty)}`;
 }
 
 export function serializeFrontmatter(data: Frontmatter): string {
@@ -394,7 +408,7 @@ function keyHits(lines: readonly string[], key: string): number[] {
  * 属性区不是「简单属性区」(isSimplePropertyArea)时抛 UnsafePropertyError,笔记不动,不猜(审计 r3)。
  */
 export function setFrontmatterKey(content: string, key: string, value: Value): string {
-  const simple = isSimplePropertyArea(content);
+  const simple = key === 'aliases' ? aliasWriteSafety(content) : isSimplePropertyArea(content);
   if (!simple.ok) throw new UnsafePropertyError(key, simple.line, simple.why);
   const crlf = content.includes('\r\n');
   const text = crlf ? content.replace(/\r\n/g, '\n') : content;
@@ -450,7 +464,8 @@ export function setNoteBody(content: string, rawBody: string): string {
  * - 'ok':有这个键(简单属性区里键不会重复)。
  */
 export function frontmatterKeyState(content: string, key: string): 'absent' | 'ok' | 'unsafe' {
-  if (!isSimplePropertyArea(content).ok) return 'unsafe';
+  const safety = key === 'aliases' ? aliasWriteSafety(content) : isSimplePropertyArea(content);
+  if (!safety.ok) return 'unsafe';
   const f = locate(content.replace(/\r\n/g, '\n'));
   if (!f) return 'absent';
   return (f.block === '' ? [] : f.block.split('\n')).some(l => splitKey(l)?.key === key) ? 'ok' : 'absent';
@@ -630,4 +645,42 @@ export function propertyLine(text: string, key: string): number | null {
   if (!f) return null;
   const hits = keyHits(f.block === '' ? [] : f.block.split('\n'), key);
   return hits.length === 0 ? null : hits[0]! + 2;
+}
+
+/** 已通过简单属性区检查后，别名写入只重写能与读取共用同一词法、无损还原的值。 */
+function aliasValueProblem(content: string): FormatProblem | null {
+  const f = locate(content.replace(/\r\n/g, '\n'));
+  if (!f) return null;
+  const lines = f.block.split('\n');
+  const idx = keyHits(lines, 'aliases')[0];
+  if (idx === undefined) return null;
+  const span = valueSpan(lines, idx);
+  const problem = (i: number): FormatProblem => ({ line: i + 2, message: 'aliases 只能用可无损读取的单行文字或扁平文字列表' });
+  const isText = (raw: string, inFlow = false): boolean => {
+    const value = raw.replace(/^ *| *$/g, '');
+    if (value === '' || value.trim() !== value || /[\x00-\x1f\x7f-\x9f]/.test(value)) return false;
+    if (value.startsWith('"') || value.startsWith("'")) return decodeQuotedText(value) !== undefined;
+    if (resolvesAsNonText(value) || INDICATOR.test(value) || /^[-?:](\s|$)/.test(value) || /:(\s|$)|(^|\s)#/.test(value)) return false;
+    return !inFlow || !/[[\]{}]/.test(value);
+  };
+  const raw = splitKey(lines[idx]!)!.rest.replace(/^ *| *$/g, '');
+  if (span.kind === 'empty' && raw === '') {
+    for (let i = idx + 1; i <= span.end; i++) {
+      const item = lines[i]!.replace(/^ *- */, '');
+      if (!isText(item) || /^[,\[\]{}]/.test(item)) return problem(i);
+    }
+    return null;
+  }
+  if (span.kind === 'flow' && raw.startsWith('[') && raw.endsWith(']')) {
+    return splitInline(raw.slice(1, -1)).every(item => isText(item, true)) ? null : problem(idx);
+  }
+  return span.kind === 'scalar' && !/^[,\]}]/.test(raw) && isText(raw) ? null : problem(idx);
+}
+
+/** 显示时可以尽力读，修改别名时必须无损读回旧值。 */
+export function aliasWriteSafety(content: string): Simplicity {
+  const simple = isSimplePropertyArea(content);
+  if (!simple.ok) return simple;
+  const problem = aliasValueProblem(content);
+  return problem ? { ok: false, line: problem.line, why: problem.message } : simple;
 }

@@ -157,7 +157,7 @@ describe('notes with only CR line endings, or a broken opening (r3 H1)', () => {
 
 describe('notes the plugin writes itself are always simple (r3 M1)', () => {
   const NAMES = ["示例 '甲", '"引号"公司', '甲: 乙', '#井号', '全角:冒号', 'a #b', '[方括号]', '{花括号}', '- 横线', '? 问号', '& 与', '*星', '!叹号', '|竖线', '>大于', '%百分', '@at', '`反引号`',
-    'true', 'null', '123', "O'Reilly", "曾用 '甲", 'a,b', '反\\斜杠', '含 分隔', '含\u0085下一行', '制\t表', '尾巴:', '<<'];
+    'true', 'null', '123', '1.2e3', '2026-12-08', "O'Reilly", "曾用 '甲", 'a,b', '反\\斜杠', '含 分隔', '含\u0085下一行', '制\t表', '尾巴:', '<<'];
   it(`createDeal, add alias and rename with ${NAMES.length} awkward names: every note stays simple and reads back`, () => {
     let checked = 0;
     for (const [i, name] of NAMES.entries()) {
