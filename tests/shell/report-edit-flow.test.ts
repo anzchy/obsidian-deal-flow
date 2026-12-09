@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import DealFlowPlugin from '../../src/main';
 import { Modal, Notice, type Command, type FakeEl } from '../mocks/obsidian';
 import { makeFakeApp } from '../fakes/fake-app';
 import { createDealAndOpen } from '../../src/shell/actions';
+import { JOURNAL_PATH } from '../../src/shell/journal';
 import { unblockWrites } from '../../src/shell/lock';
 import { parseFrontmatter, setFrontmatterKey } from '../../src/core/frontmatter';
 import { ReportModal } from '../../src/shell/ReportModal';
@@ -274,3 +275,37 @@ describe('device test follow-up: the confirm button says what it will delete', (
   });
 });
 
+
+it('a real late commit conflict offers the dialog draft without issuing a save-success notice', async () => {
+  const { fake, open } = await firstReport();
+  const event = eventByText(fake, '第一条')!;
+  const m = await open();
+  const field = rows(m)[0]!.find('input', 'text')!;
+  field.value = '表格里的修改'; field.fire('input');
+  const process = fake.app.vault.process;
+  let external = '';
+  fake.app.vault.process = (file, fn) => process(file, text => {
+    const next = fn(text);
+    if (file.path === JOURNAL_PATH) {
+      external = setFrontmatterKey(fake.store.get(event)!, '外部备注', '保留此值');
+      fake.externalWrite(event, external);
+    }
+    return next;
+  });
+  const clipboard = vi.fn(async (_text: string) => {});
+  vi.stubGlobal('navigator', { clipboard: { writeText: clipboard } });
+  try {
+    Notice.reset();
+    await click(m, 'save');
+    expect(m.opened).toBe(true);
+    expect(Notice.messages.join('\n')).not.toContain('已保存周报');
+    expect(m.contentEl.all().map(el => el.text).join('\n')).toContain('周报保存的结果待确认');
+    expect(field.value).toBe('表格里的修改');
+    const draft = m.contentEl.find('textarea', 'draft-text')!.value;
+    expect(draft).toContain('表格里的修改');
+    await click(m, 'copy-draft');
+    expect(clipboard).toHaveBeenCalledWith(draft);
+    expect(fake.store.get(event)).toBe(external);
+    expect(JSON.parse(fake.store.get(JOURNAL_PATH)!).committed).toBe(true);
+  } finally { vi.unstubAllGlobals(); }
+});

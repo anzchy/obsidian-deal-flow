@@ -103,7 +103,7 @@ export class ActivityChangedError extends Error {
  */
 function activityProtection(app: App, forReport = false): {
   start: () => void; stop: () => void;
-  reportGuard: NonNullable<ExtraOps['reportGuard']>;
+  reportGuard: Pick<NonNullable<ExtraOps['reportGuard']>, 'watchStaged' | 'write'>;
   bind: (own: readonly string[], scope: ActivityScope | null | 'all', reportPath?: string) => { revalidate: (phase: 'before-write' | 'before-commit') => Promise<void>; lastCheck: () => void };
 } {
   let stagedDir: string | undefined;
@@ -133,7 +133,11 @@ function activityProtection(app: App, forReport = false): {
           const inReports = p === reportRoot || p.startsWith(reportRoot + '/');
           return !inReports || p.toLowerCase() === reportPath?.toLowerCase() || reportPath?.toLowerCase().startsWith(p.toLowerCase() + '/');
         });
-        if (ext.length > 0) throw new ActivityChangedError(`保存过程中有相关笔记被别处改动、新增或移走(${ext.slice(0, 3).join('、')}${ext.length > 3 ? ' 等' : ''}),「最近一次」等派生值可能依据的是旧内容,已取消这次写入。请重试。`);
+        if (ext.length > 0) {
+          const files = ext.slice(0, 3).join('、') + (ext.length > 3 ? ' 等' : '');
+          const detail = `保存过程中有相关笔记被别处改动、新增或移走(${files})`;
+          throw new ActivityChangedError(forReport ? detail : detail + ',「最近一次」等派生值可能依据的是旧内容,已取消这次写入。请重试。');
+        }
       };
       return {
         lastCheck: quiet,
@@ -165,18 +169,33 @@ export async function saveReport(app: App, input: ReportInput, random: () => str
       const { writes, plan, edits, replaces, removes } = built;
       const path = plan.report!;
       const protect = guard.bind([], built.activityScope, path);
-      const revalidate = async (phase: 'before-write' | 'before-commit'): Promise<void> => {
-        await protect.revalidate(phase);
-        if (phase !== 'before-commit' || !input.base) return;
+      const expected = new Map<string, string>();
+      if (input.base) {
+        expected.set(input.base.path, input.base.text);
+        for (const event of input.base.events) expected.set(event.path, event.text);
+      }
+      for (const { path } of removes) expected.delete(path);
+      for (const { path, content } of writes) expected.set(path, content);
+      for (const { path, after } of replaces) expected.set(path, after);
+      const want = [...plan.keep, ...plan.add].map(i => i.id).sort().join(',');
+      const verifyReport = async (): Promise<void> => {
         const now = await readVaultFiles(app, true);
+        for (const [path, text] of expected) {
+          if (now.get(path) !== text) throw new Error(`「${path}」在保存过程中被改动过。`);
+        }
         let again: LoadedReport | null;
-        try { again = loadReport(now, input.author, input.week); } catch (e) { throw new Error(`保存过程中这份周报的事件被别处改动过(${e instanceof Error ? e.message : String(e)}),已取消保存。`); }
+        try { again = loadReport(now, input.author, input.week); } catch (e) {
+          throw new Error(`保存过程中这份周报的事件被别处改动过(${e instanceof Error ? e.message : String(e)})。`);
+        }
         const got = (again?.rows ?? []).map(r => r.eventId!).sort().join(',');
-        const want = [...plan.keep, ...plan.add].map(i => i.id).sort().join(',');
-        if (again === null || got !== want) throw new Error('保存过程中这份周报的事件被别处改动过,已取消保存。');
+        if (again === null || got !== want) throw new Error('保存过程中这份周报的事件被别处改动过。');
       };
-      warnings.push(...built.warnings); // 没能更新派生值的笔记(审计 M3)
-      await writeAtomicallyUnlocked(app, writes, edits, { replaces, removes, revalidate, lastCheck: protect.lastCheck, reportGuard: guard.reportGuard, warn: m => warnings.push(m) }); // 阶段变化会同时修改跟进笔记与项目摘要,与事件、周报一起全有或全无
+      warnings.push(...built.warnings);
+      await writeAtomicallyUnlocked(app, writes, edits, {
+        replaces, removes, revalidate: protect.revalidate, lastCheck: protect.lastCheck,
+        reportGuard: { ...guard.reportGuard, verifyReport },
+        warn: m => warnings.push(m),
+      });
       return { plan, path };
     } finally {
       guard.stop();

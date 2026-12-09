@@ -3,7 +3,7 @@ import { makeFakeApp } from '../fakes/fake-app';
 import { ensureScaffold, createDealAndOpen, saveReport, loadSavedReport } from '../../src/shell/actions';
 import { recoverPending, writeAtomicallyUnlocked, CommitPendingError, JOURNAL_PATH, STAGE_ROOT } from '../../src/shell/journal';
 import { unblockWrites, WritesPausedError } from '../../src/shell/lock';
-import { parseFrontmatter, setFrontmatterKey } from '../../src/core/frontmatter';
+import { parseFrontmatter, setFrontmatterKey, setNoteBody } from '../../src/core/frontmatter';
 import type { Row } from '../../src/core/reports';
 
 // 全部为虚构数据。
@@ -422,14 +422,17 @@ describe('round 2 audit', () => {
     const restore = editStagedAtMarker(fake);
     const saving = saveReport(fake.app as never, input, rng(20000000)); // 不 await:下面这次写入真正排在它后面
     const queued = createDealAndOpen(fake.app as never, { name: '示例项目丙' }, () => 'c1c2c3c4');
-    const done = await saving;
+    const done = await saving.catch((e: unknown) => e);
     restore();
     const err = await queued.then(() => new Error("没有被拒"), (e: Error) => e);
     expect(err).toBeInstanceOf(WritesPausedError);
     const staged = stagedFiles(fake)[0]!;
     expect(err.message).toContain(staged);
     expect(err.message).toContain('保存日志已保留');
-    expect(done.warnings.join('')).toContain(staged);
+    expect(done).toBeInstanceOf(CommitPendingError);
+    expect((done as Error).message).toContain(staged);
+    expect(fake.store.get(staged)).toContain('提交后同步进来的');
+    expect(JSON.parse(fake.store.get(JOURNAL_PATH)!).committed).toBe(true);
     expect([...fake.store.keys()].some(k => k.includes('示例项目丙'))).toBe(false);
     expect(fake.store.has(JOURNAL_PATH)).toBe(true);
   });
@@ -792,5 +795,128 @@ describe('external edits during the final report commit checks', () => {
     await saveReport(fake.app as never, input, rng(30000000));
     expect((await loadSavedReport(fake.app as never, '作者乙', W))?.rows.map(r => r.text)).toEqual(['甲的新进展']);
     expect(fake.store.get(event)).toBe(external);
+  });
+});
+
+describe('weekly report confirmation across commit-marker persistence', () => {
+  const edited = '事件/ev-10000000.md';
+  const kept = '事件/ev-10000002.md';
+  const removed = '事件/ev-10000001.md';
+  const added = '事件/ev-20000000.md';
+
+  it.each(['last-read-delayed-notice', 'marker-window-notice', 'marker-window-silent'])(
+    'retains a committed journal and external content for %s', async timing => {
+      const { fake, deal } = await seed();
+      const input = await editInput(fake, deal.id);
+      const external = setNoteBody(fake.store.get(edited)!, '外部改写\n');
+      const vault = fake.app.vault;
+      const read = vault.read;
+      const process = vault.process;
+      let changedReads = 0;
+      let injected = false;
+      const inject = () => {
+        expect(JSON.parse(fake.store.get(JOURNAL_PATH)!).committed).toBeUndefined();
+        injected = true;
+        if (timing === 'marker-window-notice') fake.externalWrite(edited, external);
+        else fake.store.set(edited, external);
+      };
+      vault.read = async file => {
+        const text = await read(file);
+        if (file.path === edited && text.includes('第一条(改过)') && ++changedReads === 3 && timing === 'last-read-delayed-notice') {
+          inject(); // 第三次是逐目标复核，读到本批字节后才出现外部修改。
+        }
+        return text;
+      };
+      vault.process = async (file, fn) => {
+        const next = await process(file, text => {
+          const replacement = fn(text);
+          if (file.path === JOURNAL_PATH && timing !== 'last-read-delayed-notice') inject();
+          return replacement;
+        });
+        if (file.path === JOURNAL_PATH && timing === 'last-read-delayed-notice') fake.emit('modify', edited);
+        return next;
+      };
+
+      await expect(saveReport(fake.app as never, input, rng(20000000))).rejects.toThrow(CommitPendingError);
+      expect(injected).toBe(true);
+      expect(fake.store.get(edited)).toBe(external);
+      expect(fake.store.get(RP)).toContain('第一条(改过)');
+      expect(fake.store.has(added)).toBe(true);
+      expect(fake.store.has(removed)).toBe(false);
+      expect(stagedFiles(fake)).toHaveLength(1);
+      expect(JSON.parse(fake.store.get(JOURNAL_PATH)!).committed).toBe(true);
+      await expect(loaded(fake)).rejects.toThrow('内容不一致');
+      await expect(saveReport(fake.app as never, input, rng(20000000))).rejects.toThrow(WritesPausedError);
+
+      await recoverPending(fake.app as never);
+      expect(fake.store.get(edited)).toBe(external);
+      expect(fake.store.get(RP)).toContain('第一条(改过)');
+      expect(fake.store.has(added)).toBe(true);
+      expect(fake.store.has(removed)).toBe(false);
+      expect(stagedFiles(fake)).toEqual([]);
+      expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+      await expect(loaded(fake)).rejects.toThrow('内容不一致');
+      // 用户保留外部版本并协调两篇笔记后，已提交周报能重新打开。
+      fake.externalWrite(RP, fake.store.get(RP)!.replace('第一条(改过)', '外部改写'));
+      expect((await loaded(fake)).rows.map(r => r.text)).toEqual(['外部改写', '新插入', '第三条']);
+    }
+  );
+
+  it('rejects a retained event changed without a notice even when the report can still reopen', async () => {
+    const { fake, deal } = await seed();
+    const input = await editInput(fake, deal.id);
+    const before = new Map(fake.store);
+    const external = setFrontmatterKey(before.get(kept)!, '外部备注', '保留此值');
+    const process = fake.app.vault.process;
+    fake.app.vault.process = (file, fn) => process(file, text => {
+      const replacement = fn(text);
+      if (file.path === JOURNAL_PATH) fake.store.set(kept, external);
+      return replacement;
+    });
+
+    await expect(saveReport(fake.app as never, input, rng(20000000))).rejects.toThrow(CommitPendingError);
+    expect(JSON.parse(fake.store.get(JOURNAL_PATH)!).committed).toBe(true);
+    expect(fake.store.get(kept)).toBe(external);
+    expect((await loaded(fake)).rows.map(r => r.text)).toEqual(['第一条(改过)', '新插入', '第三条']);
+    await recoverPending(fake.app as never);
+    expect(fake.store.get(kept)).toBe(external);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('checks an unchanged report note when only an event date is written', async () => {
+    const { fake } = await seed();
+    const prior = await loaded(fake);
+    const rows = prior.rows.map((row, i) => i === 0 ? { ...row, day: '2026-12-04' } : row);
+    const external = setFrontmatterKey(fake.store.get(RP)!, '外部备注', '保留未改写的周报');
+    const process = fake.app.vault.process;
+    fake.app.vault.process = (file, fn) => process(file, text => {
+      const replacement = fn(text);
+      if (file.path === JOURNAL_PATH) fake.store.set(RP, external);
+      return replacement;
+    });
+
+    await expect(saveReport(fake.app as never, { author: '作者甲', week: W, rows, base: prior.snapshot }, rng(20000000))).rejects.toThrow(CommitPendingError);
+    expect(JSON.parse(fake.store.get(JOURNAL_PATH)!).modified.map((note: { path: string }) => note.path)).not.toContain(RP);
+    expect(fake.store.get(RP)).toBe(external);
+    expect((await loaded(fake)).rows[0]!.day).toBe('2026-12-04');
+    await recoverPending(fake.app as never);
+    expect(fake.store.get(RP)).toBe(external);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
+  });
+
+  it('does not mark an initial report committed if an existing event already points to it', async () => {
+    const { fake, deal } = await seed();
+    const orphan = '事件/ev-30000000.md';
+    const report = '周报/2026-W49-作者乙.md';
+    const event = setFrontmatterKey(setFrontmatterKey(fake.store.get(kept)!, 'event_id', 'ev-30000000'), 'source', '[[周报/2026-W49-作者乙]]');
+    fake.store.set(orphan, event);
+    const before = new Map(fake.store);
+    const input = { author: '作者乙', week: W, rows: [{ dealId: deal.id, type: '待办' as const, text: '下次联系', day: W }] };
+
+    await expect(saveReport(fake.app as never, input, rng(20000000))).rejects.toThrow(/ev-30000000/);
+    expect(fake.store).toEqual(before);
+    expect(fake.store.get(orphan)).toBe(event);
+    expect(fake.store.has(report)).toBe(false);
+    expect(fake.store.has(JOURNAL_PATH)).toBe(false);
   });
 });

@@ -92,8 +92,8 @@ describe('setFrontmatterKey: audit regressions', () => {
       refused('---\naliases: # 备注: |\n  - 甲\nname: x\n---\n', 'aliases', ['丙'], /第 2 行:/);
     });
     it('a comment AFTER the list is a standalone comment and is kept', () => {
-      expect(setFrontmatterKey('---\naliases:\n  - 甲\n# 下面是赛道\nsector: 电池\n---\n', 'aliases', ['乙'])).toBe('---\naliases: [乙]\n# 下面是赛道\nsector: 电池\n---\n');
-      expect(setFrontmatterKey('---\naliases:\n  - 甲\n  # 缩进的尾注释\nsector: 电池\n---\n', 'aliases', ['乙'])).toBe('---\naliases: [乙]\n  # 缩进的尾注释\nsector: 电池\n---\n');
+      expect(setFrontmatterKey('---\naliases:\n  - 甲\n# 下面是赛道\nsector: 电池\n---\n', 'aliases', ['乙'])).toBe('---\naliases: ["乙"]\n# 下面是赛道\nsector: 电池\n---\n');
+      expect(setFrontmatterKey('---\naliases:\n  - 甲\n  # 缩进的尾注释\nsector: 电池\n---\n', 'aliases', ['乙'])).toBe('---\naliases: ["乙"]\n  # 缩进的尾注释\nsector: 电池\n---\n');
     });
   });
 });

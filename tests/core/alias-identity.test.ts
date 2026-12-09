@@ -160,7 +160,7 @@ describe('renameDeal (DEAL-03)', () => {
   it('fences with trailing spaces: only the heading in the body is renamed, a `# 旧名` comment in the frontmatter is left alone', () => {
     const before = '--- \ndeal_id: d-1\nname: 示例项目甲\n# 示例项目甲\naliases: []\n--- \n# 示例项目甲\n';
     const after = applyRenameToContent(before, renameDeal(vault({ '项目/示例项目甲.md': before }), 'd-1', '示例项目丙'));
-    expect(after).toBe('--- \ndeal_id: d-1\nname: 示例项目丙\n# 示例项目甲\naliases: [示例项目甲]\n--- \n# 示例项目丙\n');
+    expect(after).toBe('--- \ndeal_id: d-1\nname: 示例项目丙\n# 示例项目甲\naliases: ["示例项目甲"]\n--- \n# 示例项目丙\n');
   });
   it('block-list aliases with a commented-out item are not simple: the rename is refused instead of swallowing the comment (r3 H4)', () => {
     const before = '---\ndeal_id: d-1\nname: 示例项目甲\naliases:\n  - 甲\n#   - 旧称\n  - 乙\ntags: [deal]\n---\n# 示例项目甲\n';

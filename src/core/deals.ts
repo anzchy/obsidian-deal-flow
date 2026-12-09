@@ -1,4 +1,4 @@
-import { parseFrontmatter, serializeFrontmatter, setFrontmatterKey, type Frontmatter } from './frontmatter';
+import { aliasWriteSafety, parseFrontmatter, serializeFrontmatter, setFrontmatterKey, UnsafePropertyError, type Frontmatter } from './frontmatter';
 import { FOLDERS, pathSet, sanitizeFileName, uniqueNotePath } from './paths';
 import type { VaultFiles, Write } from './bases';
 
@@ -223,6 +223,10 @@ export function renameDeal(vault: VaultFiles, dealId: string, newNameRaw: string
 
 /** 把改名写进笔记内容:改 name 与 aliases 两个属性(其余字节原样),并把正文里的首个 `# 旧名` 标题同步成新名。 */
 export function applyRenameToContent(content: string, plan: RenamePlan): string {
+  if (!plan.deal.nameless) {
+    const safety = aliasWriteSafety(content, true);
+    if (!safety.ok) throw new UnsafePropertyError('name、aliases', safety.line, safety.why);
+  }
   let out = setFrontmatterKey(content, 'name', plan.newName);
   out = setFrontmatterKey(out, 'aliases', plan.aliases);
   const eol = out.includes('\r\n') ? '\r\n' : '\n';

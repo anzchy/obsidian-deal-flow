@@ -289,11 +289,28 @@ export interface ExtraOps {
   revalidate?: (phase: 'before-write' | 'before-commit') => Promise<void>;
   /** 整批的最后一道检查:在写提交标记的那次写入里(同步、最后一刻)执行一次,**不论有没有 edits**;抛错就取消并回滚(审计 r2 M2) */
   lastCheck?: () => void;
-  /** 周报提交:监听本批暂存路径，按单次调用归属通知，并在提交标记前逐字节核对所有写入。 */
+  /** 周报提交:标记写入前后都复核目标字节及可重开性。 */
   reportGuard?: {
     watchStaged: (dir: string) => void;
+    verifyReport: () => Promise<void>;
     write: <T>(op: VaultWrite, run: () => Promise<T>) => Promise<T>;
   };
+}
+
+async function verifyWrittenNotes(app: App, writes: readonly Write[], modified: readonly Modified[]): Promise<void> {
+  for (const { path, content } of [...writes, ...modified.map(m => ({ path: m.path, content: m.after }))]) {
+    const file = asFile(app, path);
+    if (!file || (await app.vault.read(file)) !== content) throw new Error(`「${path}」在保存过程中被改动过。`);
+  }
+}
+
+async function verifyRemovals(app: App, removed: readonly Removed[], checkOriginal: boolean): Promise<void> {
+  for (const r of removed) {
+    const file = asFile(app, r.staged);
+    if (!file || (await app.vault.read(file)) !== r.before || (checkOriginal && occupied(app, r.path))) {
+      throw new Error(`「${r.path}」或暂存副本「${r.staged}」在保存过程中被改动过。`);
+    }
+  }
 }
 
 /** 内部无锁版本,供已在 runReportSave / serialized 内的调用方使用。 */
@@ -391,21 +408,11 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     checkingCommit = true;
     await revalidateAll(edits, 'before-commit'); await extra.revalidate?.('before-commit'); // 提交之前再整体验证一次:期间被同步改过(含新增的冲突副本)就回滚,不留下「确认的是旧版本」的记录
     if (guard) {
-      const expected = [...writes, ...modified.map(m => ({ path: m.path, content: m.after }))];
-      for (const { path, content } of expected) {
-        const file = asFile(app, path);
-        if (!file || (await app.vault.read(file)) !== content) {
-          throw new Error(`「${path}」在保存过程中被改动过,已取消保存。`);
-        }
-      }
+      await guard.verifyReport();
+      await verifyWrittenNotes(app, writes, modified);
     }
-    // 移到暂存区的笔记,在核对之后、提交之前又被改过(同步):提交后会删掉它,所以取消(回滚时把改过的那份放回原处并报告,不会丢)
-    for (const r of removed) {
-      const sf = asFile(app, r.staged);
-      if (!sf || (await app.vault.read(sf)) !== r.before || (guard && occupied(app, r.path))) throw new Error(`「${r.path}」在保存过程中被改动过,为避免丢掉改动,已取消保存。`);
-    }
-    // 写「已提交」标记。这次写入的回调里的检查是**最后一个可以取消的点**:标记一旦落盘就是提交,之后不再有取消(否则取消过程中一次崩溃,
-    // 重启时会把半截回滚当成功)。标记写完之后到达的外部编辑,就是操作完成之后的正常编辑,与任何实现都无法区分。
+    await verifyRemovals(app, removed, guard !== undefined);
+    // 回调最后检查通知；回调返回到标记落盘之间仍有窗口。标记成功后再确认，发现冲突只能保留已提交日志。
     const lastChecks = [...new Set([...edits.map(e => e.lastCheck), extra.lastCheck])];
     try {
       await app.vault.process(journal, () => { for (const fn of lastChecks) fn?.(); return meta(true); });
@@ -442,7 +449,8 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     if (guard && checkingCommit && notRestored.length > 0) rolledBack = false;
     if (rolledBack) { try { await removeJournal(app); } catch { /* 日志保留,下次启动再处理 */ } }
     // 回滚前这些笔记又被别处改过,没有自动还原:不能只报原来的错,否则用户不知道它们的阶段可能已经变了
-    const base = e instanceof Error ? e.message : String(e);
+    const detail = e instanceof Error ? e.message : String(e);
+    const base = guard && checkingCommit ? detail + '已取消本次保存。' : detail;
     const notes: string[] = [];
     if (putBackChanged.length > 0) notes.push(`${putBackChanged.join('、')} 已放回原处,但它在保存过程中被别处改过,放回的是改过的内容`);
     if (notRestored.length > 0) notes.push(`${notRestored.join('、')} 在回滚前又被改动过(或原处与暂存区都有/都没有),没有自动还原,请检查它们是否符合预期`);
@@ -451,6 +459,19 @@ export async function writeAtomicallyUnlocked(app: App, writes: readonly Write[]
     if (!rolledBack) throw new CommitPendingError(`${base}(另外:${notes.join(';')})`);
     if (notes.length > 0) throw new Error(`${base}(另外:${notes.join(';')})`);
     throw e;
+  }
+  if (guard) {
+    try {
+      extra.lastCheck?.();
+      await guard.verifyReport();
+      await verifyWrittenNotes(app, writes, modified);
+      await verifyRemovals(app, removed, true);
+      extra.lastCheck?.(); // 复核的读取也是异步的，检查期间刚收到的通知仍会使结果待确认。
+    } catch (e) {
+      const reason = `这批写入已标记为提交,但还没能确认周报可按本次草稿重开(${e instanceof Error ? e.message : String(e)})。保存日志已保留,相关笔记保持现状。请先复制草稿,重启 Obsidian 后检查这份周报及其事件。`;
+      blockWrites(reason);
+      throw new CommitPendingError(reason);
+    }
   }
   // 已提交:先收尾暂存区,做完了才删日志;没做完就留着日志(下次保存或启动时再收尾),保存本身仍算成功,只把话说清楚。
   let settled = false;

@@ -11,7 +11,7 @@ const nameOf = (content: string): string | null => dealNameOf(parseFrontmatter(c
  * 读快照和实际写入时都检查：属性区须是简单写法，别名也须能无损读取。
  */
 function assertEditable(content: string, keys: readonly string[], path: string): void {
-  const problem = aliasWriteSafety(content);
+  const problem = aliasWriteSafety(content, keys.includes('name') && nameOf(content) !== null);
   if (!problem.ok) throw new Error(`「${path}」第 ${problem.line} 行:${problem.why}。这篇笔记的属性区写法插件不能安全修改,为避免改坏它,已停止;请在 Obsidian 里直接改 ${keys.join('、')}。`);
 }
 async function readIdentitySnapshot(app: App, id: string, keys: readonly string[]) {

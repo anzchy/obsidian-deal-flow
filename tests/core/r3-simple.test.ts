@@ -133,7 +133,7 @@ describe('the simple property area: one judgment for writes and for deletion pro
       if (simple) {
         const out = applyRenameToContent(note, plan);
         expect(parseFrontmatter(out).data, label).toMatchObject({ name: '示例项目丙', aliases: ['示例项目甲'] });
-        expect(setFrontmatterKey(note, 'aliases', ['乙']).split('\n')[3], label).toBe('aliases: [乙]');
+        expect(setFrontmatterKey(note, 'aliases', ['乙']).split('\n')[3], label).toBe('aliases: ["乙"]');
       } else {
         expect(() => applyRenameToContent(note, plan), label).toThrowError(UnsafePropertyError);
         expect(() => setFrontmatterKey(note, 'aliases', ['乙']), label).toThrowError(UnsafePropertyError);

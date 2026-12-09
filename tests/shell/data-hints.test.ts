@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { load as loadYaml } from 'js-yaml';
 import DealFlowPlugin from '../../src/main';
 import { Notice, __setApiVersion, type Command } from '../mocks/obsidian';
 import { makeFakeApp } from '../fakes/fake-app';
@@ -345,5 +346,75 @@ describe('identity edits preserve old alias values', () => {
     expect(parseFrontmatter(fake.store.get(path)!).data.aliases).toEqual([...aliases, '另一个名字']);
     const plan = await renameDealNote(fake.app as never, dealId, '示例新名');
     expect(parseFrontmatter(fake.store.get(plan.toPath)!).data.aliases).toEqual([...aliases, '另一个名字', '示例项目甲']);
+  });
+});
+
+describe('identity rewrites checked by an independent YAML parser', () => {
+  const path = '项目/示例项目甲.md';
+  const yaml = (text: string) => loadYaml(text.split(/^---[ \t]*$/m)[1]!) as { name: unknown; aliases: unknown };
+
+  it('keeps numeric strings, order, duplicates and the old numeric project name through both commands', async () => {
+    const { fake, dealId } = await seed();
+    const old = fake.store.get(path)!.replace('name: 示例项目甲', 'name: "0b101"')
+      .replace('aliases: []', 'aliases: ["1_000", "0b11", "1.2e3", "0xCA_FE", "甲别称", "甲别称"]');
+    fake.store.set(path, old);
+    const prior = ['1_000', '0b11', '1.2e3', '0xCA_FE', '甲别称', '甲别称'];
+    expect(yaml(old)).toMatchObject({ name: '0b101', aliases: prior });
+    await addAliasToDeal(fake.app as never, dealId, '新别称');
+    const appended = fake.store.get(path)!;
+    expect(yaml(appended)).toMatchObject({ name: '0b101', aliases: [...prior, '新别称'] });
+    expect(appended).toContain('aliases: ["1_000", "0b11"');
+    const plan = await renameDealNote(fake.app as never, dealId, '示例新名');
+    expect(yaml(fake.store.get(plan.toPath)!)).toMatchObject({ name: '示例新名', aliases: [...prior, '新别称', '0b101'] });
+  });
+
+  it.each(['1_000', '0b11'])('refuses the unquoted numeric value %s with its location', async scalar => {
+    const { fake, dealId } = await seed();
+    const prior = fake.store.get(path)!.replace('aliases: []', 'aliases: [' + scalar + ']');
+    if (scalar === '0b11') expect(yaml(prior).aliases).toEqual([3]);
+    fake.store.set(path, prior);
+    for (const edit of [addAliasToDeal, renameDealNote]) {
+      await expect(edit(fake.app as never, dealId, '示例新名')).rejects.toThrow('「' + path + '」第 4 行');
+      expect(fake.store.get(path)).toBe(prior);
+      expect(fake.renamed).toEqual([]);
+    }
+  });
+
+  it('re-escapes decoded noncharacters when appending and renaming, including old name promotion', async () => {
+    const { fake, dealId } = await seed();
+    const prior = fake.store.get(path)!.replace('name: 示例项目甲', 'name: "旧\\uFFFE正式名"')
+      .replace('aliases: []', 'aliases: ["甲\\uFFFF旧称", "甲\\uFFFE旧称"]');
+    fake.store.set(path, prior);
+    const aliases = ['甲\uFFFF旧称', '甲\uFFFE旧称'];
+    expect(yaml(prior)).toMatchObject({ name: '旧\uFFFE正式名', aliases });
+    await addAliasToDeal(fake.app as never, dealId, '新别称');
+    const appended = fake.store.get(path)!;
+    expect(yaml(appended)).toMatchObject({ aliases: [...aliases, '新别称'] });
+    expect(appended).not.toMatch(/[\uFFFE\uFFFF]/);
+    const plan = await renameDealNote(fake.app as never, dealId, '示例新名');
+    const renamed = fake.store.get(plan.toPath)!;
+    expect(yaml(renamed)).toMatchObject({ aliases: [...aliases, '新别称', '旧\uFFFE正式名'] });
+    expect(renamed).not.toMatch(/[\uFFFE\uFFFF]/);
+  });
+
+  it('refuses promotion of an old project name that cannot be decoded losslessly', async () => {
+    const { fake, dealId } = await seed();
+    const prior = fake.store.get(path)!.replace('name: 示例项目甲', 'name: "旧\\x20名"');
+    expect(yaml(prior).name).toBe('旧 名');
+    fake.store.set(path, prior);
+    await expect(renameDealNote(fake.app as never, dealId, '示例新名')).rejects.toThrow('「' + path + '」第 3 行');
+    expect(fake.store.get(path)).toBe(prior);
+    expect(fake.renamed).toEqual([]);
+  });
+
+  it.each(['2026-12-08 Team', "'甲:\"乙'"])('keeps legal string %s through two consecutive writes', async input => {
+    const { fake, dealId } = await seed();
+    const prior = fake.store.get(path)!.replace('aliases: []', 'aliases: ' + input);
+    const old = yaml(prior).aliases;
+    expect(typeof old).toBe('string');
+    fake.store.set(path, prior);
+    await addAliasToDeal(fake.app as never, dealId, '新别称');
+    const plan = await renameDealNote(fake.app as never, dealId, '示例新名');
+    expect(yaml(fake.store.get(plan.toPath)!)).toMatchObject({ name: '示例新名', aliases: [old, '新别称', '示例项目甲'] });
   });
 });

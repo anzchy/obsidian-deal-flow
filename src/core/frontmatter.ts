@@ -6,8 +6,8 @@ export type Value = Scalar | Scalar[];
 export type Frontmatter = Record<string, Value>;
 
 const RESERVED = new Set(['true', 'false', 'null', '~', '']);
-const YAML_NUMBER = /^[+-]?(?:0x[0-9a-f]+|0o[0-7]+|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|\.inf|\.nan)$/i;
-const YAML_DATE = /^\d{4}-\d{1,2}-\d{1,2}(?:$|[Tt ])/;
+const YAML_NUMBER = /^[+-]?(?:0b[01_]+|0x[0-9a-f_]+|0o[0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:e[+-]?\d[\d_]*)?|\.inf|\.nan)$/i;
+const YAML_DATE = /^(?:\d{4}-\d{2}-\d{2}|\d{4}-\d{1,2}-\d{1,2}(?:[Tt]| +)\d{1,2}:\d{2}:\d{2}(?:\.\d*)?(?: *(?:Z|[+-]\d{1,2}(?::\d{2})?))?)$/;
 const resolvesAsNonText = (s: string): boolean => RESERVED.has(s.toLowerCase()) || YAML_NUMBER.test(s) || YAML_DATE.test(s);
 
 function decodeQuotedText(t: string): string | undefined {
@@ -238,22 +238,24 @@ function needsQuote(s: string, textProperty: boolean): boolean {
   if (s !== s.trim()) return true;
   if (/^[-?:,[\]{}#&*!|>'"%@`]/.test(s)) return true;
   if (/: |:$|\s#|[\n\r\t\u0085\u2028\u2029]/.test(s)) return true; // 空白后跟 # 会被当成注释
-  if (textProperty && /:\s|[\x00-\x1f\x7f-\x9f]/.test(s)) return true;
+  if (textProperty && /:\s|[\x00-\x1f\x7f-\x9f\ufffe\uffff]/.test(s)) return true;
   if (s.includes(',') || s.includes('[') || s.includes(']') || s.includes('{') || s.includes('}')) return true;
   return false;
 }
 
-function fmtScalar(v: Scalar, textProperty: boolean): string {
+function fmtScalar(v: Scalar, key: string): string {
   if (v === null) return '';
   if (typeof v === 'boolean') return v ? 'true' : 'false';
   // JSON 不转义 U+0085/U+2028/U+2029:手动转成 \uXXXX,插件写出的笔记永远是简单属性区(审计 r3 M1)
-  return needsQuote(v, textProperty) ? JSON.stringify(v).replace(textProperty ? /[\x7f-\x9f\u2028\u2029]/g : /[\u0085\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : v;
+  const textProperty = key === 'aliases' || key === 'name';
+  if (key !== 'aliases' && !needsQuote(v, textProperty)) return v;
+  const escape = textProperty ? /[\x7f-\x9f\u2028\u2029\ufffe\uffff]/g : /[\u0085\u2028\u2029]/g;
+  return JSON.stringify(v).replace(escape, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
 function fmtLine(k: string, v: Value): string {
-  const textProperty = k === 'aliases' || k === 'name';
-  if (Array.isArray(v)) return `${k}: [${v.map(item => fmtScalar(item, textProperty)).join(', ')}]`;
-  return v === null ? `${k}:` : `${k}: ${fmtScalar(v, textProperty)}`;
+  if (Array.isArray(v)) return `${k}: [${v.map(item => fmtScalar(item, k)).join(', ')}]`;
+  return v === null ? `${k}:` : `${k}: ${fmtScalar(v, k)}`;
 }
 
 export function serializeFrontmatter(data: Frontmatter): string {
@@ -647,18 +649,18 @@ export function propertyLine(text: string, key: string): number | null {
   return hits.length === 0 ? null : hits[0]! + 2;
 }
 
-/** 已通过简单属性区检查后，别名写入只重写能与读取共用同一词法、无损还原的值。 */
-function aliasValueProblem(content: string): FormatProblem | null {
+/** 已通过简单属性区检查后，只迁移能与读取共用同一词法、无损还原的文字。 */
+function textValueProblem(content: string, key: 'name' | 'aliases'): FormatProblem | null {
   const f = locate(content.replace(/\r\n/g, '\n'));
   if (!f) return null;
   const lines = f.block.split('\n');
-  const idx = keyHits(lines, 'aliases')[0];
+  const idx = keyHits(lines, key)[0];
   if (idx === undefined) return null;
   const span = valueSpan(lines, idx);
-  const problem = (i: number): FormatProblem => ({ line: i + 2, message: 'aliases 只能用可无损读取的单行文字或扁平文字列表' });
+  const problem = (i: number): FormatProblem => ({ line: i + 2, message: key + ' 只能用可无损读取的单行文字或扁平文字列表' });
   const isText = (raw: string, inFlow = false): boolean => {
     const value = raw.replace(/^ *| *$/g, '');
-    if (value === '' || value.trim() !== value || /[\x00-\x1f\x7f-\x9f]/.test(value)) return false;
+    if (value === '' || value.trim() !== value || /[\x00-\x1f\x7f-\x9f\ufffe\uffff]/.test(value)) return false;
     if (value.startsWith('"') || value.startsWith("'")) return decodeQuotedText(value) !== undefined;
     if (resolvesAsNonText(value) || INDICATOR.test(value) || /^[-?:](\s|$)/.test(value) || /:(\s|$)|(^|\s)#/.test(value)) return false;
     return !inFlow || !/[[\]{}]/.test(value);
@@ -678,9 +680,9 @@ function aliasValueProblem(content: string): FormatProblem | null {
 }
 
 /** 显示时可以尽力读，修改别名时必须无损读回旧值。 */
-export function aliasWriteSafety(content: string): Simplicity {
+export function aliasWriteSafety(content: string, moveName = false): Simplicity {
   const simple = isSimplePropertyArea(content);
   if (!simple.ok) return simple;
-  const problem = aliasValueProblem(content);
+  const problem = (moveName ? textValueProblem(content, 'name') : null) ?? textValueProblem(content, 'aliases');
   return problem ? { ok: false, line: problem.line, why: problem.message } : simple;
 }
