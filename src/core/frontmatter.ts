@@ -128,63 +128,49 @@ function splitKey(line: string): { key: string; rawKey: string; rest: string } |
 /** 值的样子 */
 type SpanKind = 'block' | 'flow' | 'empty' | 'quoted' | 'scalar';
 /**
- * 一个顶层属性的值占哪几行,以及替换器能不能安全地整体替换它(审计 r2 H1:解析、写入、检查共用这一份判断)。
- * end:值的最后一行(含);safe=false 时 why 说明原因,写入方必须在写之前拒绝、笔记不动。
- * 拿不准的写法一律算不安全:多行的 [ … ]、多行的引号文字、空值底下有嵌套映射、标量下面跟着缩进续行或列表项、冒号前有空格。
+ * 读取用:一个顶层属性的值占哪几行(解析、格式检查、行号查找共用)。能不能写由 isSimplePropertyArea 决定,这里不判断(审计 r3)。
+ * end:值的最后一行(含);open:流式写法没闭合(缺 ]、缺 }、双引号或单引号没配对)。
  */
-interface Span { kind: SpanKind; end: number; safe: boolean; why?: string; /** 值部分去掉注释后的文字(首行) */ value: string; /** 流式写法没闭合:缺 ]、缺 }、双引号或单引号没配对 */ open?: 'bracket' | 'brace' | 'dq' | 'sq' }
+interface Span { kind: SpanKind; end: number; /** 值部分去掉注释后的文字(首行) */ value: string; open?: 'bracket' | 'brace' | 'dq' | 'sq' }
 function valueSpan(lines: readonly string[], idx: number): Span {
   const sk = splitKey(lines[idx] ?? '')!;
   const first = scanLine(sk.rest.trim());
   const value = first.text.trim();
-  const spaceBeforeColon = sk.rawKey !== sk.rawKey.trimEnd();
-  const unsafe = (s: Span, why: string): Span => ({ ...s, safe: false, why: s.why ?? why });
-  const tail = (s: Span): Span => (spaceBeforeColon ? unsafe(s, '冒号前有空格') : s);
   // 块文字(| 或 >):缩进行与空行都属于它,到下一个顶格的非空行为止;末尾的空行不算
   if (/^[|>][-+0-9]*$/.test(value)) {
     let end = idx;
     for (let j = idx + 1; j < lines.length; j++) { const l = lines[j]!; if (l.trim() === '') continue; if (!/^\s/.test(l)) break; end = j; }
-    return tail({ kind: 'block', end, safe: true, value });
+    return { kind: 'block', end, value };
   }
   // 流式写法:按词元扫描到闭合为止(可跨行,中间可以有空行与注释,闭合符可以顶格)。
-  // 拿不准就当没闭合(审计 r2 总原则):行尾还在引号里、或还没闭合就遇到下一个顶格的属性。
+  // 读不准就当没闭合:行尾还在引号里、或还没闭合就遇到下一个顶格的属性。
   if (value.startsWith('[') || value.startsWith('{')) {
     const closer = value.startsWith('[') ? 'bracket' : 'brace';
-    const openAs = (st: ScanState): Span => {
-      const open = st.quote === '"' ? 'dq' : st.quote === "'" ? 'sq' : closer;
-      return unsafe({ kind: 'flow', end: idx, safe: true, value, open }, open === closer ? (closer === 'bracket' ? '列表没有闭合' : '没有闭合') : '引号没有配对');
-    };
+    const openAs = (st: ScanState): Span => ({ kind: 'flow', end: idx, value, open: st.quote === '"' ? 'dq' : st.quote === "'" ? 'sq' : closer });
     let st = first.state;
     if (st.quote !== null) return openAs(st);
-    if (st.depth <= 0) {
-      const next = lines.slice(idx + 1).findIndex(l => l.trim() !== '' && !/^\s*#/.test(l)); // 缩进的注释不是续行(审计 r3 M1)
-      if (next !== -1 && /^\s+\S/.test(lines[idx + 1 + next]!)) return unsafe({ kind: 'flow', end: idx, safe: true, value }, '下面跟着缩进的续行');
-      return tail({ kind: 'flow', end: idx, safe: true, value });
-    }
+    if (st.depth <= 0) return { kind: 'flow', end: idx, value };
     for (let j = idx + 1; j < lines.length; j++) {
       const l = lines[j]!;
       if (/^\S/.test(l) && splitKey(l) !== null) break;
       st = scanLine(l, st).state;
       if (st.quote !== null) return openAs(st);
-      if (st.depth <= 0) return unsafe({ kind: 'flow', end: j, safe: true, value }, '写成了多行的 [ … ]');
+      if (st.depth <= 0) return { kind: 'flow', end: j, value };
     }
     return openAs(st);
   }
-  // 空值(含键后注释,如 `aliases: # 旧称`):底下的块列表、空行、注释;有嵌套映射或其他缩进内容就不安全
+  // 空值(含键后注释):底下的块列表、嵌套内容、夹在中间的空行与注释
   if (value === '') {
     let end = idx;
-    let nested = false;
     for (let j = idx + 1; j < lines.length; j++) {
       const l = lines[j]!;
       if (l.trim() === '' || /^\s*#/.test(l)) continue;
-      if (/^\s*-(\s|$)/.test(l)) { end = j; continue; }
-      if (/^\s/.test(l)) { nested = true; end = j; continue; }
+      if (/^\s/.test(l) || /^-(\s|$)/.test(l)) { end = j; continue; }
       break;
     }
-    const s: Span = { kind: 'empty', end, safe: true, value };
-    return nested ? unsafe(s, '底下有嵌套的内容') : tail(s);
+    return { kind: 'empty', end, value };
   }
-  // 标量:后面跟着缩进续行(多行文字)或顶格列表项,都算这个值的一部分,但不安全
+  // 标量:后面跟着的缩进续行(多行文字)或顶格列表项都算这个值的一部分
   let end = idx;
   for (let j = idx + 1; j < lines.length; j++) {
     const l = lines[j]!;
@@ -193,9 +179,7 @@ function valueSpan(lines: readonly string[], idx: number): Span {
     break;
   }
   const quotedOpen = (value.startsWith('"') || value.startsWith("'")) && first.state.quote !== null;
-  const s: Span = { kind: quotedOpen ? 'quoted' : 'scalar', end, safe: true, value };
-  if (end > idx) return unsafe(s, quotedOpen ? '写成了多行的引号文字' : '下面跟着续行或列表项');
-  return tail(s);
+  return { kind: quotedOpen ? 'quoted' : 'scalar', end, value };
 }
 
 /** 多行流式写法拼成一行(每行去掉注释,用空格连接),与单行写法走同一条解析路径(审计 r2 H2)。 */

@@ -27,8 +27,8 @@ function saved() {
 const EV1 = '事件/ev-00000001.md';
 const withExtra = (t: string, extra: string) => t.replace(/\n---\n/, `\n${extra}\n---\n`);
 
-// [说明, 追加到属性区末尾的行, 是否简单]
-const FORMS: Array<[string, string, boolean]> = [
+// [说明, 追加到属性区末尾的行, 是否简单, 不简单时的原因(每条规则单独钉住)]
+const FORMS: Array<[string, string, boolean, string?]> = [
   ['plain user property', '备注: 用户自己的', true],
   ['number', 'rating: 5', true],
   ['one-line list', '我的列表: [a, b]', true],
@@ -49,36 +49,39 @@ const FORMS: Array<[string, string, boolean]> = [
   ['empty value', '空值:', true],
   ['one-line list then an indented comment', '标签: [a]\n  # 说明', true],
   ['quoted wiki link', '链接: "[[项目/示例项目甲]]"', true],
-  ['bare CR hides outcome', 'my_note: 保留\routcome: 放弃', false],
-  ['quoted key', '"outcome": 放弃', false],
-  ['escaped key', '"\\x6futcome": 放弃', false],
-  ['explicit key', '? outcome\n: 放弃', false],
-  ['merge key', '基础: &x {outcome: 放弃}\n<<: *x', false],
-  ['merge key with an inline map', '<<: {outcome: 放弃}', false],
-  ['comment after an empty key', '备注: # 只是注释', false],
-  ['anchor on a list', '别名们: &x [旧名]', false],
-  ['alias value', 'my_note: *x', false],
-  ['anchor on outcome', 'outcome: &a 放弃', false],
-  ['tag', 'outcome: !!str 放弃', false],
-  ['block scalar', '说明: |\n  第一行', false],
-  ['folded block scalar', '说明: >\n  第一行', false],
-  ['indented comment inside a block scalar', '说明: |2\n  正文\n # 像注释', false],
-  ['multi-line flow list, closer at column 0', '清单: [a,\n]', false],
-  ['comment between list items', '清单:\n  - a\n  # c\n  - b', false],
-  ['comment after the key of a block list', '清单: # 旧称\n  - a', false],
-  ['trailing comment on a value', 'rating: 5 # 注释', false],
-  ['Tab indentation', '清单:\n\t- a', false],
-  ['U+2028 hides outcome', '备注: 甲 outcome: 放弃', false],
-  ['U+0085', '备注: 甲\u0085乙', false],
-  ['nested mapping', '联系人:\n  ceo: 某人', false],
-  ['continuation line', '备注: 上周\n  和创始人', false],
-  ['duplicate key', '备注: 1\n备注: 2', false],
-  ['unclosed quote', '备注: "旧名', false],
-  ['unclosed list', '清单: [a', false],
-  ['space before the colon', '备注 : 值', false],
-  ['orphan list item', '备注: 甲\n- 乙', false],
-  ['blank line between list items', '清单:\n  - a\n\n  - b', false],
-  ['text after a closed quote', '备注: "a" b', false],
+  ['bare CR hides outcome', 'my_note: 保留\routcome: 放弃', false, '回车符'],
+  ['quoted key', '"outcome": 放弃', false, '属性名带引号'],
+  ['escaped key', '"\\x6futcome": 放弃', false, '属性名带引号'],
+  ['explicit key', '? outcome\n: 放弃', false, '读不懂'],
+  ['merge key', '基础: &x {outcome: 放弃}\n<<: *x', false, '锚点'],
+  ['merge key with an inline map', '<<: {outcome: 放弃}', false, '合并键'],
+  ['comment after an empty key', '备注: # 只是注释', false, '后面带了注释'],
+  ['anchor on a list', '别名们: &x [旧名]', false, '锚点'],
+  ['alias value', 'my_note: *x', false, '锚点'],
+  ['anchor on outcome', 'outcome: &a 放弃', false, '锚点'],
+  ['tag', 'outcome: !!str 放弃', false, '锚点'],
+  ['block scalar', '说明: |\n  第一行', false, '块文字'],
+  ['folded block scalar', '说明: >\n  第一行', false, '块文字'],
+  ['indented comment inside a block scalar', '说明: |2\n  正文\n # 像注释', false, '块文字'],
+  ['multi-line flow list, closer at column 0', '清单: [a,\n]', false, '没有在这一行闭合'],
+  ['comment between list items', '清单:\n  - a\n  # c\n  - b', false, '夹着空行或注释'],
+  ['comment after the key of a block list', '清单: # 旧称\n  - a', false, '后面带了注释'],
+  ['trailing comment on a value', 'rating: 5 # 注释', false, '值后面带了注释'],
+  ['Tab indentation', '清单:\n\t- a', false, 'Tab'],
+  ['U+2028 hides outcome', '备注: 甲 outcome: 放弃', false, '特殊的换行'],
+  ['U+0085', '备注: 甲\u0085乙', false, '特殊的换行'],
+  ['nested mapping', '联系人:\n  ceo: 某人', false, '缩进的内容'],
+  ['continuation line', '备注: 上周\n  和创始人', false, '缩进的内容'],
+  ['duplicate key', '备注: 1\n备注: 2', false, '重复了'],
+  ['unclosed quote', '备注: "旧名', false, '双引号没有配对'],
+  ['unclosed list', '清单: [a', false, '没有在这一行闭合'],
+  ['space before the colon', '备注 : 值', false, '冒号前有空格'],
+  ['orphan list item', '备注: 甲\n- 乙', false, '列表项前面没有属性名'],
+  ['blank line between list items', '清单:\n  - a\n\n  - b', false, '夹着空行或注释'],
+  ['text after a closed quote', '备注: "a" b', false, '双引号没有配对'],
+  ['explicit key written on one line', '? outcome: 放弃', false, '读不懂'],
+  ['key starting with a flow indicator', ']奇怪: 1', false, '属性名以特殊符号开头'],
+  ['Tab inside a value', '备注: 甲\t乙', false, 'Tab'],
 ];
 
 describe('the simple property area: one judgment for writes and for deletion protection (r3)', () => {
@@ -87,12 +90,14 @@ describe('the simple property area: one judgment for writes and for deletion pro
     expect(FORMS.filter(f => f[2]).length).toBeGreaterThanOrEqual(10);
     expect(FORMS.filter(f => !f[2]).length).toBeGreaterThanOrEqual(20);
   });
-  for (const [label, extra, simple] of FORMS) {
+  for (const [label, extra, simple, reason] of FORMS) {
     it(`${simple ? 'simple' : 'not simple'}: ${label}`, () => {
       const v = saved();
       const before = withExtra(v.get(EV1)!, extra);
       v.set(EV1, before);
-      expect(isSimplePropertyArea(before).ok).toBe(simple);
+      const verdict = isSimplePropertyArea(before);
+      expect(verdict.ok).toBe(simple);
+      if (!verdict.ok) { expect(verdict.why).toContain(reason!); expect(verdict.line).toBeGreaterThanOrEqual(10); } // 追加的行从第 10 行起
       if (simple) {
         // 写入只改目标行(第 4 行 engagement_id)
         const after = setFrontmatterKey(before, 'engagement_id', 'eng-2');
