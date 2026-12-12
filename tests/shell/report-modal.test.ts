@@ -129,10 +129,11 @@ describe('buttons are disabled while a save or preview is running (audit low)', 
 
 describe('modal state under async races (audit high, round 2)', () => {
   const plan = { add: [{ id: 'ev-1', dealName: '甲', type: '进展' as const, text: 'x', day: '2026-12-03' }], keep: [], remove: [], files: ['周报/2026-W49-作者甲.md'] };
-  const mk = (preview: () => Promise<typeof plan>, save: () => Promise<void> = async () => undefined) => {
+  const mk = (preview: () => Promise<typeof plan>, save: () => Promise<void> = async () => undefined, signature = '作者甲') => {
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲', preview, save);
     m.open();
     const el = () => (m as unknown as { contentEl: FakeEl }).contentEl;
+    const who = el().find('input', 'author')!; who.value = signature; who.fire('input');
     complete(el());
     return { m, el, row: () => el().find('div', 'deal-flow-rows')!.children[0]! };
   };
@@ -146,7 +147,8 @@ describe('modal state under async races (audit high, round 2)', () => {
       expect(c.disabled).toBe(true);
     }
     d.res(plan); await tick();
-    expect(el().find('input', 'author')!.disabled).toBe(false);
+    expect(el().find('input', 'author')!.disabled).toBe(true); // draft keeps its author after busy ends
+    expect(el().find('input', 'text')!.disabled).toBe(false);
     expect(el().find('button', 'preview')!.disabled).toBe(false);
   });
 
@@ -207,7 +209,7 @@ describe('modal state under async races (audit high, round 2)', () => {
   });
 
   it('clears a stale preview when saving fails, and keeps both author and all rows intact', async () => {
-    const { el, row } = mk(async () => plan, async () => { throw new Error('磁盘已满'); });
+    const { el, row } = mk(async () => plan, async () => { throw new Error('磁盘已满'); }, '作者丙');
     const authorInput = el().find('input', 'author')!;
     authorInput.value = '作者丙'; authorInput.fire('input');
     row().find('select', 'deal')!.value = 'd-1'; row().find('select', 'deal')!.fire('change');

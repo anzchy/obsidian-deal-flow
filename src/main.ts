@@ -179,6 +179,7 @@ export default class DealFlowPlugin extends Plugin {
           },
           listEngagements(files),
           (author, selectedWeek) => loadSavedReport(this.app, author, selectedWeek),
+          undefined, files,
         ).open();
       }),
     });

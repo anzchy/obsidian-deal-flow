@@ -13,7 +13,7 @@ it('selecting a day updates the new-row default without moving existing text to 
   const { el } = await open(); await click(el(), 'calendar-toggle'); day(el(), '2026-12-11').fire('click'); await tick();
   expect(el().find('select', 'day')!.value).toBe('2026-12-11');
   const t = el().find('input', 'text')!; t.value = '保留日期'; t.fire('input');
-  await click(el(), 'calendar-toggle'); day(el(), '2026-12-10').fire('click'); await tick();
+  expect(el().find('button', 'calendar-toggle')!.attrs['aria-expanded']).toBe('true'); day(el(), '2026-12-10').fire('click'); await tick();
   expect(el().find('select', 'day')!.value).toBe('2026-12-11');
   el().find('button', 'add')!.fire('click');
   expect(el().find('div', 'deal-flow-rows')!.children[1]!.find('select', 'day')!.value).toBe('2026-12-10');

@@ -1,8 +1,9 @@
 import { Modal, Notice, type App } from 'obsidian';
 import type { VaultFiles } from '../core/bases';
 import { captureCandidates } from '../core/capture';
+import { ReportReader } from './report-reader';
 import { readVaultFiles } from './vault-port';
-import { mountWeekCalendar, type WeekCalendarHandle } from './WeekCalendar';
+import { mountWeekCalendar, calendarMemory, type WeekCalendarMemory, type WeekCalendarHandle } from './WeekCalendar';
 import { mountInlineDealCreate } from './inline-create';
 import { mountReportGuide } from './ReportGuide';
 import type { DraftScope, LocalDraft } from '../core/local-drafts';
@@ -16,7 +17,7 @@ import { CommitPendingError } from './journal';
 import { WritesPausedError } from './lock';
 import { ALERT_ATTR, STATUS_ATTR, dialogField, styleModal } from './dialog';
 
-type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement;
+type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement | HTMLFieldSetElement;
 /** 随表格交给预览/保存的周次、公司事务、载入快照与预览确认过的移除 ID。 */
 export interface DraftExtra { week: string; affairs: string[]; base?: ReportSnapshot; confirmedRemovals?: string[] }
 /**
@@ -38,6 +39,7 @@ export class ReportModal extends Modal {
   private rev = 0;
   private planEl: HTMLElement | null = null;
   private controls: Control[] = [];
+  private inlineGroups: HTMLFieldSetElement[] = [];
   /** 每一行「公司」筛选框里的文字(只是界面状态,不是草稿内容,改它不会让预览失效) */
   private filters = new WeakMap<Row, string>();
   /** 每一行「阶段变化」下拉当前选的值(界面状态;真正的内容在 row.stage 里) */
@@ -63,6 +65,16 @@ export class ReportModal extends Modal {
   private draftAtRisk = false;
   /** 留底用的完整草稿文字框(只在保存结果未知或写入暂停时显示) */
   private draftTa: HTMLTextAreaElement | null = null;
+  private copyArea: HTMLElement | null = null;
+  private writesPaused = false;
+  private signing = false;
+  private authorInput: HTMLInputElement | null = null;
+  private ownsAuthor(): boolean { return !!this.loaded || (this.author.trim() !== '' && !this.signing && (this.hasDraftChanges() || this.restoredIds.length > 0)); }
+  private syncCopy(): void {
+    if (!this.copyArea) return;
+    if (!this.draftAtRisk) { this.copyArea.empty(); this.draftTa = null; return; }
+    if (!this.draftTa) this.drawDraftCopy(this.copyArea); else this.draftTa.value = this.currentDraft();
+  }
   private weekDate: HTMLInputElement | null = null;
   private draftId = this.newDraftId();
   private restoredIds: string[] = [];
@@ -81,15 +93,19 @@ export class ReportModal extends Modal {
   private exampleRow: Row | null = null;
   private selectedDay: string;
   private calendar: WeekCalendarHandle | null = null;
+  private calendarView: WeekCalendarMemory;
+  private calendarAuthor: string;
+  private reader?: ReportReader;
   private calendarHost: HTMLElement | null = null;
   private requestWeek: ((week: string, day?: string) => void) | null = null;
   private drawCalendar(): void {
-    if (this.busy) { this.calendar?.destroy(); this.calendar = null; return; }
     if (!this.calendarHost || !this.loader || this.closed) return;
-    const state = { author: this.author, selectedDay: this.selectedDay, rows: this.rows };
+    const state = { author: this.calendarAuthor, selectedDay: this.selectedDay, rows: this.rows, disabled: this.busy || this.draftAtRisk };
     if (this.calendar) this.calendar.update(state);
     else this.calendar = mountWeekCalendar(this.calendarHost, {
-      ...state, loadWeek: (author, week) => this.loader!(author, week),
+      ...state, memory: this.calendarView,
+      ...(this.reader ? { loadWeeks: (author: string, weeks: readonly string[]) => this.reader!.weeks(author, weeks) } : {}),
+      loadWeek: (author, week) => this.loader!(author, week),
       onSelectDay: day => { if (!this.busy && !this.draftAtRisk && isValidDate(day)) this.requestWeek?.(mondayOf(day), day); },
     });
   }
@@ -126,13 +142,14 @@ export class ReportModal extends Modal {
     let authorProblem = '';
     try { authorKey(this.author); } catch (e) { authorProblem = e instanceof Error ? e.message : String(e); }
     this.validationNote?.setText(count ? `${count} 行未补全，请按行内提示补充。${authorProblem}` : authorProblem || '各行已补全；保存前可预览改动。');
-    if (this.saveBtn) this.saveBtn.disabled = this.busy || this.draftConflict || count > 0 || authorProblem !== '';
+    if (this.authorInput) this.authorInput.disabled = this.busy || this.draftAtRisk || this.ownsAuthor();
+    if (this.saveBtn) this.saveBtn.disabled = this.busy || this.draftConflict || this.writesPaused || count > 0 || authorProblem !== '';
   }
-  /** Editing the signature of a new report moves its slot, rather than leaving
-   * recoverable drafts for every intermediate keystroke. Explicit switch-author
-   * retains the old author's draft and starts with no ids or snapshot. */
+  /** Only an unowned/first signature can move its temporary slot. Authored
+   * content uses the explicit switch, preserving its original scope and ids. */
   private changeSignature(author: string): void {
-    if (author === this.author) return;
+    if (author === this.author || this.ownsAuthor()) return;
+    this.signing = true;
     const previous = this.drafts ? this.draftScope() : null;
     const previousIds = this.draftWritten ? [this.draftId, ...this.restoredIds] : [];
     this.author = author; this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftStatus = '';
@@ -165,9 +182,9 @@ export class ReportModal extends Modal {
     const labels = dealSuggestionLabels(this.deals, this.engagements);
     for (const deal of captureCandidates(this.deals, this.recentFiles, '').slice(0, 8)) {
       const button = area.createEl('button', { cls: 'df-btn recent-project', text: labels[deal.id] ?? deal.name });
-      button.disabled = this.busy;
+      button.disabled = this.busy || this.draftConflict || this.draftAtRisk;
       button.addEventListener('click', () => {
-        if (this.busy) return;
+        if (this.busy || this.draftConflict || this.draftAtRisk) return;
         this.appendRow({ ...this.blankRow(this.defaultDay()), dealId: deal.id }, true);
       });
     }
@@ -175,23 +192,26 @@ export class ReportModal extends Modal {
 
 
   private newDraftId(): string { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
-  private draftScope(): DraftScope { return { vault: this.drafts!.vault, entry: 'report', author: this.author, week: this.week }; }
-  private persistDraft(): void {
-    if (!this.drafts || this.draftFinished) return;
+  private draftScope(): DraftScope { return { vault: this.drafts!.vault, entry: 'report', author: this.author.trim(), week: this.week }; }
+  private persistDraft(): boolean {
+    if (!this.drafts || this.draftFinished) return true;
     try {
       if (!this.hasDraftChanges() && !this.draftConflict) {
         if (this.draftWritten) {
           this.retireDraft(); this.draftId = this.newDraftId(); this.restoredIds = []; this.draftWritten = false;
           this.draftStatus = '当前内容与已存周报一致，没有待恢复改动。';
         }
-        return;
+        return true;
       }
       this.drafts.store.write(this.draftScope(), this.draftId, { rows: this.rows, affairs: this.affairs, loaded: this.loaded, sourceIds: this.restoredIds });
       this.draftWritten = true;
       if (!this.draftConflict) this.draftStatus = '已暂存到本机；关闭后可选择恢复。';
+      this.draftAtRisk = this.draftConflict || this.writesPaused;
+      return true;
     } catch (e) {
       this.draftStatus = `本机暂存失败：${e instanceof Error ? e.message : String(e)} 请复制完整草稿留底。`;
       this.draftAtRisk = true;
+      return false;
     }
   }
   private retireDraft(): void {
@@ -203,11 +223,11 @@ export class ReportModal extends Modal {
     if (this.busy) return;
     try { this.retireDraft(); } catch (e) { this.draftStatus = `丢弃失败：${String(e)}`; this.drawDraftArea(); return; }
     const hadConflict = this.draftConflict;
-    this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftConflict = false; this.draftAtRisk = false;
+    this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftConflict = false; this.draftAtRisk = this.writesPaused;
     if (hadConflict) this.loaded = null;
     this.rows = this.loaded?.rows.map(r => ({ ...r })) ?? [this.blankRow(this.defaultDay())];
     this.affairs = this.loaded?.affairs.join('\n') ?? ''; this.plan = null; this.rev++; this.draftStatus = '已明确丢弃本机草稿。'; this.draw('');
-    if (hadConflict && this.loader) void this.load(this.author, true);
+    if (hadConflict && this.loader) void this.load(this.author, true, true);
   }
   private async restoreDraft(draft: LocalDraft): Promise<void> {
     if (this.busy || this.closed) return;
@@ -215,12 +235,13 @@ export class ReportModal extends Modal {
     const revision = this.rev;
     let current: LoadedReport | null = null;
     let error = '';
-    try { current = this.loader ? await this.loader(this.author, this.week) : null; }
+    try { current = this.loader && this.author.trim() ? await (this.reader ? this.reader.load(this.author, this.week) : this.loader(this.author.trim(), this.week)) : null; }
     catch (e) { error = String(e); }
     this.setBusy(false);
     if (this.closed || revision !== this.rev) return;
     // Do not replace text typed since the offer: it has its own durable slot.
-    this.persistDraft();
+    if (!this.persistDraft()) { this.drawDraftArea(); this.syncCopy(); return; }
+    this.signing = false;
     this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = [...new Set([draft.id, ...(draft.content.sourceIds ?? [])])];
     const content = draft.content;
     this.loaded = content.loaded;
@@ -249,7 +270,7 @@ export class ReportModal extends Modal {
         discard.disabled = this.busy;
         discard.addEventListener('click', () => {
           if (this.busy) return;
-          try { this.drafts!.store.retire(this.draftScope(), draft.id); this.drawDraftArea(); }
+          try { for (const id of new Set([draft.id, ...(draft.content.sourceIds ?? [])])) this.drafts!.store.retire(this.draftScope(), id); this.drawDraftArea(); }
           catch (e) { this.draftStatus = `丢弃失败：${String(e)}`; this.drawDraftArea(); }
         });
       }
@@ -277,11 +298,15 @@ export class ReportModal extends Modal {
     /** 读这位作者在指定周的周报(没有返回 null;对不上抛错,消息给用户看) */
     private readonly loader?: (author: string, week: string) => Promise<LoadedReport | null>,
     private readonly drafts: ReportDraftStore | undefined = reportDraftStore(app),
+    initialFiles?: VaultFiles,
   ) {
     super(app);
     styleModal(this, true); this.modalEl.addClass('df-report');
     this.selectedDay = mondayOf(this.today) === this.week ? this.today : this.week;
     this.rows = [this.blankRow(this.defaultDay())];
+    this.calendarView = calendarMemory(this.selectedDay); this.calendarAuthor = author.trim();
+    this.recentFiles = initialFiles ?? new Map();
+    if (typeof app.vault?.getFiles === 'function') this.reader = new ReportReader(() => readVaultFiles(app, true), initialFiles);
   }
   private defaultDay(): string { return isValidDate(this.selectedDay) && mondayOf(this.selectedDay) === this.week ? this.selectedDay : (mondayOf(this.today) === this.week ? this.today : this.week); }
   private blankRow(day: string): Row { return { dealId: '', type: '进展', text: '', day }; }
@@ -387,28 +412,30 @@ export class ReportModal extends Modal {
     this.closed = false; this.rev++; this.draw('');
     this.contentEl.addEventListener('compositionstart', () => { this.composing = true; });
     this.contentEl.addEventListener('compositionend', () => { this.composing = false; });
-    if (typeof this.app.vault?.getFiles === 'function') void readVaultFiles(this.app, true).then(files => {
+    if (this.reader) void this.reader.snapshot(true).then(files => {
       if (!this.closed) { this.recentFiles = files; this.drawRecent(); }
     }).catch(() => { if (this.recentArea) this.recentArea.createEl('span', { text: '最近记录暂时读不到，仍可选公司。', cls: 'df-hint' }); });
-    if (this.loader && this.author.trim() !== '' && this.deals.length > 0) void this.load(this.author, true);
+    if (this.loader && this.author.trim() !== '') void this.load(this.author, true, true);
   }
 
   /**
    * 读盘载入这位作者在选中周的周报。auto:打开弹窗或切周后自动载入(没有就保持空草稿);否则是人点了「载入」。
    * 载入会替换当前草稿;失败时把原因留在弹窗里。
    */
-  private async load(author: string, auto: boolean): Promise<void> {
+  private async load(author: string, auto: boolean, initial = false): Promise<void> {
     if (!this.loader || this.busy || this.closed || this.draftAtRisk) return;
+    if (!this.persistDraft()) { this.drawDraftArea(); this.syncCopy(); return; }
     const rev = ++this.rev;
     this.offerSeq++;
     this.setBusy(true, 'preview');
     try {
-      const got = await this.loader(author, this.week);
+      const got = await (this.reader ? this.reader.load(author, this.week, initial) : this.loader(author, this.week));
       this.setBusy(false);
       if (this.closed || rev !== this.rev) return;
       this.offer = null;
       this.loadError = '';
       if (got) {
+        this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.signing = false;
         this.loaded = got;
         this.rows = got.rows.map(r => ({ ...r }));
         this.affairs = got.affairs.join('\n');
@@ -432,7 +459,7 @@ export class ReportModal extends Modal {
     const seq = ++this.offerSeq; // 只认最后一次检查的结果:先发出的检查晚回来,不能盖掉后来的
     let has = false;
     let err = '';
-    try { has = (await this.loader(author, this.week)) !== null; } catch (e) { err = e instanceof Error ? e.message : String(e); }
+    try { has = (await (this.reader ? this.reader.load(author, this.week) : this.loader(author, this.week))) !== null; } catch (e) { err = e instanceof Error ? e.message : String(e); }
     if (this.closed || seq !== this.offerSeq || this.author !== author || this.loaded || this.draftAtRisk) return;
     this.offer = has ? author : null; // 载入会失败的不给「载入」按钮,只显示原因
     this.loadError = err;
@@ -478,10 +505,11 @@ export class ReportModal extends Modal {
   private draw(msg: string): void {
     this.persistDraft();
     this.calendar?.destroy(); this.calendar = null; this.calendarHost = null; this.requestWeek = null;
+    this.copyArea = null; this.draftTa = null;
     const { contentEl } = this;
     contentEl.empty();
     this.planEl = null;
-    this.controls = [];
+    this.controls = []; this.inlineGroups = [];
     this.fixed = new Set();
     this.saveBtn = null;
     this.rowNotes.clear(); this.validationNote = null;
@@ -497,23 +525,24 @@ export class ReportModal extends Modal {
     this.drawWeekPicker(body);
     const field = dialogField(body, this.loaded ? `作者 · 正在编辑这位作者${this.weekLabel()}已保存的周报` : '作者 · 一人一周一篇,别人的周报不会被覆盖');
     const who = this.track(field.createEl('input', { type: 'text', cls: 'author', placeholder: '你的名字' }));
-    who.value = this.author;
+    who.value = this.author; this.authorInput = who;
     who.addEventListener('input', () => {
       if (this.busy || this.draftAtRisk) return;
       this.changeSignature(who.value);
       this.offerSeq++; // 作者变了:还在路上的检查结果一律作废
       if (this.offer !== null || this.loadError !== '') { this.offer = null; this.loadError = ''; this.drawLoadArea(); }
     });
-    who.addEventListener('change', () => { if (!this.busy) void this.checkOffer(who.value); });
+    who.addEventListener('change', () => { if (!this.busy) { this.signing = false; this.author = this.author.trim(); this.calendarAuthor = this.author; who.value = this.author; this.refreshValidation(); this.drawCalendar(); void this.checkOffer(this.author); } });
     if (this.draftAtRisk) this.fixed.add(who);
-    if (this.loaded) {
-      this.fixed.add(who); // 草稿属于这份周报:换作者要先清空草稿,免得把它保存到别人名下
-      const sw = this.track(field.parentElement!.createEl('button', { text: '换作者(清空草稿)', cls: 'df-btn df-ghost switch-author' }));
+    if (this.ownsAuthor()) this.fixed.add(who);
+    {
+      const sw = this.track(field.parentElement!.createEl('button', { text: '换作者（先保留当前草稿）', cls: 'df-btn df-ghost switch-author' }));
       if (this.draftAtRisk) this.fixed.add(sw);
       sw.addEventListener('click', () => {
         if (this.busy || this.draftAtRisk) return;
-        this.persistDraft(); this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftStatus = '';
-        this.loaded = null; this.rows = [this.blankRow(this.defaultDay())]; this.affairs = ''; this.author = ''; this.offer = null; this.loadError = '';
+        if (!this.persistDraft()) { this.drawDraftArea(); this.syncCopy(); return; }
+        this.signing = false; this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftStatus = '';
+        this.loaded = null; this.rows = [this.blankRow(this.defaultDay())]; this.affairs = ''; this.author = ''; this.calendarAuthor = ''; this.offer = null; this.loadError = '';
         this.plan = null; this.rev++; this.draw('');
       });
     }
@@ -531,12 +560,14 @@ export class ReportModal extends Modal {
       const line = table.createDiv({ cls: 'df-row deal-flow-row', attr: { role: 'row', 'aria-label': `第 ${i + 1} 行` } });
       const cells = Array.from({ length: 7 }, () => line.createDiv({ cls: 'report-cell', attr: { role: 'cell' } }));
       const company = cells[0]!, typeCell = cells[1]!, content = cells[2]!, date = cells[3]!, attribution = cells[4]!, stage = cells[5]!, actions = cells[6]!;
+      actions.addClass('report-actions');
       const lockedRow = r.locked !== undefined;
       const find = this.track(company.createEl('input', { type: 'text', cls: 'deal-filter', placeholder: '名字或别名…', attr: { 'aria-label': '按名字或别名筛选公司' } }));
       find.value = this.filters.get(r) ?? '';
       const deal = this.track(company.createEl('select', { cls: 'deal', attr: { 'aria-label': '公司' } }));
       const hint = company.createDiv({ cls: 'df-note filter-note', attr: STATUS_ATTR });
-      const inline = company.createDiv(); let mounted = false;
+      const inline = this.track(company.createEl('fieldset', { cls: 'report-inline' })); this.inlineGroups.push(inline); let mounted = false;
+      if (this.draftConflict || this.draftAtRisk) this.fixed.add(inline);
       const offerCreate = (): void => {
         const query = this.filters.get(r) ?? '';
         inline.hidden = lockedRow || (query.trim() === '' && this.deals.length > 0);
@@ -544,7 +575,7 @@ export class ReportModal extends Modal {
         mounted = true; let created = false;
         mountInlineDealCreate(inline, this.app, {
           getInitialName: () => this.filters.get(r) ?? '',
-          disabled: () => this.busy || this.closed || lockedRow,
+          disabled: () => this.busy || this.closed || lockedRow || this.draftConflict || this.draftAtRisk,
           onBusy: busy => { this.setBusy(busy, 'preview'); if (!busy && created && !this.closed) this.rowInputs.get(r)?.focus(); },
           onCreated: deal => {
             created = true; this.deals = [...this.deals, deal]; r.dealId = deal.id; delete r.engagementId; this.clearStage(r); this.filters.delete(r);
@@ -613,7 +644,7 @@ export class ReportModal extends Modal {
         const del = this.track(actions.createEl('button', { text: '✕', cls: 'df-iconbtn del', attr: { 'aria-label': '删除这一行' } }));
         del.addEventListener('click', () => { if (this.busy) return; this.rows.splice(i, 1); this.plan = null; this.rev++; this.draw(''); });
       }
-      const note = content.createDiv({ cls: 'row-problems', attr: STATUS_ATTR }); this.rowNotes.set(r, note);
+      const note = line.createDiv({ cls: 'row-problems', attr: STATUS_ATTR }); this.rowNotes.set(r, note);
     });
     const add = this.track(body.createEl('button', { text: '＋ 添加一行', cls: 'df-add add' }));
     add.addEventListener('click', () => this.appendRow());
@@ -622,8 +653,7 @@ export class ReportModal extends Modal {
     affairs.value = this.affairs;
     affairs.addEventListener('input', () => { if (this.busy) return; this.affairs = affairs.value; this.clearPlan(); });
     body.createDiv({ cls: 'df-msg df-error deal-flow-msg', text: msg, attr: ALERT_ATTR });
-    this.draftTa = null;
-    if (this.draftAtRisk) this.drawDraftCopy(body);
+    this.copyArea = body.createDiv({ cls: 'draft-copy-area' }); this.syncCopy();
     if (this.plan) {
       const p = body.createDiv({ cls: 'df-msg df-plan deal-flow-plan', attr: STATUS_ATTR });
       this.planEl = p;
@@ -737,11 +767,14 @@ export class ReportModal extends Modal {
     this.planEl = null;
     if (!this.busy) this.saveBtn?.setText(this.saveLabel());
     this.refreshValidation(); this.drawCalendar();
-    if (this.draftAtRisk && !this.draftTa && this.draftArea) this.drawDraftCopy(this.draftArea);
+    this.syncCopy();
+    this.drawRecent();
+    this.applyBusy();
   }
 
   private applyBusy(): void {
     for (const c of this.controls) c.disabled = this.busy || this.fixed.has(c);
+    for (const group of this.inlineGroups) group.disabled = this.busy || this.draftConflict || this.draftAtRisk;
     this.saveBtn?.setText(this.busy && this.busyKind === 'save' ? '保存中…' : this.saveLabel());
     this.refreshValidation();
   }
@@ -752,10 +785,10 @@ export class ReportModal extends Modal {
     return this.plan && n > 0 ? `确认并保存(将删除 ${n} 条)` : '保存周报';
   }
 
-  private setBusy(b: boolean, kind: 'preview' | 'save' = 'save'): void { this.busy = b; this.busyKind = b ? kind : null; this.applyBusy(); this.drawDraftArea(); this.drawRecent(); this.drawGuide(); this.drawCalendar(); }
+  private setBusy(b: boolean, kind: 'preview' | 'save' = 'save'): void { this.busy = b; this.busyKind = b ? kind : null; this.applyBusy(); this.drawDraftArea(); this.drawRecent(); this.drawGuide(); this.drawCalendar(); this.syncCopy(); }
 
   private async doPreview(note = ''): Promise<void> {
-    if (this.busy || this.draftConflict) return;
+    if (this.busy || this.draftConflict || this.writesPaused) return;
     const rev = this.rev;
     this.setBusy(true, 'preview');
     try {
@@ -800,15 +833,15 @@ export class ReportModal extends Modal {
 
   /** 保存失败时弹窗保持打开、草稿保留,原因显示在弹窗里;成功才关闭。弹窗已被关掉时,失败改用提示告诉用户。 */
   private async doSave(): Promise<void> {
-    if (this.busy || this.draftConflict || this.rowProblems().some(p => p.length > 0)) return;
+    if (this.busy || this.draftConflict || this.writesPaused || this.rowProblems().some(p => p.length > 0)) return;
     try { authorKey(this.author); } catch { return; }
     // 有将移除的记录:必须先看过当前的预览(列出将移除哪些)再保存
     if (this.removals().length > 0 && !this.plan) { await this.doPreview('下面列出了将移除的记录。确认无误后再点「确认并保存」。'); return; }
+    this.signing = false;
     this.setBusy(true, 'save');
     try {
       await this.onSave(this.rows.map(r => ({ ...r })), this.author, this.extra());
       this.setBusy(false);
-      this.calendar?.update({ author: this.author, selectedDay: this.selectedDay, rows: this.rows, refresh: true });
       this.draftFinished = true; // Formal write succeeded: never autosave these rows again.
       try { this.retireDraft(); }
       catch (e) { new Notice(`周报已保存，但本机草稿清理失败：${String(e)}。再次恢复时请先核对已存周报。`, 10000); }
@@ -820,7 +853,8 @@ export class ReportModal extends Modal {
       // 说清发生了什么、数据现在的状态、下一步(issue #11);表格或数据本身的问题(ReportError)原话已经说清楚,原样显示
       const kind = e instanceof ReportError ? 'invalid' : e instanceof CommitPendingError ? 'pending' : e instanceof WritesPausedError ? 'paused' : 'failed';
       if (this.closed) new Notice(`${e instanceof CommitPendingError ? '周报保存的结果待确认' : '周报没有保存成功'}:${msg}`, 10000);
-      this.draftAtRisk ||= kind === 'pending' || kind === 'paused';
+      this.writesPaused ||= kind === 'pending' || kind === 'paused';
+      this.draftAtRisk ||= this.writesPaused;
       if (!this.closed) this.draw(saveFailureText(kind, msg));
     }
   }
@@ -829,11 +863,12 @@ export class ReportModal extends Modal {
     this.persistDraft();
     this.closed = true;
     this.calendar?.destroy(); this.calendar = null; this.calendarHost = null; this.requestWeek = null;
+    this.copyArea = null; this.draftTa = null; this.authorInput = null;
     this.draftArea = null; this.guideArea = null; this.recentArea = null; this.validationNote = null; this.rowNotes.clear();
     this.planEl = null;
     this.loadArea = null;
     this.weekDate = null;
-    this.controls = [];
+    this.controls = []; this.inlineGroups = [];
     this.saveBtn = null;
     this.contentEl.empty();
   }

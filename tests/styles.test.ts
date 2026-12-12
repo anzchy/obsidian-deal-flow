@@ -78,3 +78,16 @@ describe('report-specific table width', () => {
     expect(scroll).toMatch(/max-width:\s*100%/); expect(scroll).toMatch(/overflow-x:\s*auto/);
   });
 });
+
+describe('audit M3 visible errors and shared input styling', () => {
+  it('shows errors in red and lets long draft statuses wrap without truncation', () => {
+    expect(css).toMatch(/\.df-modal \.df-error\s*\{[^}]*color:\s*var\(--df-bad\)/);
+    const status = css.match(/\.df-modal \.draft-status\s*\{([^}]+)\}/)?.[1] ?? '';
+    expect(status).toMatch(/height:\s*auto/); expect(status).toMatch(/white-space:\s*normal/); expect(status).toMatch(/overflow:\s*visible/);
+  });
+  it('styles all date fields and all modal textareas rather than only affairs', () => {
+    expect(css).toMatch(/\.df-modal input\[type="date"\][^{]*\{/);
+    expect(css).toMatch(/\.df-modal textarea\s*\{[^}]*border/);
+    expect(css).toMatch(/\.df-modal textarea:focus-visible/);
+  });
+});

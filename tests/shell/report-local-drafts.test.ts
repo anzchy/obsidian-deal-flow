@@ -95,8 +95,8 @@ it('saving a draft restored across multiple reopenings also retires its original
   expect(s.store.list(s.scope)).toEqual([]);
 });
 
-it('editing a new report signature moves its durable slot without leaving intermediate author drafts', async () => {
-  const s = setup(); const m = await s.open(); text(m, '同一草稿改署名');
+it('assigning the first signature leaves no intermediate author drafts', async () => {
+  const s = setup(); const m = await s.open(''); text(m, '同一草稿改署名');
   const author = el(m).find('input', 'author')!;
   for (const name of ['作', '作者', '作者乙']) { author.value = name; author.fire('input'); }
   m.close();
