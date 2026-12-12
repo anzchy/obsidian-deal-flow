@@ -227,7 +227,7 @@ export class ReportModal extends Modal {
     if (hadConflict) this.loaded = null;
     this.rows = this.loaded?.rows.map(r => ({ ...r })) ?? [this.blankRow(this.defaultDay())];
     this.affairs = this.loaded?.affairs.join('\n') ?? ''; this.plan = null; this.rev++; this.draftStatus = '已明确丢弃本机草稿。'; this.draw('');
-    if (hadConflict && this.loader) void this.load(this.author, true, true);
+    if (hadConflict && this.loader) void this.load(this.author, true);
   }
   private async restoreDraft(draft: LocalDraft): Promise<void> {
     if (this.busy || this.closed) return;

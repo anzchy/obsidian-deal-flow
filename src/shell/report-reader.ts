@@ -2,13 +2,14 @@ import type { VaultFiles } from '../core/bases';
 import { loadReport, type LoadedReport } from '../core/reports';
 
 /** Share one in-flight disk snapshot across report/recent/calendar reads.
- * Explicit lookups refresh; an initial command snapshot is consumed without rereading.
+ * The opening snapshot can serve startup readers only until a fresh lookup begins.
  */
 export class ReportReader {
   private pending: Promise<VaultFiles> | null = null;
   constructor(private readonly read: () => Promise<VaultFiles>, private initial?: VaultFiles) {}
   snapshot(initial = false): Promise<VaultFiles> {
     if (initial && this.initial) return Promise.resolve(this.initial);
+    this.initial = undefined; // A later initial=true must never resurrect the opening snapshot.
     if (!this.pending) this.pending = this.read().finally(() => { this.pending = null; });
     return this.pending;
   }
