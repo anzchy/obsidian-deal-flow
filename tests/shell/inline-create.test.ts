@@ -1,0 +1,30 @@
+import { beforeEach, expect, it } from 'vitest';
+import { makeFakeApp } from '../fakes/fake-app';
+import { FakeEl } from '../mocks/obsidian';
+import { mountInlineDealCreate } from '../../src/shell/inline-create';
+import { createDealAndOpen } from '../../src/shell/actions';
+import { unblockWrites } from '../../src/shell/lock';
+import { listDeals } from '../../src/core/deals';
+const tick = () => new Promise(r => setTimeout(r, 20));
+beforeEach(unblockWrites);
+it('creates only one project, returns its ID and never switches the editor or creates an engagement', async () => {
+  const fake = makeFakeApp(); const root = new FakeEl(); const selected: string[] = [];
+  mountInlineDealCreate(root as never, fake.app as never, { initialName: '示例星河', onCreated: d => { selected.push(d.id); } });
+  root.find('button', 'inline-create-trigger')!.fire('click');
+  root.find('button', 'inline-create-save')!.fire('click'); root.find('button', 'inline-create-save')!.fire('click'); await tick();
+  const deals = listDeals(fake.store); expect(deals).toHaveLength(1); expect(selected).toEqual([deals[0]!.id]);
+  expect(fake.opened).toEqual([]); expect([...fake.store.keys()].filter(p => p.startsWith('跟进/'))).toEqual([]);
+});
+it('an exact name or alias match requires a second explicit confirmation; cancel and errors preserve source', async () => {
+  const fake = makeFakeApp(); await createDealAndOpen(fake.app as never, { name: '示例星河', aliases: ['星河旧称'] }, () => '11111111');
+  const opened = [...fake.opened]; const root = new FakeEl(); let selected = '';
+  mountInlineDealCreate(root as never, fake.app as never, { initialName: '星河旧称', onCreated: d => { selected = d.id; } });
+  root.find('button', 'inline-create-trigger')!.fire('click'); root.find('button', 'inline-create-save')!.fire('click'); await tick();
+  expect(listDeals(fake.store)).toHaveLength(1); expect(selected).toBe('');
+  expect(root.find('div', 'inline-create-message')!.text).toContain('已有');
+  fake.failOn.create = p => p.startsWith('项目/') ? new Error('磁盘写入失败') : undefined;
+  root.find('button', 'inline-create-save')!.fire('click'); await tick();
+  expect(root.find('input', 'inline-deal-name')!.value).toBe('星河旧称'); expect(selected).toBe('');
+  fake.failOn.create = undefined; root.find('button', 'inline-create-save')!.fire('click'); await tick();
+  expect(listDeals(fake.store)).toHaveLength(2); expect(selected).not.toBe(''); expect(fake.opened).toEqual(opened);
+});

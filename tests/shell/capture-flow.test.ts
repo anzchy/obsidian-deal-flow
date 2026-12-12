@@ -95,6 +95,8 @@ it('appending preserves locked decisions, company affairs and the original event
   const [ep, text] = events(s)[0]!;
   const locked = setFrontmatterKey(text, 'outcome', '观察池');
   s.fake.externalWrite(ep, locked);
+  const quick = (s.plugin as unknown as { commands: Command[] }).commands.find(c => c.id === 'quick-capture')!;
+  await quick.callback!(); await tick(); s.m = Modal.instances.at(-1) as unknown as M;
   input(s.m, 'text', '补充普通记录'); await save(s.m);
   expect(events(s)).toHaveLength(2); expect(s.fake.store.get(ep)).toBe(locked);
   const loaded = await loadSavedReport(s.fake.app as never, '作者甲', '2026-12-07');
@@ -122,8 +124,9 @@ it('a change between loading and saving rejects append without overwriting; retr
   input(s.m, 'text', '冲突中的输入'); await save(s.m);
   expect(events(s)).toHaveLength(1); expect(s.fake.store.get(rp)).toBe(external);
   expect(field(s.m, 'input', 'text').value).toBe('冲突中的输入');
-  s.fake.app.vault.read = realRead; await save(s.m);
-  expect(events(s)).toHaveLength(2); expect(s.fake.store.get(rp)).toContain('external_note: 保留');
+  s.fake.app.vault.read = realRead;
+  field(s.m, 'button', 'refresh-capture-target').fire('click'); await tick(); await save(s.m);
+  expect(events(s), s.m.contentEl.all().map(e => e.text).join(' | ')).toHaveLength(2); expect(s.fake.store.get(rp)).toContain('external_note: 保留');
 });
 
 it('a late commit conflict retains the input and prevents a second append while recovery is pending', async () => {

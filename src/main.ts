@@ -139,8 +139,8 @@ export default class DealFlowPlugin extends Plugin {
         const activePath = this.app.workspace.getActiveFile()?.path;
         const selected = deals.find(d => d.path === activePath)?.id ?? null;
         const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
-        new CaptureModal(this.app, deals, listEngagements(files), files, selected, localToday(), remembered, async (row, author) => {
-          const { warnings } = await saveCapture(this.app, author, row);
+        new CaptureModal(this.app, deals, listEngagements(files), files, selected, localToday(), remembered, async (row, author, base) => {
+          const { warnings } = await saveCapture(this.app, author, row, base);
           try { await this.patchData(base => ({ ...base, author: authorKey(author) })); }
           catch { new Notice('记录已保存,但未能记住作者名。'); }
           for (const w of warnings) new Notice(w, 15000);
