@@ -13,6 +13,8 @@ import { BaseUpdateModal } from './shell/BaseUpdateModal';
 import { getDefaultFolder } from './core/folders';
 import { FolderModal } from './shell/FolderModal';
 import { ReportModal } from './shell/ReportModal';
+import { CaptureModal } from './shell/CaptureModal';
+import { saveCapture } from './shell/capture';
 import { recoverPending } from './shell/journal';
 import { authorKey, mondayOf } from './core/weeks';
 import { NewDealModal } from './shell/NewDealModal';
@@ -125,6 +127,24 @@ export default class DealFlowPlugin extends Plugin {
           const saved = await registerFolder(this.app, dealId, path);
           new Notice(`已为「${dealLabels(deals)[dealId] ?? dealId}」登记材料夹:${saved}`);
         }, listEngagements(files)).open();
+      }),
+    });
+    this.addCommand({
+      id: 'quick-capture',
+      name: '快速记录',
+      callback: () => reportErrors(async () => {
+        await ensureScaffold(this.app);
+        const files = await readVaultFiles(this.app, true);
+        const deals = listDeals(files);
+        const activePath = this.app.workspace.getActiveFile()?.path;
+        const selected = deals.find(d => d.path === activePath)?.id ?? null;
+        const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
+        new CaptureModal(this.app, deals, listEngagements(files), files, selected, localToday(), remembered, async (row, author) => {
+          const { warnings } = await saveCapture(this.app, author, row);
+          try { await this.patchData(base => ({ ...base, author: authorKey(author) })); }
+          catch { new Notice('记录已保存,但未能记住作者名。'); }
+          for (const w of warnings) new Notice(w, 15000);
+        }).open();
       }),
     });
     this.addCommand({

@@ -198,3 +198,9 @@
   .df-modal .df-head, .df-modal .df-body, .df-modal .df-foot { padding-left: 16px; padding-right: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .df-modal * { transition: none !important; animation: none !important; } }
+
+/* 快速记录:主内容一行,次要字段在宽窗口并排。 */
+.df-modal .df-capture-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 560px) {
+  .df-modal .df-capture-meta { grid-template-columns: 1fr; gap: 0; }
+}
