@@ -1,4 +1,6 @@
 import { Modal, Notice, type App } from 'obsidian';
+import type { DraftScope, LocalDraft } from '../core/local-drafts';
+import { reportDraftStore, type ReportDraftStore } from './local-drafts';
 import { dealSuggestionLabels, suggestDeals, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
 import { EVENT_TYPES, PROJECT_ONLY, ReportError, draftText, resolveEngagement, saveFailureText, type EventType, type LoadedReport, type ReportSnapshot, type Row, type SavePlan } from '../core/reports';
@@ -56,6 +58,103 @@ export class ReportModal extends Modal {
   /** 留底用的完整草稿文字框(只在保存结果未知或写入暂停时显示) */
   private draftTa: HTMLTextAreaElement | null = null;
   private weekDate: HTMLInputElement | null = null;
+  private draftId = this.newDraftId();
+  private restoredIds: string[] = [];
+  private draftFinished = false;
+  private draftWritten = false;
+  private draftConflict = false;
+  private draftStatus = '';
+  private draftArea: HTMLElement | null = null;
+
+  private newDraftId(): string { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
+  private draftScope(): DraftScope { return { vault: this.drafts!.vault, entry: 'report', author: this.author, week: this.week }; }
+  private persistDraft(): void {
+    if (!this.drafts || this.draftFinished) return;
+    try {
+      if (!this.hasDraftChanges() && !this.draftConflict) {
+        if (this.draftWritten) {
+          this.retireDraft(); this.draftId = this.newDraftId(); this.restoredIds = []; this.draftWritten = false;
+          this.draftStatus = '当前内容与已存周报一致，没有待恢复改动。';
+        }
+        return;
+      }
+      this.drafts.store.write(this.draftScope(), this.draftId, { rows: this.rows, affairs: this.affairs, loaded: this.loaded, sourceIds: this.restoredIds });
+      this.draftWritten = true;
+      if (!this.draftConflict) this.draftStatus = '已暂存到本机；关闭后可选择恢复。';
+    } catch (e) {
+      this.draftStatus = `本机暂存失败：${e instanceof Error ? e.message : String(e)} 请复制完整草稿留底。`;
+      this.draftAtRisk = true;
+    }
+  }
+  private retireDraft(): void {
+    if (!this.drafts) return;
+    // Each key is independent: failure leaves a recoverable draft, never partial vault writes.
+    for (const id of new Set([this.draftId, ...this.restoredIds])) this.drafts.store.retire(this.draftScope(), id);
+  }
+  private discardDraft(): void {
+    if (this.busy) return;
+    try { this.retireDraft(); } catch (e) { this.draftStatus = `丢弃失败：${String(e)}`; this.drawDraftArea(); return; }
+    const hadConflict = this.draftConflict;
+    this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftConflict = false; this.draftAtRisk = false;
+    if (hadConflict) this.loaded = null;
+    this.rows = this.loaded?.rows.map(r => ({ ...r })) ?? [this.blankRow(this.defaultDay())];
+    this.affairs = this.loaded?.affairs.join('\n') ?? ''; this.plan = null; this.rev++; this.draftStatus = '已明确丢弃本机草稿。'; this.draw('');
+    if (hadConflict && this.loader) void this.load(this.author, true);
+  }
+  private async restoreDraft(draft: LocalDraft): Promise<void> {
+    if (this.busy || this.closed) return;
+    this.setBusy(true, 'preview');
+    const revision = this.rev;
+    let current: LoadedReport | null = null;
+    let error = '';
+    try { current = this.loader ? await this.loader(this.author, this.week) : null; }
+    catch (e) { error = String(e); }
+    this.setBusy(false);
+    if (this.closed || revision !== this.rev) return;
+    // Do not replace text typed since the offer: it has its own durable slot.
+    this.persistDraft();
+    this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = [...new Set([draft.id, ...(draft.content.sourceIds ?? [])])];
+    const content = draft.content;
+    this.loaded = content.loaded;
+    this.rows = content.rows.map(r => ({ ...r })); this.affairs = content.affairs;
+    this.stageChoices = new WeakMap();
+    for (const row of this.rows) {
+      if (row.stage?.toStage) this.stageChoices.set(row, `to:${row.stage.toStage}`);
+      else if (row.stage?.outcome) this.stageChoices.set(row, `out:${row.stage.outcome}`);
+    }
+    this.draftConflict = error !== '' || JSON.stringify(current?.snapshot ?? null) !== JSON.stringify(content.loaded?.snapshot ?? null);
+    this.draftAtRisk ||= this.draftConflict;
+    this.draftStatus = this.draftConflict ? `目标周报已变化或无法读取；保留原快照和文字，请复制后协调。${error}` : '已恢复本机草稿；请重新预览并确认。';
+    this.plan = null; this.rev++; this.draw('');
+  }
+  private drawDraftArea(): void {
+    if (!this.draftArea || !this.drafts) return;
+    const area = this.draftArea; area.empty();
+    area.createDiv({ cls: 'df-note draft-status', text: this.draftStatus || '草稿只暂存本机，不计入正式记录。', attr: STATUS_ATTR });
+    try {
+      for (const draft of this.drafts.store.list(this.draftScope()).filter(d => d.id !== this.draftId && !this.restoredIds.includes(d.id))) {
+        const restore = area.createEl('button', { text: `恢复本机草稿（${new Date(draft.updated).toLocaleString()}）`, cls: 'df-btn restore-draft' });
+        restore.disabled = this.busy || this.draftConflict;
+        restore.addEventListener('click', () => { void this.restoreDraft(draft); });
+        const discard = area.createEl('button', { text: '丢弃这份本机草稿', cls: 'df-btn discard-stored-draft' });
+        discard.disabled = this.busy;
+        discard.addEventListener('click', () => {
+          if (this.busy) return;
+          try { this.drafts!.store.retire(this.draftScope(), draft.id); this.drawDraftArea(); }
+          catch (e) { this.draftStatus = `丢弃失败：${String(e)}`; this.drawDraftArea(); }
+        });
+      }
+    } catch (e) {
+      area.createDiv({ cls: 'df-error', text: String(e), attr: ALERT_ATTR });
+    }
+    const discard = area.createEl('button', { text: '丢弃当前草稿', cls: 'df-btn discard-current-draft' });
+    discard.disabled = this.busy;
+    discard.addEventListener('click', () => this.discardDraft());
+    if (this.draftConflict) {
+      const ta = area.createEl('textarea', { cls: 'draft-original', attr: { readonly: 'true', 'aria-label': '草稿原快照' } });
+      ta.value = JSON.stringify(this.loaded?.snapshot ?? null, null, 2);
+    }
+  }
 
   constructor(
     app: App,
@@ -68,6 +167,7 @@ export class ReportModal extends Modal {
     private readonly engagements: readonly Engagement[] = [],
     /** 读这位作者在指定周的周报(没有返回 null;对不上抛错,消息给用户看) */
     private readonly loader?: (author: string, week: string) => Promise<LoadedReport | null>,
+    private readonly drafts: ReportDraftStore | undefined = reportDraftStore(app),
   ) {
     super(app);
     styleModal(this, true);
@@ -90,6 +190,7 @@ export class ReportModal extends Modal {
 
   private async switchWeek(week: string): Promise<void> {
     if (this.busy || this.closed || this.draftAtRisk || week === this.week) return;
+    this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftStatus = '';
     this.week = week;
     this.offerSeq++;
     this.loaded = null;
@@ -153,7 +254,11 @@ export class ReportModal extends Modal {
       request(this.week);
       date.focus();
     });
-    discard.addEventListener('click', () => { if (!confirm.hidden) void this.switchWeek(requested); });
+    discard.addEventListener('click', () => {
+      if (confirm.hidden || this.busy) return;
+      try { this.retireDraft(); void this.switchWeek(requested); }
+      catch (e) { note.setText(`丢弃失败：${String(e)}`); }
+    });
     if (this.draftAtRisk) {
       for (const control of [previous, date, choose]) this.fixed.add(control);
       note.setText('请先复制当前草稿留底，并按保存提示处理。');
@@ -248,6 +353,7 @@ export class ReportModal extends Modal {
   private track<T extends Control>(c: T): T { this.controls.push(c); return c; }
 
   private draw(msg: string): void {
+    this.persistDraft();
     const { contentEl } = this;
     contentEl.empty();
     this.planEl = null;
@@ -264,13 +370,16 @@ export class ReportModal extends Modal {
       dialogCloseOnly(contentEl, () => this.close());
       return;
     }
+    this.draftArea = body.createDiv({ cls: 'local-draft-area' });
+    this.drawDraftArea();
     this.drawWeekPicker(body);
     const field = dialogField(body, this.loaded ? `作者 · 正在编辑这位作者${this.weekLabel()}已保存的周报` : '作者 · 一人一周一篇,别人的周报不会被覆盖');
     const who = this.track(field.createEl('input', { type: 'text', cls: 'author', placeholder: '你的名字' }));
     who.value = this.author;
     who.addEventListener('input', () => {
       if (this.busy || this.draftAtRisk) return;
-      this.author = who.value; this.clearPlan();
+      this.persistDraft();
+      this.author = who.value; this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftStatus = ''; this.clearPlan();
       this.offerSeq++; // 作者变了:还在路上的检查结果一律作废
       if (this.offer !== null || this.loadError !== '') { this.offer = null; this.loadError = ''; this.drawLoadArea(); }
     });
@@ -282,6 +391,7 @@ export class ReportModal extends Modal {
       if (this.draftAtRisk) this.fixed.add(sw);
       sw.addEventListener('click', () => {
         if (this.busy || this.draftAtRisk) return;
+        this.persistDraft(); this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftStatus = '';
         this.loaded = null; this.rows = [this.blankRow(this.defaultDay())]; this.affairs = ''; this.author = ''; this.offer = null; this.loadError = '';
         this.plan = null; this.rev++; this.draw('');
       });
@@ -401,12 +511,13 @@ export class ReportModal extends Modal {
       if (this.plan.changes?.length) lines.createDiv({ cls: 'plan-changes', text: `并更新跟进的阶段:${this.plan.changes.join(';')}(这些决策事件写入后不可删除,只能用新事件更正)` });
     }
     const foot = contentEl.createDiv({ cls: 'df-foot' });
-    foot.createEl('span', { cls: 'df-status df-hint', text: '保存前先预览:不点保存不会写任何文件' });
+    foot.createEl('span', { cls: 'df-status df-hint', text: this.drafts ? '本机草稿自动暂存；保存周报才写入正式记录' : '保存前先预览:不点保存不会写任何文件' });
     const prev = this.track(foot.createEl('button', { text: '预览', cls: 'df-btn preview' }));
     prev.addEventListener('click', () => { void this.doPreview(); });
     const save = this.track(foot.createEl('button', { text: this.saveLabel(), cls: 'df-btn df-primary save' }));
     save.addEventListener('click', () => { void this.doSave(); });
     this.saveBtn = save;
+    if (this.draftConflict) { this.fixed.add(prev); this.fixed.add(save); }
     this.applyBusy();
   }
 
@@ -480,9 +591,11 @@ export class ReportModal extends Modal {
     if (this.draftTa) this.draftTa.value = this.currentDraft(); // 留底的文字框跟着编辑同步(审计 r2 H4)
     this.rev++;
     this.plan = null;
+    this.persistDraft(); this.drawDraftArea();
     this.planEl?.remove();
     this.planEl = null;
     if (!this.busy) this.saveBtn?.setText(this.saveLabel());
+    if (this.draftAtRisk && !this.draftTa && this.draftArea) this.drawDraftCopy(this.draftArea);
   }
 
   private applyBusy(): void {
@@ -496,10 +609,10 @@ export class ReportModal extends Modal {
     return this.plan && n > 0 ? `确认并保存(将删除 ${n} 条)` : '保存周报';
   }
 
-  private setBusy(b: boolean, kind: 'preview' | 'save' = 'save'): void { this.busy = b; this.busyKind = b ? kind : null; this.applyBusy(); }
+  private setBusy(b: boolean, kind: 'preview' | 'save' = 'save'): void { this.busy = b; this.busyKind = b ? kind : null; this.applyBusy(); this.drawDraftArea(); }
 
   private async doPreview(note = ''): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || this.draftConflict) return;
     const rev = this.rev;
     this.setBusy(true, 'preview');
     try {
@@ -544,13 +657,16 @@ export class ReportModal extends Modal {
 
   /** 保存失败时弹窗保持打开、草稿保留,原因显示在弹窗里;成功才关闭。弹窗已被关掉时,失败改用提示告诉用户。 */
   private async doSave(): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || this.draftConflict) return;
     // 有将移除的记录:必须先看过当前的预览(列出将移除哪些)再保存
     if (this.removals().length > 0 && !this.plan) { await this.doPreview('下面列出了将移除的记录。确认无误后再点「确认并保存」。'); return; }
     this.setBusy(true, 'save');
     try {
       await this.onSave(this.rows.map(r => ({ ...r })), this.author, this.extra());
       this.setBusy(false);
+      this.draftFinished = true; // Formal write succeeded: never autosave these rows again.
+      try { this.retireDraft(); }
+      catch (e) { new Notice(`周报已保存，但本机草稿清理失败：${String(e)}。再次恢复时请先核对已存周报。`, 10000); }
       if (!this.closed) this.close();
     } catch (e) {
       this.setBusy(false);
@@ -565,7 +681,9 @@ export class ReportModal extends Modal {
   }
 
   override onClose(): void {
+    this.persistDraft();
     this.closed = true;
+    this.draftArea = null;
     this.planEl = null;
     this.loadArea = null;
     this.weekDate = null;
