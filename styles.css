@@ -204,3 +204,22 @@
 @media (max-width: 560px) {
   .df-modal .df-capture-meta { grid-template-columns: 1fr; gap: 0; }
 }
+
+/* 周报专用录入表：DOM 和视觉列顺序一致，窄窗口横向滚动保留列头。 */
+.df-modal .report-table { overflow-x: auto; }
+.df-modal .report-table-head,
+.df-modal .report-table .df-row {
+  display: grid; grid-template-columns: minmax(150px, 1.2fr) 82px minmax(200px, 2fr) 118px minmax(140px, 1fr) minmax(160px, 1fr) 116px;
+  min-width: 1060px; gap: 8px; align-items: start;
+}
+.df-modal .report-table-head { padding: 8px 0; color: var(--df-muted); font-size: 12px; font-weight: 600; }
+.df-modal .report-table .df-row { padding: 8px 0; border-top: 1px solid var(--df-border-subtle); }
+.df-modal .report-cell { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.df-modal .report-cell input, .df-modal .report-cell select { width: 100%; min-width: 0; }
+.df-modal .report-cell .df-row-stage { flex-direction: column; align-items: stretch; }
+.df-modal .report-cell .df-note { height: auto; min-height: 36px; white-space: normal; }
+.df-modal .report-cell:last-of-type { flex-direction: row; flex-wrap: wrap; }
+.df-modal .row-problems { grid-column: 1 / -1; font-size: 12px; }
+.df-modal .row-problems:empty { display: none; }
+.df-modal .recent-projects { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.df-modal .report-validation { max-width: 280px; white-space: normal; }

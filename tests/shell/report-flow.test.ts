@@ -43,14 +43,16 @@ describe('write-report command wiring', () => {
     const { modal, fill, save } = await open();
     fill('x'); save().fire('click'); await tick();
     expect(modal.opened).toBe(true);
-    expect(modal.contentEl.find('div', 'deal-flow-msg')!.text).toContain('作者');
+    expect(save().disabled).toBe(true);
+    expect(modal.contentEl.find('div', 'report-validation')!.text).toContain('作者');
   });
 
   it('keeps the modal open and the draft when validation fails, showing the reason inline', async () => {
     const { fake, modal, save, row } = await open();
     save().fire('click'); await tick();
     expect(modal.opened).toBe(true);
-    expect(modal.contentEl.find('div', 'deal-flow-msg')!.text).toContain('第 1 行');
+    expect(save().disabled).toBe(true);
+    expect(modal.contentEl.find('div', 'row-problems')!.text).toContain('第 1 行');
     expect([...fake.store.keys()].some(k => k.startsWith('事件/'))).toBe(false);
     expect(row()).toBeDefined();
   });

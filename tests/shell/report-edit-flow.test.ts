@@ -181,6 +181,9 @@ describe('round 1 audit (shell)', () => {
       () => new Promise(r => { resolvers.push(r); }));
     m.open();
     const el = (m as unknown as M).contentEl;
+    const initialAuthor = author(m); initialAuthor.value = '作者甲'; initialAuthor.fire('input');
+    const company = el.find('select', 'deal')!; company.value = deals[0]!.id; company.fire('change');
+    const content = el.find('input', 'text')!; content.value = '有效内容'; content.fire('input');
     el.find('button', 'save')!.fire('click'); await tick();
     expect(el.find('div', 'deal-flow-msg')!.text).toBe('周报没有保存:保存失败的原因。草稿还在这里,处理好后可以再点「保存周报」。'); // issue #11:失败说明带上状态与下一步
     const a = author(m);

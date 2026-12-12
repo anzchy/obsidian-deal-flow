@@ -12,6 +12,10 @@ import { BaselineModal } from '../../src/shell/BaselineModal';
 /** UI-06:四个弹窗共用「头 / 体 / 尾」结构与样式作用域类;每个弹窗恰有一个主按钮;取消可关闭;忙碌与失败的处理一致。 */
 const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }];
 const tick = () => new Promise(r => setTimeout(r, 0));
+const completeReport = (el: FakeEl) => {
+  const d = el.find('select', 'deal')!; d.value = 'd-1'; d.fire('change');
+  const t = el.find('input', 'text')!; t.value = '有效记录'; t.fire('input');
+};
 const has = (c: FakeEl, cls: string) => c.cls.split(/\s+/).includes(cls);
 const buttons = (el: FakeEl) => el.all().filter(c => c.tag === 'button');
 const primaries = (el: FakeEl) => buttons(el).filter(b => has(b, 'df-primary'));
@@ -86,7 +90,7 @@ describe('accessibility hooks', () => {
     const { contentEl } = m as unknown as Opened;
     const row = contentEl.find('div', 'deal-flow-row')!;
     const names = row.all().filter(c => ['select', 'input', 'button'].includes(c.tag)).map(c => c.attrs['aria-label']);
-    expect(names).toEqual(['按名字或别名筛选公司', '公司', '上移这一行', '下移这一行', '在下方插入一行', '删除这一行', '类型', '内容', '日期']);
+    expect(names).toEqual(['按名字或别名筛选公司', '公司', '类型', '内容', '日期', '上移这一行', '下移这一行', '在下方插入一行', '同项目再记一条', '删除这一行']);
   });
   it('announces errors as alerts and the preview as a polite status', async () => {
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',
@@ -201,6 +205,7 @@ describe('weekly report busy states', () => {
       async () => ({ add: [], keep: [], remove: [], files: [] }), () => new Promise<void>(r => { finish = r; }));
     m.open();
     const { contentEl } = m as unknown as Opened;
+    completeReport(contentEl);
     const save = contentEl.find('button', 'save')!;
     save.fire('click');
     expect(save.text).toBe('保存中…');
@@ -216,6 +221,7 @@ describe('weekly report busy states', () => {
     const { contentEl } = m as unknown as Opened;
     const who = contentEl.find('input', 'author')!;
     who.value = '作者乙'; who.fire('input'); // 用户改过的作者,失败后必须还在
+    completeReport(contentEl);
     contentEl.find('button', 'save')!.fire('click'); await tick();
     expect(contentEl.find('div', 'deal-flow-msg')!.text).toBe('周报没有保存:已有周报正在保存,请稍后再试。草稿还在这里,处理好后可以再点「保存周报」。'); // issue #11:失败说明带上状态与下一步
     expect(contentEl.find('button', 'save')!.text).toBe('保存周报');

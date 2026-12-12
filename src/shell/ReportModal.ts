@@ -1,11 +1,14 @@
 import { Modal, Notice, type App } from 'obsidian';
+import type { VaultFiles } from '../core/bases';
+import { captureCandidates } from '../core/capture';
+import { readVaultFiles } from './vault-port';
 import type { DraftScope, LocalDraft } from '../core/local-drafts';
 import { reportDraftStore, type ReportDraftStore } from './local-drafts';
 import { dealSuggestionLabels, suggestDeals, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
-import { EVENT_TYPES, PROJECT_ONLY, ReportError, draftText, resolveEngagement, saveFailureText, type EventType, type LoadedReport, type ReportSnapshot, type Row, type SavePlan } from '../core/reports';
+import { EVENT_TYPES, PROJECT_ONLY, ReportError, draftText, resolveEngagement, saveFailureText, validateRowsWithEntities, type EventType, type LoadedReport, type ReportSnapshot, type Row, type SavePlan } from '../core/reports';
 import { parseStageChoice, stageOptions } from '../core/stages';
-import { addDays, isValidDate, isoWeekKey, mondayOf } from '../core/weeks';
+import { addDays, authorKey, isValidDate, isoWeekKey, mondayOf } from '../core/weeks';
 import { CommitPendingError } from './journal';
 import { WritesPausedError } from './lock';
 import { ALERT_ATTR, STATUS_ATTR, dialogCloseOnly, dialogField, styleModal } from './dialog';
@@ -65,6 +68,75 @@ export class ReportModal extends Modal {
   private draftConflict = false;
   private draftStatus = '';
   private draftArea: HTMLElement | null = null;
+  private rowNotes = new Map<Row, HTMLElement>();
+  private validationNote: HTMLElement | null = null;
+  private recentArea: HTMLElement | null = null;
+  private recentFiles: VaultFiles = new Map();
+  private rowInputs = new WeakMap<Row, HTMLInputElement>();
+  private composing = false;
+
+  private rowProblems(): string[][] {
+    const originals = this.loaded ? new Map(this.loaded.rows.filter(r => r.eventId).map(r => [r.eventId!, r])) : undefined;
+    return validateRowsWithEntities(this.deals, this.engagements, this.rows, this.week, originals);
+  }
+  private refreshValidation(): void {
+    const problems = this.rowProblems();
+    this.rows.forEach((r, i) => {
+      const note = this.rowNotes.get(r); if (!note) return;
+      note.setText(problems[i]!.length ? `第 ${i + 1} 行：${problems[i]!.join('、')}。` : '');
+      if (problems[i]!.length) note.addClass('df-error'); else note.removeClass('df-error');
+    });
+    const count = problems.filter(p => p.length > 0).length;
+    let authorProblem = '';
+    try { authorKey(this.author); } catch (e) { authorProblem = e instanceof Error ? e.message : String(e); }
+    this.validationNote?.setText(count ? `${count} 行未补全，请按行内提示补充。${authorProblem}` : authorProblem || '各行已补全；保存前可预览改动。');
+    if (this.saveBtn) this.saveBtn.disabled = this.busy || this.draftConflict || count > 0 || authorProblem !== '';
+  }
+  /** Editing the signature of a new report moves its slot, rather than leaving
+   * recoverable drafts for every intermediate keystroke. Explicit switch-author
+   * retains the old author's draft and starts with no ids or snapshot. */
+  private changeSignature(author: string): void {
+    if (author === this.author) return;
+    const previous = this.drafts ? this.draftScope() : null;
+    const previousIds = this.draftWritten ? [this.draftId, ...this.restoredIds] : [];
+    this.author = author; this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftStatus = '';
+    this.clearPlan();
+    if (previous && this.draftWritten) {
+      try { for (const id of previousIds) this.drafts!.store.retire(previous, id); }
+      catch (e) { this.draftStatus = `署名已更改，旧本机副本清理失败：${String(e)}`; this.drawDraftArea(); }
+    }
+  }
+  private appendRow(source?: Row, sameCompany = false): void {
+    if (this.busy || this.closed) return;
+    const day = source && isValidDate(source.day) && mondayOf(source.day) === this.week ? source.day : this.defaultDay();
+    const next = this.blankRow(day);
+    if (sameCompany && source && this.deals.some(d => d.id === source.dealId)) next.dealId = source.dealId;
+    const found = source ? this.rows.indexOf(source) : -1;
+    const index = found >= 0 ? found + 1 : this.rows.length;
+    if (sameCompany && found < 0 && !this.loaded && !this.hasDraftChanges()) this.rows = [next];
+    else this.rows.splice(index, 0, next);
+    this.plan = null; this.rev++; this.draw(''); this.rowInputs.get(next)?.focus();
+  }
+  private enterNext(input: HTMLInputElement, row: Row): void {
+    input.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing || this.composing || e.keyCode === 229 || this.busy) return;
+      e.preventDefault(); this.appendRow(row, true);
+    });
+  }
+  private drawRecent(): void {
+    const area = this.recentArea; if (!area) return;
+    area.empty(); area.createEl('span', { cls: 'df-hint', text: '最近项目 · 点一下带入空白记录' });
+    const labels = dealSuggestionLabels(this.deals, this.engagements);
+    for (const deal of captureCandidates(this.deals, this.recentFiles, '').slice(0, 8)) {
+      const button = area.createEl('button', { cls: 'df-btn recent-project', text: labels[deal.id] ?? deal.name });
+      button.disabled = this.busy;
+      button.addEventListener('click', () => {
+        if (this.busy) return;
+        this.appendRow({ ...this.blankRow(this.defaultDay()), dealId: deal.id }, true);
+      });
+    }
+  }
+
 
   private newDraftId(): string { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
   private draftScope(): DraftScope { return { vault: this.drafts!.vault, entry: 'report', author: this.author, week: this.week }; }
@@ -131,6 +203,7 @@ export class ReportModal extends Modal {
     if (!this.draftArea || !this.drafts) return;
     const area = this.draftArea; area.empty();
     area.createDiv({ cls: 'df-note draft-status', text: this.draftStatus || '草稿只暂存本机，不计入正式记录。', attr: STATUS_ATTR });
+    area.createDiv({ cls: 'df-hint', text: '恢复会替换当前表格；当前编辑会先另存为本机草稿。' });
     try {
       for (const draft of this.drafts.store.list(this.draftScope()).filter(d => d.id !== this.draftId && !this.restoredIds.includes(d.id))) {
         const restore = area.createEl('button', { text: `恢复本机草稿（${new Date(draft.updated).toLocaleString()}）`, cls: 'df-btn restore-draft' });
@@ -267,6 +340,11 @@ export class ReportModal extends Modal {
 
   override onOpen(): void {
     this.closed = false; this.rev++; this.draw('');
+    this.contentEl.addEventListener('compositionstart', () => { this.composing = true; });
+    this.contentEl.addEventListener('compositionend', () => { this.composing = false; });
+    if (typeof this.app.vault?.getFiles === 'function') void readVaultFiles(this.app, true).then(files => {
+      if (!this.closed) { this.recentFiles = files; this.drawRecent(); }
+    }).catch(() => { if (this.recentArea) this.recentArea.createEl('span', { text: '最近记录暂时读不到，仍可选公司。', cls: 'df-hint' }); });
     if (this.loader && this.author.trim() !== '' && this.deals.length > 0) void this.load(this.author, true);
   }
 
@@ -360,6 +438,7 @@ export class ReportModal extends Modal {
     this.controls = [];
     this.fixed = new Set();
     this.saveBtn = null;
+    this.rowNotes.clear(); this.validationNote = null;
     // 结构:头 / 体 / 尾(尾固定在底部,提示条紧贴它上方,所以保存被拒时一定看得见)。样式见 styles.css 与 DESIGN.md §10。
     const head = contentEl.createDiv({ cls: 'df-head' });
     head.createEl('h3', { cls: 'df-title', text: '写周报' });
@@ -378,8 +457,7 @@ export class ReportModal extends Modal {
     who.value = this.author;
     who.addEventListener('input', () => {
       if (this.busy || this.draftAtRisk) return;
-      this.persistDraft();
-      this.author = who.value; this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftStatus = ''; this.clearPlan();
+      this.changeSignature(who.value);
       this.offerSeq++; // 作者变了:还在路上的检查结果一律作废
       if (this.offer !== null || this.loadError !== '') { this.offer = null; this.loadError = ''; this.drawLoadArea(); }
     });
@@ -398,20 +476,25 @@ export class ReportModal extends Modal {
     }
     this.loadArea = field.parentElement!.createDiv({ cls: 'load-area' });
     this.drawLoadArea();
+    this.recentArea = body.createDiv({ cls: 'recent-projects' }); this.drawRecent();
+    const paste = body.createEl('textarea', { cls: 'report-paste', placeholder: '粘贴一段话整理成记录 · 即将推出', attr: { disabled: true, 'aria-label': '粘贴整理（即将推出）', rows: 2 } });
+    paste.disabled = true;
     const labels = dealSuggestionLabels(this.deals, this.engagements);
-    const table = body.createDiv({ cls: 'df-rows deal-flow-rows' });
+    const grid = body.createDiv({ cls: 'report-table', attr: { role: 'table', 'aria-label': '周报记录表格' } });
+    const header = grid.createDiv({ cls: 'report-table-head', attr: { role: 'row' } });
+    for (const text of ['公司', '类型', '内容', '日期', '归属', '阶段变化', '操作']) header.createDiv({ text, attr: { role: 'columnheader' } });
+    const table = grid.createDiv({ cls: 'df-rows deal-flow-rows', attr: { role: 'rowgroup' } });
     this.rows.forEach((r, i) => {
-      const line = table.createDiv({ cls: 'df-row deal-flow-row' });
+      const line = table.createDiv({ cls: 'df-row deal-flow-row', attr: { role: 'row', 'aria-label': `第 ${i + 1} 行` } });
+      const cells = Array.from({ length: 7 }, () => line.createDiv({ cls: 'report-cell', attr: { role: 'cell' } }));
+      const company = cells[0]!, typeCell = cells[1]!, content = cells[2]!, date = cells[3]!, attribution = cells[4]!, stage = cells[5]!, actions = cells[6]!;
       const lockedRow = r.locked !== undefined;
-      const top = line.createDiv({ cls: 'df-row-top' });
-      const bot = line.createDiv({ cls: 'df-row-bot' });
-      const find = this.track(top.createEl('input', { type: 'text', cls: 'deal-filter', placeholder: '输入名字或别名…', attr: { 'aria-label': '按名字或别名筛选公司' } }));
+      const find = this.track(company.createEl('input', { type: 'text', cls: 'deal-filter', placeholder: '名字或别名…', attr: { 'aria-label': '按名字或别名筛选公司' } }));
       find.value = this.filters.get(r) ?? '';
-      const deal = this.track(top.createEl('select', { cls: 'deal', attr: { 'aria-label': '公司' } }));
-      /** 按筛选框重建下拉:列出匹配的项目(别名命中的注明是哪个别名);已选中的项目始终保留,免得筛选把它挤掉 */
+      const deal = this.track(company.createEl('select', { cls: 'deal', attr: { 'aria-label': '公司' } }));
+      const hint = company.createDiv({ cls: 'df-note filter-note', attr: STATUS_ATTR });
       const fill = (): void => {
-        deal.empty();
-        deal.createEl('option', { text: (this.filters.get(r) ?? '').trim() !== '' ? '选择公司(按输入筛选)…' : '选择公司…', value: '' });
+        deal.empty(); deal.createEl('option', { text: (this.filters.get(r) ?? '').trim() !== '' ? '选择公司(按输入筛选)…' : '选择公司…', value: '' });
         const hits = suggestDeals(this.deals, this.filters.get(r) ?? '');
         const shown = new Set<string>();
         for (const h of hits) {
@@ -422,65 +505,58 @@ export class ReportModal extends Modal {
         const picked = this.deals.find(d => d.id === r.dealId);
         if (picked && !shown.has(picked.id)) deal.createEl('option', { text: labels[picked.id] ?? picked.name, value: picked.id });
         deal.value = r.dealId;
-        if (hits.length === 0 && (this.filters.get(r) ?? '') !== '') hint.setText('没有项目叫这个名字或别名;可先用「新建项目」建一个。'); else hint.setText('');
+        hint.setText(hits.length === 0 && (this.filters.get(r) ?? '') !== '' ? '没有项目叫这个名字或别名;可先用「新建项目」建一个。' : '');
       };
-      const hint = line.createDiv({ cls: 'df-note filter-note', attr: STATUS_ATTR });
       const choose = (id: string): void => {
         if (this.busy) return;
-        this.filters.delete(r);
-        r.dealId = id; delete r.engagementId; this.clearStage(r); // 换项目就清掉旧选择,不会带到别家公司的跟进上
+        this.filters.delete(r); r.dealId = id; delete r.engagementId; this.clearStage(r);
         this.plan = null; this.rev++; this.draw('');
       };
       find.addEventListener('input', () => { if (this.busy) return; this.filters.set(r, find.value); fill(); });
-      // 回车 = 人明确选了当前第一个匹配项(没有匹配或输入为空时什么都不做;系统从不替人挑)
       find.addEventListener('keydown', (e: KeyboardEvent) => {
-        if (e.key !== 'Enter' || e.isComposing) return;
+        if (e.key !== 'Enter' || e.isComposing || this.composing || e.keyCode === 229 || this.busy) return;
         const first = suggestDeals(this.deals, this.filters.get(r) ?? '')[0];
-        if ((this.filters.get(r) ?? '').trim() !== '' && first) choose(first.deal.id);
+        if ((this.filters.get(r) ?? '').trim() !== '' && first) { e.preventDefault?.(); choose(first.deal.id); this.rowInputs.get(r)?.focus(); }
       });
-      fill();
-      deal.addEventListener('change', () => choose(deal.value));
-      const engSel = this.drawEngagementPicker(top, r);
+      fill(); deal.addEventListener('change', () => choose(deal.value));
+      const type = this.track(typeCell.createEl('select', { cls: 'type', attr: { 'aria-label': '类型' } }));
+      for (const t of EVENT_TYPES) type.createEl('option', { text: t, value: t });
+      type.value = r.type;
+      type.addEventListener('change', () => {
+        if (this.busy) return;
+        const hadStageUi = r.type === '决策'; r.type = type.value as EventType;
+        if (r.type !== '决策') this.clearStage(r);
+        if (hadStageUi || r.type === '决策') { this.plan = null; this.rev++; this.draw(''); } else this.clearPlan();
+      });
+      const text = this.track(content.createEl('input', { type: 'text', cls: 'text', placeholder: '这条要记什么?', attr: { 'aria-label': '内容' } }));
+      text.value = r.text; this.rowInputs.set(r, text); this.enterNext(text, r);
+      text.addEventListener('input', () => { if (this.busy) return; r.text = text.value; this.clearPlan(); });
+      const day = this.track(date.createEl('select', { cls: 'day', attr: { 'aria-label': '日期' } }));
+      for (let k = 0; k < 7; k++) { const d = addDays(this.week, k); day.createEl('option', { text: d, value: d }); }
+      day.value = r.day; day.addEventListener('change', () => { if (this.busy) return; r.day = day.value; this.clearPlan(); });
+      const engSel = this.drawEngagementPicker(attribution, r);
+      if (lockedRow) {
+        for (const c of [find, deal, type, text, day]) this.fixed.add(c);
+        if (engSel) this.fixed.add(engSel);
+        stage.createDiv({ cls: 'df-note lock-note', text: `🔒 已记录${r.locked},不可删除或修改,只能用新事件更正` });
+      } else this.drawStagePicker(stage, r);
       const move = (to: number): void => {
         if (this.busy || to < 0 || to >= this.rows.length) return;
         const [x] = this.rows.splice(i, 1); this.rows.splice(to, 0, x!);
         this.plan = null; this.rev++; this.draw('');
       };
-      const up = this.track(top.createEl('button', { text: '↑', cls: 'df-iconbtn up', attr: { 'aria-label': '上移这一行', title: '上移' } }));
-      up.addEventListener('click', () => move(i - 1));
-      const down = this.track(top.createEl('button', { text: '↓', cls: 'df-iconbtn down', attr: { 'aria-label': '下移这一行', title: '下移' } }));
-      down.addEventListener('click', () => move(i + 1));
-      const ins = this.track(top.createEl('button', { text: '＋', cls: 'df-iconbtn ins', attr: { 'aria-label': '在下方插入一行', title: '在下方插入一行' } }));
-      ins.addEventListener('click', () => { if (this.busy) return; this.rows.splice(i + 1, 0, this.blankRow(r.day)); this.plan = null; this.rev++; this.draw(''); });
+      const up = this.track(actions.createEl('button', { text: '↑', cls: 'df-iconbtn up', attr: { 'aria-label': '上移这一行' } })); up.addEventListener('click', () => move(i - 1));
+      const down = this.track(actions.createEl('button', { text: '↓', cls: 'df-iconbtn down', attr: { 'aria-label': '下移这一行' } })); down.addEventListener('click', () => move(i + 1));
+      const ins = this.track(actions.createEl('button', { text: '＋', cls: 'df-iconbtn ins', attr: { 'aria-label': '在下方插入一行' } })); ins.addEventListener('click', () => this.appendRow(r));
+      const again = this.track(actions.createEl('button', { text: '同项目再记', cls: 'df-btn same-project', attr: { 'aria-label': '同项目再记一条' } })); again.addEventListener('click', () => this.appendRow(r, true));
       if (!lockedRow) {
-        const del = this.track(top.createEl('button', { text: '✕', cls: 'df-iconbtn del', attr: { 'aria-label': '删除这一行', title: '删除这一行' } }));
+        const del = this.track(actions.createEl('button', { text: '✕', cls: 'df-iconbtn del', attr: { 'aria-label': '删除这一行' } }));
         del.addEventListener('click', () => { if (this.busy) return; this.rows.splice(i, 1); this.plan = null; this.rev++; this.draw(''); });
       }
-      const type = this.track(bot.createEl('select', { cls: 'type', attr: { 'aria-label': '类型' } }));
-      for (const t of EVENT_TYPES) type.createEl('option', { text: t, value: t });
-      type.value = r.type;
-      type.addEventListener('change', () => {
-        if (this.busy) return;
-        const hadStageUi = r.type === '决策';
-        r.type = type.value as EventType;
-        if (r.type !== '决策') this.clearStage(r); // 只有决策可以附阶段变化
-        if (hadStageUi || r.type === '决策') { this.plan = null; this.rev++; this.draw(''); } else this.clearPlan();
-      });
-      const text = this.track(bot.createEl('input', { type: 'text', cls: 'text', placeholder: '这条要记什么?(一句话)', attr: { 'aria-label': '内容' } }));
-      text.value = r.text;
-      text.addEventListener('input', () => { if (this.busy) return; r.text = text.value; this.clearPlan(); });
-      const day = this.track(bot.createEl('select', { cls: 'day', attr: { 'aria-label': '日期' } }));
-      for (let k = 0; k < 7; k++) { const d = addDays(this.week, k); day.createEl('option', { text: d, value: d }); }
-      day.value = r.day;
-      day.addEventListener('change', () => { if (this.busy) return; r.day = day.value; this.clearPlan(); });
-      if (lockedRow) {
-        for (const c of [find, deal, type, text, day]) this.fixed.add(c);
-        if (engSel) this.fixed.add(engSel);
-        line.createDiv({ cls: 'df-note lock-note', text: `🔒 已记录${r.locked},不可删除或修改,只能用新事件更正` });
-      } else this.drawStagePicker(line, r);
+      const note = content.createDiv({ cls: 'row-problems', attr: STATUS_ATTR }); this.rowNotes.set(r, note);
     });
     const add = this.track(body.createEl('button', { text: '＋ 添加一行', cls: 'df-add add' }));
-    add.addEventListener('click', () => { if (this.busy) return; this.rows.push(this.blankRow(this.rows.at(-1)?.day ?? this.week)); this.plan = null; this.rev++; this.draw(''); });
+    add.addEventListener('click', () => this.appendRow());
     const af = dialogField(body, '公司事务 · 不属于任何项目的议题,一行一条;不产生项目事件');
     const affairs = this.track(af.createEl('textarea', { cls: 'affairs', attr: { rows: 3, placeholder: '例如:行政:续签办公室租约' } }));
     affairs.value = this.affairs;
@@ -512,6 +588,7 @@ export class ReportModal extends Modal {
     }
     const foot = contentEl.createDiv({ cls: 'df-foot' });
     foot.createEl('span', { cls: 'df-status df-hint', text: this.drafts ? '本机草稿自动暂存；保存周报才写入正式记录' : '保存前先预览:不点保存不会写任何文件' });
+    this.validationNote = foot.createDiv({ cls: 'df-hint report-validation', attr: STATUS_ATTR });
     const prev = this.track(foot.createEl('button', { text: '预览', cls: 'df-btn preview' }));
     prev.addEventListener('click', () => { void this.doPreview(); });
     const save = this.track(foot.createEl('button', { text: this.saveLabel(), cls: 'df-btn df-primary save' }));
@@ -575,6 +652,7 @@ export class ReportModal extends Modal {
     if (chosen?.needsReason) {
       const reason = this.track(bar.createEl('input', { type: 'text', cls: 'stage-reason', placeholder: chosen.reasonRequired ? '必填:回退原因 / 放弃原因' : '选填:原因', attr: { 'aria-label': '原因' } }));
       reason.value = r.stage?.reason ?? '';
+      this.enterNext(reason, r);
       reason.addEventListener('input', () => { if (this.busy) return; r.stage = parseStageChoice(sel.value, reason.value) ?? undefined; this.clearPlan(); });
     }
     sel.addEventListener('change', () => {
@@ -595,12 +673,14 @@ export class ReportModal extends Modal {
     this.planEl?.remove();
     this.planEl = null;
     if (!this.busy) this.saveBtn?.setText(this.saveLabel());
+    this.refreshValidation();
     if (this.draftAtRisk && !this.draftTa && this.draftArea) this.drawDraftCopy(this.draftArea);
   }
 
   private applyBusy(): void {
     for (const c of this.controls) c.disabled = this.busy || this.fixed.has(c);
     this.saveBtn?.setText(this.busy && this.busyKind === 'save' ? '保存中…' : this.saveLabel());
+    this.refreshValidation();
   }
 
   /** 已看过当前预览、且有将移除的记录时,按钮本身写明这次会删除几条(不只靠上方的红字)。 */
@@ -609,7 +689,7 @@ export class ReportModal extends Modal {
     return this.plan && n > 0 ? `确认并保存(将删除 ${n} 条)` : '保存周报';
   }
 
-  private setBusy(b: boolean, kind: 'preview' | 'save' = 'save'): void { this.busy = b; this.busyKind = b ? kind : null; this.applyBusy(); this.drawDraftArea(); }
+  private setBusy(b: boolean, kind: 'preview' | 'save' = 'save'): void { this.busy = b; this.busyKind = b ? kind : null; this.applyBusy(); this.drawDraftArea(); this.drawRecent(); }
 
   private async doPreview(note = ''): Promise<void> {
     if (this.busy || this.draftConflict) return;
@@ -657,7 +737,8 @@ export class ReportModal extends Modal {
 
   /** 保存失败时弹窗保持打开、草稿保留,原因显示在弹窗里;成功才关闭。弹窗已被关掉时,失败改用提示告诉用户。 */
   private async doSave(): Promise<void> {
-    if (this.busy || this.draftConflict) return;
+    if (this.busy || this.draftConflict || this.rowProblems().some(p => p.length > 0)) return;
+    try { authorKey(this.author); } catch { return; }
     // 有将移除的记录:必须先看过当前的预览(列出将移除哪些)再保存
     if (this.removals().length > 0 && !this.plan) { await this.doPreview('下面列出了将移除的记录。确认无误后再点「确认并保存」。'); return; }
     this.setBusy(true, 'save');
@@ -683,7 +764,7 @@ export class ReportModal extends Modal {
   override onClose(): void {
     this.persistDraft();
     this.closed = true;
-    this.draftArea = null;
+    this.draftArea = null; this.recentArea = null; this.validationNote = null; this.rowNotes.clear();
     this.planEl = null;
     this.loadArea = null;
     this.weekDate = null;

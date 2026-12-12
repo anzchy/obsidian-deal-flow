@@ -138,6 +138,8 @@ describe('ReportModal: a decision can carry a stage change (WEEK-05)', () => {
     const d = el.find('select', 'deal')!; d.value = 'd-1'; d.fire('change');
     const t = el.find('select', 'type')!; t.value = '决策'; t.fire('change');
     const s = el.find('select', 'stage-choice')!; s.value = 'out:放弃'; s.fire('change');
+    const reason = el.find('input', 'stage-reason')!; reason.value = '方向变化'; reason.fire('input');
+    const text = el.find('input', 'text')!; text.value = '记录放弃'; text.fire('input');
     el.find('button', 'save')!.fire('click');
     expect(el.find('select', 'stage-choice')!.disabled).toBe(true);
     expect(el.find('input', 'stage-reason')!.disabled).toBe(true);

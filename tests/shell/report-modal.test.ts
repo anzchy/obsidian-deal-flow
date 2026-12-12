@@ -5,6 +5,10 @@ import type { Row, SavePlan } from '../../src/core/reports';
 
 const deals = [{ id: 'd-1', name: '示例项目甲', aliases: [], path: '项目/甲.md' }];
 const tick = () => new Promise(r => setTimeout(r, 0));
+const complete = (el: FakeEl) => {
+  const deal = el.find('select', 'deal')!; deal.value = 'd-1'; deal.fire('change');
+  const text = el.find('input', 'text')!; text.value = '有效内容'; text.fire('input');
+};
 const open = (saved: Row[][], preview?: (r: Row[], a: string) => Promise<SavePlan>, authors: string[] = []) => {
   const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲',
     preview ?? (async () => ({ add: [], keep: [], remove: [], files: [] })), async (r, a) => { saved.push(r); authors.push(a); });
@@ -30,6 +34,7 @@ describe('ReportModal', () => {
   it('shows the error and keeps the rows when saving fails', async () => {
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲', async () => ({ add: [], keep: [], remove: [], files: [] }), async () => { throw new Error('第 1 行请选公司。'); });
     m.open(); const el = (m as unknown as { contentEl: FakeEl }).contentEl;
+    complete(el);
     el.find('button', 'save')!.fire('click'); await tick();
     expect((m as unknown as { contentEl: FakeEl }).contentEl.find('div', 'deal-flow-msg')!.text).toBe('周报没有保存:第 1 行请选公司。草稿还在这里,处理好后可以再点「保存周报」。'); // issue #11:失败说明带上状态与下一步
     expect((m as unknown as { opened: boolean }).opened).toBe(true);
@@ -112,6 +117,7 @@ describe('buttons are disabled while a save or preview is running (audit low)', 
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲', async () => ({ add: [], keep: [], remove: [], files: [] }), () => pending);
     m.open();
     const el = () => (m as unknown as { contentEl: FakeEl }).contentEl;
+    complete(el());
     el().find('button', 'save')!.fire('click');
     expect(el().find('button', 'save')!.disabled).toBe(true);
     expect(el().find('button', 'preview')!.disabled).toBe(true);
@@ -127,6 +133,7 @@ describe('modal state under async races (audit high, round 2)', () => {
     const m = new ReportModal({} as never, deals, '2026-11-30', '2026-12-03', '作者甲', preview, save);
     m.open();
     const el = () => (m as unknown as { contentEl: FakeEl }).contentEl;
+    complete(el());
     return { m, el, row: () => el().find('div', 'deal-flow-rows')!.children[0]! };
   };
   const deferred = <T,>() => { let res!: (v: T) => void; let rej!: (e: Error) => void; const p = new Promise<T>((a, b) => { res = a; rej = b; }); return { p, res, rej }; };
@@ -208,6 +215,7 @@ describe('modal state under async races (audit high, round 2)', () => {
     row().find('input', 'text')!.value = '重要结论'; row().find('input', 'text')!.fire('input');
     el().find('button', 'add')!.fire('click');
     const row2 = () => el().find('div', 'deal-flow-rows')!.children[1]!;
+    row2().find('select', 'deal')!.value = 'd-1'; row2().find('select', 'deal')!.fire('change');
     row2().find('input', 'text')!.value = '第二行内容'; row2().find('input', 'text')!.fire('input');
 
     el().find('button', 'preview')!.fire('click'); await tick();

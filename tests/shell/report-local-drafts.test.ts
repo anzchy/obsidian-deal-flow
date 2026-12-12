@@ -31,9 +31,9 @@ it('recovers only on explicit choice after close, keeps multiline unassigned tex
   await click(m, 'restore-draft'); expect(el(m).find('input', 'text')!.value).toBe('第一行\n第二行');
 });
 it('does not clear durable drafts on failed formal save; successful save retires the exact slot and reopening has no offer', async () => {
-  const s = setup(); const m = await s.open(); text(m, '保留'); s.fail(); await click(m, 'save'); m.close();
+  const s = setup(); const m = await s.open(); text(m, '保留'); const pick = el(m).find('select', 'deal')!; pick.value = 'd-1'; pick.fire('change'); s.fail(); await click(m, 'save'); m.close();
   expect(s.store.list(s.scope)).toHaveLength(1);
-  const success = setup(); const n = await success.open(); text(n, '完成'); await click(n, 'save');
+  const success = setup(); const n = await success.open(); text(n, '完成'); const selected = el(n).find('select', 'deal')!; selected.value = 'd-1'; selected.fire('change'); await click(n, 'save');
   expect(success.saved).toHaveLength(1); expect(success.store.list(success.scope)).toEqual([]);
   const reopened = await success.open(); expect(el(reopened).find('button', 'restore-draft')).toBeUndefined();
 });
@@ -89,8 +89,17 @@ it('a local storage failure exposes a copy channel while preserving the last dur
   expect(s.store.list(s.scope)[0]!.content.rows[0]!.text).toBe('最新未落盘');
 });
 it('saving a draft restored across multiple reopenings also retires its original ancestors', async () => {
-  const s = setup(); let m = await s.open(); text(m, '跨次恢复'); m.close();
+  const s = setup(); let m = await s.open(); text(m, '跨次恢复'); const company = el(m).find('select', 'deal')!; company.value = 'd-1'; company.fire('change'); m.close();
   for (let n = 0; n < 2; n++) { m = await s.open(); await click(m, 'restore-draft'); m.close(); }
   m = await s.open(); await click(m, 'restore-draft'); await click(m, 'save');
   expect(s.store.list(s.scope)).toEqual([]);
+});
+
+it('editing a new report signature moves its durable slot without leaving intermediate author drafts', async () => {
+  const s = setup(); const m = await s.open(); text(m, '同一草稿改署名');
+  const author = el(m).find('input', 'author')!;
+  for (const name of ['作', '作者', '作者乙']) { author.value = name; author.fire('input'); }
+  m.close();
+  for (const name of ['作者甲', '作', '作者']) expect(s.store.list({ ...s.scope, author: name })).toEqual([]);
+  expect(s.store.list({ ...s.scope, author: '作者乙' })[0]!.content.rows[0]!.text).toBe('同一草稿改署名');
 });
