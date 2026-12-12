@@ -38,6 +38,23 @@ export class CaptureModal extends Modal {
   private newId(): string { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
   private draftScope(): DraftScope { return { vault: this.drafts!.vault, entry: 'quick', author: this.author.trim(), week: this.scopeWeek }; }
   private hasContent(): boolean { return this.rawText !== '' || this.rows.some(r => r.text !== ''); }
+  private readCurrent(): Promise<LoadedReport | null> {
+    return this.author.trim() ? loadSavedReport(this.app, this.author, this.scopeWeek) : Promise.resolve(null);
+  }
+  private scopeProblem(): string {
+    const index = this.rows.findIndex(r => isValidDate(r.day) && mondayOf(r.day) !== this.scopeWeek);
+    return index < 0 ? '' : `第${index + 1}条草稿的日期不在当前周；原文与快照保留，请复制后按周重新录入。`;
+  }
+  private sourceLines(): Array<{ text: string; id: string }> {
+    const counts = new Map<string, number>();
+    return this.rawText.split(/\r?\n/).map(t => t.trim()).filter(Boolean).map(text => {
+      const occurrence = counts.get(text) ?? 0; counts.set(text, occurrence + 1);
+      return { text, id: JSON.stringify([text, occurrence]) };
+    });
+  }
+  private retireDrafts(ids: readonly string[], scope = this.draftScope()): void {
+    for (const id of new Set(ids)) this.drafts!.store.retire(scope, id);
+  }
   private persist(): boolean {
     if (!this.drafts || (!this.hasContent() && !this.draftWritten)) return true;
     try {
@@ -47,10 +64,12 @@ export class CaptureModal extends Modal {
   }
   private changed(): void { this.persist(); this.drawDrafts(); }
   private beginLoad(): void {
-    const seq = ++this.loadSeq, author = this.author, week = this.scopeWeek;
+    const seq = ++this.loadSeq;
+    const problem = this.scopeProblem();
+    if (problem) { this.conflict = true; this.draftMessage = problem; this.ready = Promise.resolve(); this.drawDrafts(); this.applyDisabled(); return; }
     this.ready = (async () => {
       try {
-        const current = author.trim() ? await loadSavedReport(this.app, author, week) : null;
+        const current = await this.readCurrent();
         if (seq !== this.loadSeq || this.closed) return;
         this.loaded = current; this.conflict = false;
       } catch (e) { if (seq === this.loadSeq) { this.conflict = true; this.draftMessage = `目标周报无法读取,输入与原快照保留:${String(e)}`; } }
@@ -62,22 +81,26 @@ export class CaptureModal extends Modal {
     if (this.hasContent() && !this.persist()) { this.drawDrafts(); return; }
     this.busy = true; this.applyDisabled(); ++this.loadSeq;
     let current: LoadedReport | null = null, error = '';
-    try { current = await loadSavedReport(this.app, this.author, this.scopeWeek); } catch (e) { error = String(e); }
+    try { current = await this.readCurrent(); } catch (e) { error = String(e); }
     if (this.closed) { this.busy = false; return; }
     const content = draft.content;
     this.rows = JSON.parse(JSON.stringify(content.rows)) as QuickRow[];
     if (!this.rows.length) this.rows = [{ dealId: '', day: this.scopeWeek, type: '进展', text: '' }];
     this.index = 0; this.rawText = content.rawText ?? ''; this.confirmed = [...(content.confirmedLineIds ?? [])]; this.loaded = content.loaded;
     this.restoredIds = [...new Set([draft.id, ...(content.sourceIds ?? [])])]; this.draftId = this.newId(); this.draftWritten = false;
-    this.conflict = error !== '' || JSON.stringify(current?.snapshot ?? null) !== JSON.stringify(this.loaded?.snapshot ?? null);
-    this.persist(); this.draftMessage = this.conflict ? `目标周报已变化或无法读取；原快照与文字保留,请复制后核对。${error}` : '已恢复草稿,请选择每行归属后确认。';
+    const problem = this.scopeProblem();
+    this.conflict = problem !== '' || error !== '' || JSON.stringify(current?.snapshot ?? null) !== JSON.stringify(this.loaded?.snapshot ?? null);
+    this.persist(); this.draftMessage = this.conflict ? problem || `目标周报已变化或无法读取；原快照与文字保留,请复制后核对。${error}` : '已恢复草稿,请选择每行归属后确认。';
     this.busy = false; this.draw();
   }
   private changeContext(author: string, day: string, force = false): void {
     if (!isValidDate(day)) { this.row.day = day; this.changed(); return; }
+    author = author.trim();
     const week = mondayOf(day);
     if (author === this.author && week === this.scopeWeek) { this.row.day = day; this.changed(); return; }
-    if (!force && this.author.trim() !== '' && this.hasContent() && (this.rows.length > 1 || this.confirmed.length > 0)) { this.requested = { author, day }; this.drawDrafts(); this.applyDisabled(); return; }
+    const changingAuthor = author !== this.author.trim();
+    const protectedWeek = week !== this.scopeWeek && (this.rows.length > 1 || this.rawText.trim() !== '' || this.confirmed.length > 0);
+    if (!force && this.hasContent() && ((changingAuthor && this.author.trim() !== '') || protectedWeek)) { this.requested = { author, day }; this.drawDrafts(); this.applyDisabled(); return; }
     if (force && this.hasContent() && (!this.drafts || !this.persist())) { this.draftMessage = '旧范围草稿未能安全暂存,当前输入保留；请先复制留底。'; this.drawDrafts(); return; }
     const oldScope = this.drafts ? this.draftScope() : null, oldIds = [this.draftId, ...this.restoredIds];
     this.persist();
@@ -85,16 +108,15 @@ export class CaptureModal extends Modal {
     this.author = author; this.scopeWeek = week; this.draftId = this.newId(); this.draftWritten = false; this.restoredIds = []; this.loaded = null; this.conflict = false; this.requested = null;
     if (carry) this.row.day = day; else { this.rows = [{ dealId: '', type: '进展', text: '', day }]; this.index = 0; this.rawText = ''; this.confirmed = []; }
     if (carry && this.persist() && oldScope && this.drafts) {
-      try { for (const id of oldIds) this.drafts.store.retire(oldScope, id); } catch (e) { this.draftMessage = `旧范围草稿清理失败,请核对:${String(e)}`; }
+      try { this.retireDrafts(oldIds, oldScope); } catch (e) { this.draftMessage = `旧范围草稿清理失败,请核对:${String(e)}`; }
     }
     this.beginLoad(); this.draw();
   }
   private splitRaw(): void {
     if (this.busy || this.inlineBusy || this.conflict) return;
-    const counts = new Map<string, number>(); const existing = new Set([...this.confirmed, ...this.rows.flatMap(r => r.sourceLineId ? [r.sourceLineId] : [])]);
+    const existing = new Set([...this.confirmed, ...this.rows.flatMap(r => r.sourceLineId ? [r.sourceLineId] : [])]);
     const added: QuickRow[] = [];
-    for (const text of this.rawText.split(/\r?\n/).map(t => t.trim()).filter(Boolean)) {
-      const occurrence = counts.get(text) ?? 0; counts.set(text, occurrence + 1); const id = JSON.stringify([text, occurrence]);
+    for (const { text, id } of this.sourceLines()) {
       if (!existing.has(id)) added.push({ dealId: '', type: '进展', text, day: this.row.day, sourceLineId: id });
     }
     if (added.length) { this.rows = this.rows.filter(r => r.text !== '' || r.sourceLineId); this.rows.push(...added); this.index = Math.min(this.index, this.rows.length - 1); }
@@ -120,13 +142,20 @@ export class CaptureModal extends Modal {
         for (const draft of this.drafts.store.list(this.draftScope()).filter(d => d.id !== this.draftId && !this.restoredIds.includes(d.id))) {
           const restore = area.createEl('button', { cls: 'df-btn restore-draft', text: `恢复本机草稿(${new Date(draft.updated).toLocaleString()})` }); restore.disabled = this.busy || this.inlineBusy;
           restore.addEventListener('click', () => { void this.restore(draft); });
+          const discard = area.createEl('button', { cls: 'df-btn discard-stored-draft', text: '丢弃这份本机草稿', attr: { 'data-draft-id': draft.id } }); discard.disabled = this.busy || this.inlineBusy;
+          discard.addEventListener('click', () => {
+            if (this.busy || this.inlineBusy) return;
+            try { this.retireDrafts([draft.id, ...(draft.content.sourceIds ?? [])]); }
+            catch (e) { this.draftMessage = `丢弃失败:${String(e)}`; }
+            this.drawDrafts();
+          });
         }
       } catch (e) { area.createDiv({ cls: 'df-error', text: String(e) }); }
       const discard = area.createEl('button', { cls: 'df-btn discard-current-draft', text: '明确丢弃当前草稿' }); discard.disabled = this.busy || this.inlineBusy;
       discard.addEventListener('click', () => {
-        try { for (const id of [this.draftId, ...this.restoredIds]) this.drafts!.store.retire(this.draftScope(), id); }
+        try { this.retireDrafts([this.draftId, ...this.restoredIds]); }
         catch (e) { this.draftMessage = `丢弃失败:${String(e)}`; this.drawDrafts(); return; }
-        this.rows = [{ dealId: '', day: this.row.day, text: '', type: '进展' }]; this.index = 0; this.rawText = ''; this.confirmed = []; this.restoredIds = []; this.draftId = this.newId(); this.draftWritten = false; this.conflict = false; this.paused = false; this.beginLoad(); this.draw();
+        this.rows = [{ dealId: '', day: this.row.day, text: '', type: '进展' }]; this.index = 0; this.rawText = ''; this.confirmed = []; this.restoredIds = []; this.draftId = this.newId(); this.draftWritten = false; this.conflict = false; this.beginLoad(); this.draw();
       });
     }
     const copyBox = area.createEl('details'); copyBox.createEl('summary', { text: '复制原文与待确认记录' });
@@ -137,7 +166,10 @@ export class CaptureModal extends Modal {
   }
   private applyDisabled(): void {
     for (const c of this.controls) c.disabled = this.busy || this.inlineBusy;
-    if (this.submit) this.submit.disabled = this.busy || this.inlineBusy || this.paused || this.conflict || !!this.requested;
+    if (this.submit) {
+      this.submit.disabled = this.busy || this.inlineBusy || this.paused || this.conflict || !!this.requested;
+      this.submit.setText(this.busy ? '保存中…' : this.paused ? '保存已暂停' : '保存记录');
+    }
   }
   private busy = false;
   private paused = false;
@@ -240,6 +272,8 @@ export class CaptureModal extends Modal {
   private async doSave(): Promise<void> {
     if (this.busy || this.inlineBusy || this.closed || this.paused || this.composing) return;
     if (this.authorInput && this.authorInput.value !== this.author) this.changeContext(this.authorInput.value, this.row.day);
+    const problem = this.scopeProblem();
+    if (problem) { this.conflict = true; this.draftMessage = problem; this.drawDrafts(); this.applyDisabled(); return; }
     if (this.conflict || this.requested) return;
     this.busy = true;
     for (const c of this.controls) c.disabled = true;
@@ -251,13 +285,14 @@ export class CaptureModal extends Modal {
       await this.save(savedRow, this.author, this.loaded);
       if (savedRow.sourceLineId) this.confirmed.push(savedRow.sourceLineId);
       this.rows.splice(this.index, 1);
+      if (!this.rows.some(r => r.text.trim() !== '') && this.sourceLines().every(line => this.confirmed.includes(line.id))) { this.rawText = ''; this.confirmed = []; }
       if (!this.rows.length) this.rows.push({ dealId: savedRow.dealId, day: savedRow.day, type: '进展', text: '' });
       this.index = Math.min(this.index, this.rows.length - 1);
       const ancestors = [this.draftId, ...this.restoredIds]; this.draftId = this.newId(); this.draftWritten = false; this.restoredIds = ancestors;
-      try { this.loaded = await loadSavedReport(this.app, this.author, this.scopeWeek); }
+      try { this.loaded = await this.readCurrent(); }
       catch (e) { this.conflict = true; this.draftMessage = `记录已保存,重新读取失败:${String(e)}`; }
       if (this.persist() && this.drafts) {
-        try { for (const id of ancestors) this.drafts.store.retire(this.draftScope(), id); this.restoredIds = []; }
+        try { this.retireDrafts(ancestors); this.restoredIds = []; }
         catch (e) { this.draftMessage = `记录已保存,草稿清理失败:${String(e)}`; }
       }
       if (!this.closed) { this.draw(); this.status?.setText('已保存,可以继续记录。'); this.status?.removeClass('df-error'); this.textInput?.focus(); }
