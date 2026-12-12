@@ -70,7 +70,11 @@ describe('empty project list', () => {
     const m = build(); m.open();
     const { contentEl } = m as unknown as Opened;
     expect(contentEl.all().some(c => c.text.includes('还没有项目'))).toBe(true);
-    expect(contentEl.all().filter(c => c.tag === 'input' || c.tag === 'select')).toHaveLength(0);
+    if (_n === 'report') {
+      expect(contentEl.find('div', 'report-guide')).toBeDefined();
+      expect(contentEl.find('button', 'inline-create-trigger')).toBeDefined();
+      expect(contentEl.find('button', 'save')!.disabled).toBe(true);
+    } else expect(contentEl.all().filter(c => c.tag === 'input' || c.tag === 'select')).toHaveLength(0);
     const close = buttons(contentEl).find(b => b.text === '关闭')!;
     close.fire('click');
     expect((m as unknown as Opened).opened).toBe(false);

@@ -2,6 +2,9 @@ import { Modal, Notice, type App } from 'obsidian';
 import type { VaultFiles } from '../core/bases';
 import { captureCandidates } from '../core/capture';
 import { readVaultFiles } from './vault-port';
+import { mountWeekCalendar, type WeekCalendarHandle } from './WeekCalendar';
+import { mountInlineDealCreate } from './inline-create';
+import { mountReportGuide } from './ReportGuide';
 import type { DraftScope, LocalDraft } from '../core/local-drafts';
 import { reportDraftStore, type ReportDraftStore } from './local-drafts';
 import { dealSuggestionLabels, suggestDeals, type Deal } from '../core/deals';
@@ -11,7 +14,7 @@ import { parseStageChoice, stageOptions } from '../core/stages';
 import { addDays, authorKey, isValidDate, isoWeekKey, mondayOf } from '../core/weeks';
 import { CommitPendingError } from './journal';
 import { WritesPausedError } from './lock';
-import { ALERT_ATTR, STATUS_ATTR, dialogCloseOnly, dialogField, styleModal } from './dialog';
+import { ALERT_ATTR, STATUS_ATTR, dialogField, styleModal } from './dialog';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement;
 /** 随表格交给预览/保存的周次、公司事务、载入快照与预览确认过的移除 ID。 */
@@ -74,6 +77,39 @@ export class ReportModal extends Modal {
   private recentFiles: VaultFiles = new Map();
   private rowInputs = new WeakMap<Row, HTMLInputElement>();
   private composing = false;
+  private guideArea: HTMLElement | null = null;
+  private exampleRow: Row | null = null;
+  private selectedDay: string;
+  private calendar: WeekCalendarHandle | null = null;
+  private calendarHost: HTMLElement | null = null;
+  private requestWeek: ((week: string, day?: string) => void) | null = null;
+  private drawCalendar(): void {
+    if (this.busy) { this.calendar?.destroy(); this.calendar = null; return; }
+    if (!this.calendarHost || !this.loader || this.closed) return;
+    const state = { author: this.author, selectedDay: this.selectedDay, rows: this.rows };
+    if (this.calendar) this.calendar.update(state);
+    else this.calendar = mountWeekCalendar(this.calendarHost, {
+      ...state, loadWeek: (author, week) => this.loader!(author, week),
+      onSelectDay: day => { if (!this.busy && !this.draftAtRisk && isValidDate(day)) this.requestWeek?.(mondayOf(day), day); },
+    });
+  }
+
+
+  private drawGuide(): void {
+    if (!this.guideArea) return;
+    this.guideArea.empty();
+    if (this.loaded) return;
+    mountReportGuide(this.guideArea, (example, start) => {
+      if (this.busy || this.closed) return;
+      if (start && this.exampleRow && this.rows.includes(this.exampleRow)) { this.rowInputs.get(this.exampleRow)?.focus(); return; }
+      const empty = [...this.rows].reverse().find(r => !r.eventId && !r.stage && r.text.trim() === '');
+      const row = empty ?? this.blankRow(this.defaultDay());
+      row.type = example.type; row.text = example.text;
+      if (!empty) this.rows.push(row);
+      this.exampleRow = row; this.plan = null; this.rev++; this.draw(''); this.rowInputs.get(row)?.focus();
+    }, () => this.busy || this.closed || this.draftConflict);
+  }
+
 
   private rowProblems(): string[][] {
     const originals = this.loaded ? new Map(this.loaded.rows.filter(r => r.eventId).map(r => [r.eventId!, r])) : undefined;
@@ -231,7 +267,7 @@ export class ReportModal extends Modal {
 
   constructor(
     app: App,
-    private readonly deals: readonly Deal[],
+    private deals: readonly Deal[],
     private week: string,
     private readonly today: string,
     private author: string,
@@ -243,10 +279,11 @@ export class ReportModal extends Modal {
     private readonly drafts: ReportDraftStore | undefined = reportDraftStore(app),
   ) {
     super(app);
-    styleModal(this, true);
+    styleModal(this, true); this.modalEl.addClass('df-report');
+    this.selectedDay = mondayOf(this.today) === this.week ? this.today : this.week;
     this.rows = [this.blankRow(this.defaultDay())];
   }
-  private defaultDay(): string { return mondayOf(this.today) === this.week ? this.today : this.week; }
+  private defaultDay(): string { return isValidDate(this.selectedDay) && mondayOf(this.selectedDay) === this.week ? this.selectedDay : (mondayOf(this.today) === this.week ? this.today : this.week); }
   private blankRow(day: string): Row { return { dealId: '', type: '进展', text: '', day }; }
 
   private hasDraftChanges(): boolean {
@@ -261,10 +298,10 @@ export class ReportModal extends Modal {
       });
   }
 
-  private async switchWeek(week: string): Promise<void> {
+  private async switchWeek(week: string, selectedDay = week): Promise<void> {
     if (this.busy || this.closed || this.draftAtRisk || week === this.week) return;
     this.draftId = this.newDraftId(); this.draftWritten = false; this.restoredIds = []; this.draftStatus = '';
-    this.week = week;
+    this.week = week; this.selectedDay = selectedDay;
     this.offerSeq++;
     this.loaded = null;
     this.rows = [this.blankRow(this.defaultDay())];
@@ -291,22 +328,30 @@ export class ReportModal extends Modal {
     confirm.hidden = true;
     const keep = this.track(confirm.createEl('button', { text: '保留当前草稿', cls: 'df-btn keep-week-draft' }));
     const discard = this.track(confirm.createEl('button', { text: '放弃草稿并切换', cls: 'df-btn discard-week-draft' }));
-    let requested = this.week;
-    const request = (week: string): void => {
+    let requested = this.week, requestedDay = this.selectedDay;
+    const request = (week: string, day = week): void => {
       if (this.busy || this.closed || this.draftAtRisk) return;
       if (week === this.week) {
+        if (day !== this.selectedDay) {
+          const pristine = !this.loaded && !this.hasDraftChanges();
+          this.selectedDay = day;
+          if (pristine && this.rows.length === 1) this.rows[0]!.day = day;
+          this.draw(''); return;
+        }
         date.value = this.week;
         note.setText('');
         confirm.hidden = true;
       } else if (this.hasDraftChanges()) {
-        requested = week;
+        requested = week; requestedDay = day;
         note.setText(`切到 ${isoWeekKey(week)} 前，请处理当前未保存的草稿。`);
         confirm.hidden = false;
         keep.focus();
       } else {
-        void this.switchWeek(week);
+        void this.switchWeek(week, day);
       }
     };
+    this.requestWeek = request;
+    this.calendarHost = area.createDiv({ cls: 'report-calendar-host' }); this.drawCalendar();
     previous.addEventListener('click', () => request(addDays(mondayOf(this.today), -7)));
     date.addEventListener('input', () => {
       note.setText('');
@@ -324,12 +369,12 @@ export class ReportModal extends Modal {
     });
     keep.addEventListener('click', () => {
       if (confirm.hidden) return;
-      request(this.week);
+      request(this.week, this.selectedDay);
       date.focus();
     });
     discard.addEventListener('click', () => {
       if (confirm.hidden || this.busy) return;
-      try { this.retireDraft(); void this.switchWeek(requested); }
+      try { this.retireDraft(); void this.switchWeek(requested, requestedDay); }
       catch (e) { note.setText(`丢弃失败：${String(e)}`); }
     });
     if (this.draftAtRisk) {
@@ -432,6 +477,7 @@ export class ReportModal extends Modal {
 
   private draw(msg: string): void {
     this.persistDraft();
+    this.calendar?.destroy(); this.calendar = null; this.calendarHost = null; this.requestWeek = null;
     const { contentEl } = this;
     contentEl.empty();
     this.planEl = null;
@@ -444,11 +490,8 @@ export class ReportModal extends Modal {
     head.createEl('h3', { cls: 'df-title', text: '写周报' });
     head.createDiv({ cls: 'df-sub', text: `${isoWeekKey(this.week)} · ${this.week.slice(5)} 起` });
     const body = contentEl.createDiv({ cls: 'df-body' });
-    if (this.deals.length === 0) {
-      body.createDiv({ cls: 'df-hint', text: '还没有项目。请先用「新建项目」建一个。' });
-      dialogCloseOnly(contentEl, () => this.close());
-      return;
-    }
+    if (this.deals.length === 0) body.createDiv({ cls: 'df-hint', text: '还没有项目。可在公司一栏点「新建项目」，确认后再保存周报。' });
+    this.guideArea = body.createDiv(); this.drawGuide();
     this.draftArea = body.createDiv({ cls: 'local-draft-area' });
     this.drawDraftArea();
     this.drawWeekPicker(body);
@@ -493,6 +536,22 @@ export class ReportModal extends Modal {
       find.value = this.filters.get(r) ?? '';
       const deal = this.track(company.createEl('select', { cls: 'deal', attr: { 'aria-label': '公司' } }));
       const hint = company.createDiv({ cls: 'df-note filter-note', attr: STATUS_ATTR });
+      const inline = company.createDiv(); let mounted = false;
+      const offerCreate = (): void => {
+        const query = this.filters.get(r) ?? '';
+        inline.hidden = lockedRow || (query.trim() === '' && this.deals.length > 0);
+        if (inline.hidden || mounted) return;
+        mounted = true; let created = false;
+        mountInlineDealCreate(inline, this.app, {
+          getInitialName: () => this.filters.get(r) ?? '',
+          disabled: () => this.busy || this.closed || lockedRow,
+          onBusy: busy => { this.setBusy(busy, 'preview'); if (!busy && created && !this.closed) this.rowInputs.get(r)?.focus(); },
+          onCreated: deal => {
+            created = true; this.deals = [...this.deals, deal]; r.dealId = deal.id; delete r.engagementId; this.clearStage(r); this.filters.delete(r);
+            this.plan = null; this.rev++; this.persistDraft(); if (!this.closed) this.draw('');
+          },
+        });
+      };
       const fill = (): void => {
         deal.empty(); deal.createEl('option', { text: (this.filters.get(r) ?? '').trim() !== '' ? '选择公司(按输入筛选)…' : '选择公司…', value: '' });
         const hits = suggestDeals(this.deals, this.filters.get(r) ?? '');
@@ -506,6 +565,7 @@ export class ReportModal extends Modal {
         if (picked && !shown.has(picked.id)) deal.createEl('option', { text: labels[picked.id] ?? picked.name, value: picked.id });
         deal.value = r.dealId;
         hint.setText(hits.length === 0 && (this.filters.get(r) ?? '') !== '' ? '没有项目叫这个名字或别名;可先用「新建项目」建一个。' : '');
+        offerCreate();
       };
       const choose = (id: string): void => {
         if (this.busy) return;
@@ -589,6 +649,9 @@ export class ReportModal extends Modal {
     const foot = contentEl.createDiv({ cls: 'df-foot' });
     foot.createEl('span', { cls: 'df-status df-hint', text: this.drafts ? '本机草稿自动暂存；保存周报才写入正式记录' : '保存前先预览:不点保存不会写任何文件' });
     this.validationNote = foot.createDiv({ cls: 'df-hint report-validation', attr: STATUS_ATTR });
+    if (this.deals.length === 0) {
+      const close = this.track(foot.createEl('button', { text: '关闭', cls: 'df-btn cancel' })); close.addEventListener('click', () => this.close());
+    }
     const prev = this.track(foot.createEl('button', { text: '预览', cls: 'df-btn preview' }));
     prev.addEventListener('click', () => { void this.doPreview(); });
     const save = this.track(foot.createEl('button', { text: this.saveLabel(), cls: 'df-btn df-primary save' }));
@@ -673,7 +736,7 @@ export class ReportModal extends Modal {
     this.planEl?.remove();
     this.planEl = null;
     if (!this.busy) this.saveBtn?.setText(this.saveLabel());
-    this.refreshValidation();
+    this.refreshValidation(); this.drawCalendar();
     if (this.draftAtRisk && !this.draftTa && this.draftArea) this.drawDraftCopy(this.draftArea);
   }
 
@@ -689,7 +752,7 @@ export class ReportModal extends Modal {
     return this.plan && n > 0 ? `确认并保存(将删除 ${n} 条)` : '保存周报';
   }
 
-  private setBusy(b: boolean, kind: 'preview' | 'save' = 'save'): void { this.busy = b; this.busyKind = b ? kind : null; this.applyBusy(); this.drawDraftArea(); this.drawRecent(); }
+  private setBusy(b: boolean, kind: 'preview' | 'save' = 'save'): void { this.busy = b; this.busyKind = b ? kind : null; this.applyBusy(); this.drawDraftArea(); this.drawRecent(); this.drawGuide(); this.drawCalendar(); }
 
   private async doPreview(note = ''): Promise<void> {
     if (this.busy || this.draftConflict) return;
@@ -745,6 +808,7 @@ export class ReportModal extends Modal {
     try {
       await this.onSave(this.rows.map(r => ({ ...r })), this.author, this.extra());
       this.setBusy(false);
+      this.calendar?.update({ author: this.author, selectedDay: this.selectedDay, rows: this.rows, refresh: true });
       this.draftFinished = true; // Formal write succeeded: never autosave these rows again.
       try { this.retireDraft(); }
       catch (e) { new Notice(`周报已保存，但本机草稿清理失败：${String(e)}。再次恢复时请先核对已存周报。`, 10000); }
@@ -764,7 +828,8 @@ export class ReportModal extends Modal {
   override onClose(): void {
     this.persistDraft();
     this.closed = true;
-    this.draftArea = null; this.recentArea = null; this.validationNote = null; this.rowNotes.clear();
+    this.calendar?.destroy(); this.calendar = null; this.calendarHost = null; this.requestWeek = null;
+    this.draftArea = null; this.guideArea = null; this.recentArea = null; this.validationNote = null; this.rowNotes.clear();
     this.planEl = null;
     this.loadArea = null;
     this.weekDate = null;
