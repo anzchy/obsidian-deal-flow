@@ -236,3 +236,7 @@
 .df-modal .df-week-calendar button.calendar-day[aria-pressed="true"] { border-color: var(--text-normal); font-weight: 600; }
 .df-modal .df-week-calendar .calendar-item { padding: 4px; margin-top: 4px; overflow-wrap: anywhere; border: 1px solid var(--background-modifier-border); border-radius: 4px; font-size: 11px; }
 .df-modal .df-week-calendar .calendar-draft { border-style: dashed; }
+
+/* 仅周报表格扩宽；其他 wide 弹窗继续使用原来的 720px。 */
+.df-modal.df-wide.df-report { --dialog-width: 1160px; max-width: 94vw; }
+.df-modal.df-wide.df-report .report-table { min-width: 0; max-width: 100%; overflow-x: auto; }
