@@ -8,7 +8,7 @@ import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
 import { applyNoteEdit, baselineCandidates, baselineEdit, candidateKey, findStageViolations, relatedEventsOf, type BaselineCandidate } from '../core/stages';
-import { buildSave, buildStageDecision, loadReport, type LoadedReport, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
+import { buildSave, buildStageDecision, loadReport, type BuiltSave, type LoadedReport, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
 import { FOLDERS } from '../core/paths';
 import { runReportSave, STAGE_ROOT, writeAtomicallyUnlocked, type ExtraOps } from './journal';
 import { ChangeWatcher } from './change-watcher';
@@ -38,13 +38,13 @@ export function ensureScaffold(app: App): Promise<number> {
 }
 
 /** 新建项目并打开它。项目页内嵌的 .base 也一并保证存在。 */
-export function createDealAndOpen(app: App, input: NewDealInput, random: () => string = randomHex): Promise<Deal> {
+export function createDealAndOpen(app: App, input: NewDealInput, random: () => string = randomHex, open = true): Promise<Deal> {
   return serialized(async () => {
     const files = await readVaultFiles(app);
     const { deal, writes } = createDeal(files, input, random);
     const created = await applyWrites(app, [...ensureBaseFiles(files), ...writes]);
     const note = created.find(f => f.path === deal.path);
-    if (note) await app.workspace.getLeaf(false).openFile(note);
+    if (note && open) await app.workspace.getLeaf(false).openFile(note);
     return deal;
   });
 }
@@ -56,7 +56,7 @@ export function createDealAndOpen(app: App, input: NewDealInput, random: () => s
  * 崩溃恢复的边界:如果恰好在「跟进笔记已建、项目笔记还没写」之间崩溃,不经保存日志;下次启动的重建会按跟进与事件补上项目的摘要与派生属性。
  */
 export function createEngagementAndOpen(
-  app: App, input: NewEngagementInput, random: () => string = randomHex, today: string = localToday(),
+  app: App, input: NewEngagementInput, random: () => string = randomHex, today: string = localToday(), open = true,
 ): Promise<{ engagement: Engagement; dealPath: string; warnings: string[] }> {
   return serialized(async () => {
     const files = await readVaultFiles(app, true);
@@ -72,7 +72,7 @@ export function createEngagementAndOpen(
       throw e;
     }
     const note = asFile(app, dealPath);
-    if (note) await app.workspace.getLeaf(false).openFile(note);
+    if (note && open) await app.workspace.getLeaf(false).openFile(note);
     return { engagement, dealPath, warnings };
   });
 }
@@ -81,10 +81,15 @@ export function createEngagementAndOpen(
 export function registerFolder(app: App, dealId: string, rawPath: string, port: FolderPort = systemFolderPort): Promise<string> {
   return serialized(async () => {
     const path = normalizeFolderPath(rawPath);
-    const deal = listDeals(await readVaultFiles(app)).find(d => d.id === dealId);
+    const matches = listDeals(await readVaultFiles(app)).filter(d => d.id === dealId);
+    if (matches.length > 1) throw new Error('项目 ID 重复,请先检查项目数据。');
+    const deal = matches[0];
     if (!deal) throw new Error('找不到这个项目,请重新选择。');
     port.assertDirectory(path);
-    await modifyNote(app, deal.path, c => setDefaultFolder(c, path));
+    await modifyNote(app, deal.path, c => {
+      if (listDeals(new Map([[deal.path, c]]))[0]?.id !== dealId) throw new Error('项目身份在登记期间改变,未登记材料夹,请重新选择。');
+      return setDefaultFolder(c, path);
+    });
     return path;
   });
 }
@@ -158,14 +163,24 @@ function activityProtection(app: App, forReport = false): {
  * 编辑已存周报时(input.base),改动的事件笔记与周报整篇替换,移除的事件先移到暂存区,全部与新建一起全有或全无;
  * 提交之前再读一遍盘,确认这份周报载入出来正好是写进去的样子(没有同步冲突出的副本、没有别处插进来的改动)。
  */
-export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
+export function saveReport(app: App, input: ReportInput, random: () => string = randomHex, options: { openNote?: boolean } = {}): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
+  return savePreparedReport(app, files => ({ input, built: buildSave(files, input, random) }), options.openNote ?? true);
+}
+
+/** Todo closure and its progress reuse exactly the report transaction guard and journal. */
+export async function savePreparedReport(
+  app: App,
+  prepare: (files: Map<string, string>) => { input: ReportInput; built: BuiltSave; verify?: (files: Map<string, string>) => void },
+  openNote = true,
+): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
   const warnings: string[] = [];
   const { plan, path } = await runReportSave(async () => {
     const guard = activityProtection(app, true);
     try {
       guard.start();
       const files = await readVaultFiles(app, true);
-      const built = buildSave(files, input, random);
+      const prepared = prepare(files);
+      const { input, built } = prepared;
       const { writes, plan, edits, replaces, removes } = built;
       const path = plan.report!;
       const protect = guard.bind([], built.activityScope, path);
@@ -183,6 +198,7 @@ export async function saveReport(app: App, input: ReportInput, random: () => str
         for (const [path, text] of expected) {
           if (now.get(path) !== text) throw new Error(`「${path}」在保存过程中被改动过。`);
         }
+        prepared.verify?.(now);
         let again: LoadedReport | null;
         try { again = loadReport(now, input.author, input.week); } catch (e) {
           throw new Error(`保存过程中这份周报的事件被别处改动过(${e instanceof Error ? e.message : String(e)})。`);
@@ -202,7 +218,7 @@ export async function saveReport(app: App, input: ReportInput, random: () => str
     }
   });
   const note = asFile(app, path);
-  if (note && !plan.noop) { try { await app.workspace.getLeaf(false).openFile(note); } catch { /* 已保存;打开失败不算保存失败 */ } }
+  if (openNote && note && !plan.noop) { try { await app.workspace.getLeaf(false).openFile(note); } catch { /* 已保存;打开失败不算保存失败 */ } }
   return { plan, path, warnings };
 }
 

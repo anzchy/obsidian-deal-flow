@@ -1,6 +1,7 @@
 import { Modal, Notice, type App } from 'obsidian';
 import type { VaultFiles } from '../core/bases';
 import { captureCandidates } from '../core/capture';
+import { openTodo } from './TodoModal';
 import { ReportReader } from './report-reader';
 import { readVaultFiles } from './vault-port';
 import { mountWeekCalendar, calendarMemory, type WeekCalendarMemory, type WeekCalendarHandle } from './WeekCalendar';
@@ -39,7 +40,7 @@ export class ReportModal extends Modal {
   private rev = 0;
   private planEl: HTMLElement | null = null;
   private controls: Control[] = [];
-  private inlineGroups: HTMLFieldSetElement[] = [];
+  private secondaryWrites: Control[] = [];
   /** 每一行「公司」筛选框里的文字(只是界面状态,不是草稿内容,改它不会让预览失效) */
   private filters = new WeakMap<Row, string>();
   /** 每一行「阶段变化」下拉当前选的值(界面状态;真正的内容在 row.stage 里) */
@@ -318,7 +319,7 @@ export class ReportModal extends Modal {
       || this.rows.some((row, i) => {
         const before = original[i]!;
         return row.eventId !== before.eventId || row.dealId !== before.dealId || row.type !== before.type
-          || row.text !== before.text || row.day !== before.day || row.engagementId !== before.engagementId
+          || row.text !== before.text || row.day !== before.day || row.engagementId !== before.engagementId || row.plannedDay !== before.plannedDay
           || row.stage !== undefined;
       });
   }
@@ -509,7 +510,7 @@ export class ReportModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
     this.planEl = null;
-    this.controls = []; this.inlineGroups = [];
+    this.controls = []; this.secondaryWrites = [];
     this.fixed = new Set();
     this.saveBtn = null;
     this.rowNotes.clear(); this.validationNote = null;
@@ -566,7 +567,7 @@ export class ReportModal extends Modal {
       find.value = this.filters.get(r) ?? '';
       const deal = this.track(company.createEl('select', { cls: 'deal', attr: { 'aria-label': '公司' } }));
       const hint = company.createDiv({ cls: 'df-note filter-note', attr: STATUS_ATTR });
-      const inline = this.track(company.createEl('fieldset', { cls: 'report-inline' })); this.inlineGroups.push(inline); let mounted = false;
+      const inline = this.track(company.createEl('fieldset', { cls: 'report-inline' })); this.secondaryWrites.push(inline); let mounted = false;
       if (this.draftConflict || this.draftAtRisk) this.fixed.add(inline);
       const offerCreate = (): void => {
         const query = this.filters.get(r) ?? '';
@@ -615,9 +616,10 @@ export class ReportModal extends Modal {
       type.value = r.type;
       type.addEventListener('change', () => {
         if (this.busy) return;
-        const hadStageUi = r.type === '决策'; r.type = type.value as EventType;
+        const hadStageUi = r.type === '决策', hadTodoUi = r.type === '待办'; r.type = type.value as EventType;
         if (r.type !== '决策') this.clearStage(r);
-        if (hadStageUi || r.type === '决策') { this.plan = null; this.rev++; this.draw(''); } else this.clearPlan();
+        if (r.type !== '待办') delete r.plannedDay;
+        if (hadStageUi || hadTodoUi || r.type === '决策' || r.type === '待办') { this.plan = null; this.rev++; this.draw(''); } else this.clearPlan();
       });
       const text = this.track(content.createEl('input', { type: 'text', cls: 'text', placeholder: '这条要记什么?', attr: { 'aria-label': '内容' } }));
       text.value = r.text; this.rowInputs.set(r, text); this.enterNext(text, r);
@@ -625,7 +627,10 @@ export class ReportModal extends Modal {
       const day = this.track(date.createEl('select', { cls: 'day', attr: { 'aria-label': '日期' } }));
       for (let k = 0; k < 7; k++) { const d = addDays(this.week, k); day.createEl('option', { text: d, value: d }); }
       day.value = r.day; day.addEventListener('change', () => { if (this.busy) return; r.day = day.value; this.clearPlan(); });
+      const original = r.eventId ? this.loaded?.rows.find(row => row.eventId === r.eventId) : undefined;
+      if (original?.type === '待办') this.fixed.add(day);
       const engSel = this.drawEngagementPicker(attribution, r);
+      if (r.type === '待办') this.drawTodoPicker(stage, r);
       if (lockedRow) {
         for (const c of [find, deal, type, text, day]) this.fixed.add(c);
         if (engSel) this.fixed.add(engSel);
@@ -720,6 +725,44 @@ export class ReportModal extends Modal {
     return sel;
   }
 
+  private drawTodoPicker(line: HTMLElement, row: Row): void {
+    const planned = this.track(line.createEl('input', {
+      type: 'date', cls: 'planned-day', attr: { 'aria-label': '计划日期（可选）' },
+    }));
+    planned.value = row.plannedDay ?? '';
+    planned.addEventListener('change', () => {
+      if (this.busy) return;
+      if (planned.value) row.plannedDay = planned.value;
+      else delete row.plannedDay;
+      this.clearPlan();
+    });
+    if (row.locked) this.fixed.add(planned);
+    if (!row.eventId) return;
+    const action = this.track(line.createEl('button', {
+      text: row.locked ? '查看完成待办' : '安排/改期/完成', cls: 'df-btn edit-todo',
+    }));
+    this.secondaryWrites.push(action);
+    action.addEventListener('click', () => { void this.editTodo(row); });
+  }
+
+  private async editTodo(row: Row): Promise<void> {
+    if (this.busy || this.draftConflict || this.draftAtRisk || !row.eventId) return;
+    if (this.hasDraftChanges()) {
+      this.loadError = '请先保存当前表格编辑，再处理待办，当前输入仍保留。';
+      this.drawLoadArea();
+      return;
+    }
+    try {
+      await openTodo(this.app, row.eventId, async () => {
+        if (this.closed) return;
+        if (this.hasDraftChanges()) {
+          this.loadError = '待办已更新，当前草稿保留，请重新载入后再编辑。';
+          this.drawLoadArea();
+        } else await this.load(this.author, true);
+      });
+    } catch (error) { new Notice(String(error), 10000); }
+  }
+
   private clearStage(r: Row): void { delete r.stage; this.stageChoices.delete(r); }
 
   /**
@@ -774,7 +817,7 @@ export class ReportModal extends Modal {
 
   private applyBusy(): void {
     for (const c of this.controls) c.disabled = this.busy || this.fixed.has(c);
-    for (const group of this.inlineGroups) group.disabled = this.busy || this.draftConflict || this.draftAtRisk;
+    for (const group of this.secondaryWrites) group.disabled = this.busy || this.draftConflict || this.draftAtRisk;
     this.saveBtn?.setText(this.busy && this.busyKind === 'save' ? '保存中…' : this.saveLabel());
     this.refreshValidation();
   }
@@ -868,7 +911,7 @@ export class ReportModal extends Modal {
     this.planEl = null;
     this.loadArea = null;
     this.weekDate = null;
-    this.controls = []; this.inlineGroups = [];
+    this.controls = []; this.secondaryWrites = [];
     this.saveBtn = null;
     this.contentEl.empty();
   }

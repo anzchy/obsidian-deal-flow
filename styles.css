@@ -248,3 +248,87 @@
 .df-modal textarea { box-sizing: border-box; width: 100%; min-height: 72px; padding: 8px 10px; font: inherit; color: var(--df-text); background: var(--df-bg); border: 1px solid var(--df-border); border-radius: var(--df-r-control); resize: vertical; }
 .df-modal textarea:focus-visible { outline: none; border-color: var(--df-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-accent) 22%, transparent); }
 .df-modal textarea:disabled { opacity: .5; cursor: default; }
+
+/* 材料夹弹窗按实际目录名显示空白，不把相近路径混成一个。 */
+.df-modal.df-folder .df-path-text { white-space: pre-wrap; overflow-wrap: anywhere; height: auto; min-height: var(--df-h); }
+
+/* 公司名册:独立工作区,只使用宿主主题变量。 */
+.df-roster { position: relative; min-height: 100%; padding: 20px; color: var(--text-normal); font-size: 13px; }
+.df-roster .roster-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.df-roster .roster-toolbar h2 { margin: 0 8px 0 0; font-size: 20px; }
+.df-roster .roster-search { flex: 1 1 180px; min-width: 0; }
+.df-roster .roster-layout { display: grid; grid-template-columns: minmax(210px, 290px) minmax(0, 1fr); gap: 20px; }
+.df-roster .roster-list { min-width: 0; max-height: 75vh; overflow: auto; }
+.df-roster .roster-group { margin: 16px 0 8px; font-size: 12px; color: var(--text-muted); }
+.df-roster button.roster-company { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-bottom: 6px; padding: 10px; text-align: left; white-space: normal; }
+.df-roster button { font: inherit; color: var(--text-normal); background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 8px; box-shadow: none; cursor: pointer; }
+.df-roster button:hover:not(:disabled) { background: var(--background-modifier-hover); }
+.df-roster button:focus-visible, .df-roster input:focus-visible, .df-roster select:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.df-roster button[aria-pressed="true"] { border-color: var(--text-normal); font-weight: 600; }
+.df-roster button:disabled { opacity: .5; cursor: default; }
+.df-roster .roster-button { padding: 5px 9px; }
+.df-roster .roster-dot { display: block; font-size: 11px; font-weight: 400; color: var(--text-muted); }
+.df-roster .roster-stale { color: var(--text-error); }
+.df-roster .roster-invested { color: var(--text-success); }
+.df-roster .roster-profile { min-width: 0; padding: 0 8px; }
+.df-roster .roster-project-title { margin: 0 0 6px; font-size: 22px; }
+.df-roster .roster-note-path { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+.df-roster .roster-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.df-roster .roster-folder-path { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); }
+.df-roster .roster-engagement, .df-roster .roster-event { margin: 10px 0; padding: 12px; border: 1px solid var(--background-modifier-border); border-radius: 12px; overflow-wrap: anywhere; }
+.df-roster .roster-engagement h4 { margin: 0 0 8px; font-size: 13px; }
+.df-roster .roster-stage-progress { color: var(--text-muted); line-height: 1.7; }
+.df-roster .roster-drop-reason { margin-top: 6px; }
+.df-roster .roster-event > div:first-child { color: var(--text-muted); font-size: 11px; margin-bottom: 5px; }
+.df-roster .roster-event button { margin: 8px 8px 0 0; }
+.df-roster .roster-message { color: var(--text-error); margin: 8px 0; overflow-wrap: anywhere; }
+.df-roster .roster-message:empty { display: none; }
+.df-roster .roster-drawer { position: absolute; z-index: 10; inset: 0 0 0 auto; width: min(380px, 94%); overflow: auto; padding: 18px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
+.df-roster .roster-drawer .drawer-close { margin-bottom: 12px; }
+@media (max-width: 700px) {
+  .df-roster { padding: 12px; }
+  .df-roster .roster-layout { grid-template-columns: 1fr; }
+  .df-roster .roster-list { max-height: 32vh; }
+  .df-roster .roster-drawer { position: fixed; inset: auto 0 0; width: 100%; max-height: 80vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .df-roster * { transition: none !important; animation: none !important; }
+}
+.df-roster, .df-roster * { box-sizing: border-box; }
+.df-roster button.roster-new-project { color: var(--text-on-accent); background: var(--interactive-accent); }
+.df-roster .roster-next-step { padding: 10px 0; line-height: 1.7; }
+.df-roster .roster-next-step button { margin: 6px 8px 0 0; }
+.df-roster .roster-todo-overdue { color: var(--text-error); }
+.theme-light .df-roster { --interactive-accent: #202020; --interactive-accent-hover: #3b3b3b; --text-on-accent: #fff; }
+.theme-dark .df-roster { --interactive-accent: #ededed; --interactive-accent-hover: #d4d4d4; --text-on-accent: #171717; }
+
+/* 今日首页：独立作用域，保留既有工作区与 Obsidian 主题。 */
+.df-today { color: var(--text-normal); background: var(--background-primary); display: grid; grid-template-columns: 150px minmax(0, 1fr); min-height: 100%; gap: 24px; padding: 20px; box-sizing: border-box; }
+.theme-light .df-today { --interactive-accent: #202020; --text-on-accent: #fff; }
+.theme-dark .df-today { --interactive-accent: #ededed; --text-on-accent: #171717; }
+.df-today .today-nav { display: flex; flex-direction: column; align-items: stretch; gap: 8px; border-right: 1px solid var(--background-modifier-border); padding-right: 16px; }
+.df-today .today-nav h2 { font-size: 16px; margin-top: 0; }
+.df-today .today-main { min-width: 0; max-width: 960px; }
+.df-today .today-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.df-today .today-head h2 { margin: 0; font-size: 22px; }
+.df-today .today-date, .df-today .today-meta { color: var(--text-muted); font-size: 12px; margin: 6px 0; overflow-wrap: anywhere; }
+.df-today .today-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 16px 0; }
+.df-today .today-filters label { display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); font-size: 12px; }
+.df-today .today-filters input { height: 30px; border: 1px solid var(--background-modifier-border); border-radius: 6px; padding: 4px 8px; background: var(--background-primary); color: var(--text-normal); }
+.df-today button { background: transparent; color: var(--text-normal); border: 1px solid var(--background-modifier-border); border-radius: 6px; min-height: 30px; padding: 4px 10px; box-shadow: none; cursor: pointer; margin: 2px 4px 2px 0; }
+.df-today button:hover { background: var(--background-modifier-hover); }
+.df-today button:focus-visible, .df-today input:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.df-today button.today-primary { background: var(--interactive-accent); color: var(--text-on-accent); border-color: var(--interactive-accent); }
+.df-today .today-todos, .df-today .today-attention, .df-today .today-records, .df-today .today-other, .df-today .today-problems { border: 1px solid var(--background-modifier-border); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+.df-today h3 { font-size: 15px; margin: 0 0 10px; }
+.df-today .today-todo-row, .df-today .today-attention-row, .df-today .today-record-row { padding: 10px 0; border-top: 1px solid var(--background-modifier-border); }
+.df-today button.today-project { font-weight: 600; border: 0; padding-left: 0; }
+.df-today button.today-source { font-size: 12px; color: var(--text-muted); }
+.df-today .today-error, .df-today .today-warning { color: var(--text-error); white-space: normal; overflow-wrap: anywhere; }
+.df-today button.quick-bottom { width: 100%; border-style: dashed; margin-top: 10px; }
+@media (max-width: 640px) {
+  .df-today { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 12px; }
+  .df-today .today-nav { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; padding-right: 0; }
+  .df-today .today-nav h2 { margin: 0 12px 0 0; }
+}
+@media (prefers-reduced-motion: reduce) { .df-today * { transition: none !important; animation: none !important; } }

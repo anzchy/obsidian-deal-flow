@@ -9,7 +9,7 @@ import type { VaultFiles } from '../core/bases';
 import { captureCandidates } from '../core/capture';
 import { dealSuggestionLabels, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
-import { EVENT_TYPES, PROJECT_ONLY, ReportError, type EventType, type Row } from '../core/reports';
+import { EVENT_TYPES, PROJECT_ONLY, ReportError, draftText, type EventType, type Row } from '../core/reports';
 import { CommitPendingError } from './journal';
 import { WritesPausedError } from './lock';
 import { ALERT_ATTR, dialogActions, dialogField, dialogHead, styleModal } from './dialog';
@@ -37,7 +37,7 @@ export class CaptureModal extends Modal {
   private ready: Promise<void> = Promise.resolve();
   private newId(): string { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
   private draftScope(): DraftScope { return { vault: this.drafts!.vault, entry: 'quick', author: this.author.trim(), week: this.scopeWeek }; }
-  private hasContent(): boolean { return this.rawText !== '' || this.rows.some(r => r.text !== ''); }
+  private hasContent(): boolean { return this.rawText !== '' || this.rows.some(r => r.text !== '' || !!r.plannedDay); }
   private readCurrent(): Promise<LoadedReport | null> {
     return this.author.trim() ? loadSavedReport(this.app, this.author, this.scopeWeek) : Promise.resolve(null);
   }
@@ -161,7 +161,7 @@ export class CaptureModal extends Modal {
     const copyBox = area.createEl('details'); copyBox.createEl('summary', { text: '复制原文与待确认记录' });
     if (this.conflict || this.paused || this.draftMessage.includes('失败')) copyBox.setAttribute('open', '');
     const copy = copyBox.createEl('textarea', { cls: 'capture-copy', attr: { readonly: 'true', rows: 3, 'aria-label': '原文与待确认记录(可全选复制)' } });
-    copy.value = [this.author, this.scopeWeek, this.rawText, ...this.rows.map(r => `${r.day} · ${r.dealId || '未归属'} · ${r.type} · ${r.text}`)].join('\n');
+    copy.value = [this.rawText, draftText({ author: this.author, week: this.scopeWeek, rows: this.rows, affairs: [] }, this.deals, this.engagements)].filter(Boolean).join('\n');
     if (this.conflict) { const original = area.createEl('textarea', { cls: 'capture-original', attr: { readonly: 'true', rows: 3, 'aria-label': '草稿原快照' } }); original.value = JSON.stringify(this.loaded, null, 2); }
   }
   private applyDisabled(): void {
@@ -257,7 +257,23 @@ export class CaptureModal extends Modal {
     day.addEventListener('change', () => { if (!this.busy) this.changeContext(this.author, day.value); });
     const type = this.track(dialogField(meta, '类型').createEl('select', { cls: 'type' }));
     for (const t of EVENT_TYPES) type.createEl('option', { value: t, text: t }); type.value = this.row.type;
-    type.addEventListener('change', () => { if (!this.busy) { this.row.type = type.value as EventType; this.changed(); } });
+    type.addEventListener('change', () => {
+      if (this.busy) return;
+      this.row.type = type.value as EventType;
+      if (this.row.type !== '待办') delete this.row.plannedDay;
+      this.changed();
+      this.draw();
+    });
+    if (this.row.type === '待办') {
+      const planned = this.track(dialogField(meta, '计划日期（可选）').createEl('input', { type: 'date', cls: 'planned-day' }));
+      planned.value = this.row.plannedDay ?? '';
+      planned.addEventListener('change', () => {
+        if (this.busy) return;
+        if (planned.value) this.row.plannedDay = planned.value;
+        else delete this.row.plannedDay;
+        this.changed();
+      });
+    }
     const who = this.track(dialogField(meta, '作者').createEl('input', { type: 'text', cls: 'author' })); who.value = this.author; this.authorInput = who;
     who.addEventListener('change', () => { if (!this.busy) this.changeContext(who.value, this.row.day); });
     body.createDiv({ cls: 'df-hint', text: '阶段变更请用「更改跟进阶段」;这里不会自动改变阶段。' });

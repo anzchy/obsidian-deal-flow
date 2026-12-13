@@ -7,7 +7,8 @@ const deal = (extra = '') => `---\ndeal_id: d-1\nname: 示例项目甲\naliases:
 describe('normalizeFolderPath', () => {
   it('accepts an absolute path and strips trailing slashes', () => {
     expect(normalizeFolderPath('/Users/x/材料/示例项目甲/')).toBe('/Users/x/材料/示例项目甲');
-    expect(normalizeFolderPath('  /Users/x/a  ')).toBe('/Users/x/a');
+    expect(normalizeFolderPath('/Users/x/a  ')).toBe('/Users/x/a  ');
+    expect(() => normalizeFolderPath('  /Users/x/a')).toThrow('绝对路径');
   });
   it('keeps the root as is', () => { expect(normalizeFolderPath('/')).toBe('/'); });
   it.each(['', '   ', 'relative/path', '../up', './here', '~/docs', 'C:foo'])('rejects %j', p => {
@@ -48,4 +49,8 @@ describe('normalizeFolderPath hardening (audit #11)', () => {
   it.each(['/a/../b', '/a/./b', '/a\u0000b'])('rejects %j', p => {
     expect(() => normalizeFolderPath(p)).toThrowError(FolderError);
   });
+});
+
+it.each(['//server/share','/a\\b','/a\u0085b','/a\u2028b'])('refuses ambiguous or control-containing open path %j', path => {
+  expect(()=>normalizeFolderPath(path)).toThrow(FolderError);
 });
