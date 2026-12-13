@@ -21,6 +21,8 @@ export interface Command { id: string; name: string; callback?: () => unknown }
 
 export class Plugin {
   commands: Command[] = [];
+  views = new Map<string, (leaf: WorkspaceLeaf) => ItemView>();
+  registerView(type: string, create: (leaf: WorkspaceLeaf) => ItemView): void { this.views.set(type, create); }
   constructor(public app: unknown, public manifest: unknown) {}
   addCommand(c: Command): Command { this.commands.push(c); return c; }
   private data: unknown = null;
@@ -78,3 +80,18 @@ export class Modal {
 }
 
 export function normalizePath(p: string): string { return p; }
+
+/** Minimal docked-view surfaces, shared by roster/today tests; no native application calls. */
+export class WorkspaceLeaf {
+  constructor(public app: unknown) {}
+}
+export class ItemView {
+  contentEl = new FakeEl('div');
+  app: unknown;
+  constructor(public leaf: WorkspaceLeaf) { this.app = leaf.app; }
+  getViewType(): string { return ''; }
+  getDisplayText(): string { return ''; }
+  getIcon(): string { return ''; }
+  async onOpen(): Promise<void> {}
+  async onClose(): Promise<void> {}
+}
