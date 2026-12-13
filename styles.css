@@ -253,12 +253,12 @@
 .df-modal.df-folder .df-path-text { white-space: pre-wrap; overflow-wrap: anywhere; height: auto; min-height: var(--df-h); }
 
 /* 公司名册:独立工作区,只使用宿主主题变量。 */
-.df-roster { position: relative; min-height: 100%; padding: 20px; color: var(--text-normal); font-size: 13px; }
-.df-roster .roster-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.df-roster { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; max-height: 100%; overflow: hidden; container-type: inline-size; padding: 20px; color: var(--text-normal); font-size: 13px; }
+.df-roster .roster-toolbar { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
 .df-roster .roster-toolbar h2 { margin: 0 8px 0 0; font-size: 20px; }
 .df-roster .roster-search { flex: 1 1 180px; min-width: 0; }
-.df-roster .roster-layout { display: grid; grid-template-columns: minmax(210px, 290px) minmax(0, 1fr); gap: 20px; }
-.df-roster .roster-list { min-width: 0; max-height: 75vh; overflow: auto; }
+.df-roster .roster-layout { display: grid; flex: 1 1 auto; min-height: 0; grid-template-columns: minmax(210px, 290px) minmax(0, 1fr); gap: 20px; }
+.df-roster .roster-list { min-width: 0; min-height: 0; overflow: auto; }
 .df-roster .roster-group { margin: 16px 0 8px; font-size: 12px; color: var(--text-muted); }
 .df-roster .roster-list button.roster-company {
   box-sizing: border-box; width: 100%; min-width: 0; height: auto; min-height: 0; max-height: none;
@@ -283,7 +283,7 @@
 .df-roster .roster-dot { display: block; font-size: 11px; font-weight: 400; color: var(--text-muted); }
 .df-roster .roster-stale { color: var(--text-error); }
 .df-roster .roster-invested { color: var(--text-success); }
-.df-roster .roster-profile { min-width: 0; padding: 0 8px; }
+.df-roster .roster-profile { min-width: 0; min-height: 0; padding: 0 8px; overflow: auto; }
 .df-roster .roster-project-title { margin: 0 0 6px; font-size: 22px; }
 .df-roster .roster-note-path { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
 .df-roster .roster-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
@@ -296,13 +296,22 @@
 .df-roster .roster-event button { margin: 8px 8px 0 0; }
 .df-roster .roster-message { color: var(--text-error); margin: 8px 0; overflow-wrap: anywhere; }
 .df-roster .roster-message:empty { display: none; }
-.df-roster .roster-drawer { position: absolute; z-index: 10; inset: 0 0 0 auto; width: min(380px, 94%); overflow: auto; padding: 18px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
-.df-roster .roster-drawer .drawer-close { margin-bottom: 12px; }
+.df-roster .roster-drawer { position: absolute; z-index: 10; inset: 0 0 0 auto; width: min(380px, 94%); max-width: 100%; overflow: auto; padding: 18px; border: 1px solid var(--background-modifier-border); border-radius: 12px; color: var(--text-normal); background: var(--background-primary); }
+.df-roster .roster-drawer .drawer-close { align-self: flex-end; }
+.df-roster .drawer-head { position: sticky; top: -18px; z-index: 1; display: flex; flex-direction: column; gap: 8px; padding: 8px 0; margin-bottom: 12px; background: var(--background-primary); border-bottom: 1px solid var(--background-modifier-border); }
+.df-roster .drawer-project-nav { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
+.df-roster .drawer-position { color: var(--text-muted); font-size: 12px; }
+.df-roster .roster-drawer button.roster-button { height: auto; min-height: 30px; min-width: 0; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; color: var(--text-normal); background: var(--background-primary); }
+.df-roster .roster-drawer button.roster-button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 @media (max-width: 700px) {
   .df-roster { padding: 12px; }
-  .df-roster .roster-layout { grid-template-columns: 1fr; }
-  .df-roster .roster-list { max-height: 32vh; }
-  .df-roster .roster-drawer { position: fixed; inset: auto 0 0; width: 100%; max-height: 80vh; }
+  .df-roster .roster-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(90px, .4fr) minmax(0, 1fr); gap: 12px; }
+  .df-roster .roster-list { min-height: 0; }
+  .df-roster .roster-drawer { inset: auto 0 0; width: 100%; max-height: 80%; }
+}
+@container (max-width: 700px) {
+  .df-roster .roster-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(90px, .4fr) minmax(0, 1fr); gap: 12px; }
+  .df-roster .roster-drawer { inset: auto 0 0; width: 100%; max-height: 80%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .df-roster * { transition: none !important; animation: none !important; }
