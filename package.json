@@ -1,6 +1,6 @@
 {
   "name": "obsidian-deal-flow",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "private": true,
   "type": "module",
   "description": "Obsidian plugin: weekly reports, deal ledger and project folders on one timeline.",

@@ -16,6 +16,7 @@ export interface TodayOptions {
   onQuick(): void | Promise<void>;
   onProjects(): void | Promise<void>;
   onReport(): void | Promise<void>;
+  onMeeting?: () => void | Promise<void>;
   today?: () => string;
 }
 
@@ -151,6 +152,7 @@ export class TodayView extends ItemView {
     });
     this.button(nav, '项目', 'nav-projects', () => this.options.onProjects());
     this.button(nav, '周报', 'nav-report', () => this.options.onReport());
+    if (this.options.onMeeting) this.button(nav, '例会', 'nav-meeting', () => this.options.onMeeting!());
     const main = root.createDiv({ cls: 'today-main' });
     const head = main.createDiv({ cls: 'today-head' });
     head.createEl('h2', { text: '今天' });

@@ -44,8 +44,8 @@ it('registers a visible ribbon and command without startup focus takeover, and r
   await p.commands.find(command => command.id === 'open-today')!.callback();
   expect(fake.leaves.filter(leaf => leaf.type === TODAY_VIEW)).toHaveLength(1);
   const view = fake.leaves.find(leaf => leaf.type === TODAY_VIEW)!.view!;
-  for (const cls of ['nav-today','nav-projects','nav-report','quick-top','quick-bottom']) expect(root(view).find('button',cls)).toBeDefined();
-  expect(root(view).all().some(el => el.tag === 'button' && el.text.includes('例会'))).toBe(false);
+  for (const cls of ['nav-today','nav-projects','nav-report','nav-meeting','quick-top','quick-bottom']) expect(root(view).find('button',cls)).toBeDefined();
+  expect(root(view).all().some(el => el.tag === 'button' && el.text.includes('例会'))).toBe(true);
 });
 
 it('updates local todos live, opens the common completion confirmation and moves one progress into today records', async () => {

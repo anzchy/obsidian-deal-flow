@@ -24,6 +24,8 @@ export class BaseUpdateModal extends Modal {
     private readonly updates: readonly BaseUpdate[],
     private readonly onUpdate: (update: BaseUpdate) => Promise<{ backupPath: string }>,
     private readonly onKeep: (update: BaseUpdate) => Promise<void>,
+    /** 弹窗关闭时(任何方式:稍后、Esc、关闭按钮、处理完最后一项)调用,供调用方允许再次检查。 */
+    private readonly onClosed: () => void = () => undefined,
   ) {
     super(app);
     styleModal(this);
@@ -39,6 +41,7 @@ export class BaseUpdateModal extends Modal {
     this.buttons = [];
     this.primaryBtn = null;
     this.contentEl.empty();
+    this.onClosed();
   }
 
   private current(): BaseUpdate | undefined {
