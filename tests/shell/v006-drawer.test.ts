@@ -37,18 +37,19 @@ async function setup() {
   return { fake, app, deals, engagement, view, root, rows, row, drawer };
 }
 
-it('clicking a project opens its labelled drawer, preserves the dossier and every persisted note, and Esc restores focus', async () => {
+it('clicking a project replaces the dossier with labelled details, preserves every persisted note, and Esc restores focus', async () => {
   const subject = await setup(), before = new Map(subject.fake.store), selected = subject.deals[0]!;
   subject.row(selected.id).fire('click');
   const drawer = subject.drawer(); expect(drawer).toBeDefined();
-  expect((subject.root.find('div', 'roster-profile') as unknown as { inert: boolean }).inert).toBe(true);
+  expect(subject.root.find('div', 'roster-profile')!.hidden).toBe(true);
+  expect((subject.root.find('div', 'roster-profile') as unknown as { inert?: boolean }).inert).not.toBe(true);
   expect(subject.row(selected.id).disabled).toBe(false);
   expect(drawer.attrs.role).toBe('region');
   const heading = drawer.find('h2', 'roster-project-title')!;
   expect(drawer.attrs['aria-labelledby']).toBe(heading.attrs.id);
   expect(subject.row(selected.id).attrs['aria-controls']).toBe(drawer.attrs.id);
   expect(subject.row(selected.id).attrs['aria-expanded']).toBe('true');
-  expect(subject.root.find('div', 'roster-profile')!.find('h2', 'roster-project-title')!.text).toBe(selected.name);
+  expect(subject.root.find('div', 'roster-profile')!.find('button')).toBeUndefined();
   expect(drawer.all().map(element => element.text).join('|')).toContain('抽屉时间线原文');
   expect(drawer.find('button', 'drawer-open-folder')).toBeDefined();
   expect(drawer.find('button', 'drawer-close')!.focused).toBe(true);
@@ -56,7 +57,8 @@ it('clicking a project opens its labelled drawer, preserves the dossier and ever
   expect(subject.drawer()).toBeUndefined();
   expect(subject.row(selected.id).focused).toBe(true);
   expect(subject.row(selected.id).attrs['aria-expanded']).toBe('false');
-  expect((subject.root.find('div', 'roster-profile') as unknown as { inert: boolean }).inert).toBe(false);
+  expect(subject.root.find('div', 'roster-profile')!.hidden).toBe(false);
+  expect((subject.root.find('div', 'roster-profile') as unknown as { inert?: boolean }).inert).not.toBe(true);
   expect(subject.fake.store).toEqual(before);
 });
 
@@ -131,5 +133,36 @@ it('the roster offers the native project table without rewriting a user-customiz
   const before = new Map(subject.fake.store);
   subject.root.find('button', 'roster-open-base')!.fire('click'); await tick();
   expect(subject.fake.opened.at(-1)).toBe(path);
+  expect(subject.fake.store).toEqual(before);
+});
+
+it('F1: opening details replaces the dossier in its layout slot so no visible inactive controls remain', async () => {
+  const subject = await setup(), selected = subject.deals[0]!;
+  const before = new Map(subject.fake.store);
+  subject.row(selected.id).fire('click');
+  const profile = subject.root.find('div', 'roster-profile')!;
+  const existingButton = profile.find('button', 'roster-open-project');
+  console.info('F1 interaction state', JSON.stringify({
+    profileHidden: profile.hidden,
+    profileInert: (profile as unknown as { inert?: boolean }).inert ?? false,
+    profileOpenButtonExists: !!existingButton,
+    profileOpenButtonDisabled: existingButton?.disabled ?? null,
+    drawerParent: subject.drawer().parentElement?.cls,
+  }));
+  expect(profile.hidden).toBe(true);
+  expect((profile as unknown as { inert?: boolean }).inert).not.toBe(true);
+  expect(profile.find('button')).toBeUndefined();
+  expect(subject.drawer().parentElement?.cls).toBe('roster-layout');
+  const count = subject.fake.opened.length;
+  subject.drawer().find('button', 'roster-open-project')!.fire('click'); await tick();
+  expect(subject.fake.opened.length).toBe(count + 1);
+  expect(subject.fake.opened.at(-1)).toBe(selected.path);
+  subject.root.find('div', 'df-roster')!.fire('keydown', { key: 'Escape', preventDefault() {} });
+  const restored = subject.root.find('div', 'roster-profile')!;
+  expect(restored.hidden).toBe(false);
+  expect(restored.find('h2', 'roster-project-title')!.text).toBe(selected.name);
+  restored.find('button', 'roster-open-project')!.fire('click'); await tick();
+  expect(subject.fake.opened.length).toBe(count + 2);
+  expect(subject.row(selected.id).attrs['aria-expanded']).toBe('false');
   expect(subject.fake.store).toEqual(before);
 });

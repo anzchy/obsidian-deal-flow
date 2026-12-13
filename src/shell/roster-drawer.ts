@@ -1,5 +1,6 @@
 export interface DrawerCompany { key: string; name: string }
 export interface DrawerContent {
+  host: HTMLElement;
   companies: readonly DrawerCompany[];
   selected: string;
   close: () => void;
@@ -52,7 +53,7 @@ export class RosterDrawer {
 
   draw(options: DrawerContent): void {
     this.clear();
-    const drawer = this.root.createEl('aside', {
+    const drawer = options.host.createEl('aside', {
       cls: 'roster-drawer', attr: { id: this.id, role: 'region', 'aria-labelledby': this.headingId },
     });
     this.element = drawer;

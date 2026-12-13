@@ -41,7 +41,7 @@ it('drawer controls override a native fixed button height and retain a visible f
   expect(controls).toMatch(/line-height:\s*1\.4/);
   expect(rule('.df-roster .roster-drawer button.roster-button:focus-visible')).toMatch(/outline:.*var\(--interactive-accent\)/);
 });
-it('the sheet is constrained by its pane, including narrow split panes in a wide window', () => {
+it('the replacement detail panel is constrained by its pane, including narrow split panes', () => {
   const root = rule('.df-roster');
   expect(root).toMatch(/(?:^|;)\s*height:\s*100%/);
   expect(root).toMatch(/max-height:\s*100%/);
@@ -49,7 +49,7 @@ it('the sheet is constrained by its pane, including narrow split panes in a wide
   expect(rule('.df-roster .roster-layout')).toMatch(/min-height:\s*0/);
   expect(css).toMatch(/@container\s*\(max-width:\s*700px\)/);
   const drawer = rule('.df-roster .roster-drawer');
-  expect(drawer).toMatch(/position:\s*absolute/);
+  expect(drawer).toMatch(/position:\s*relative/);
   expect(drawer).toMatch(/overflow:\s*auto/);
   expect(css).not.toMatch(/\.df-roster \.roster-drawer\s*\{[^}]*position:\s*fixed/);
 });

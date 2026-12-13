@@ -284,6 +284,7 @@
 .df-roster .roster-stale { color: var(--text-error); }
 .df-roster .roster-invested { color: var(--text-success); }
 .df-roster .roster-profile { min-width: 0; min-height: 0; padding: 0 8px; overflow: auto; }
+.df-roster .roster-profile[hidden] { display: none; }
 .df-roster .roster-project-title { margin: 0 0 6px; font-size: 22px; }
 .df-roster .roster-note-path { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
 .df-roster .roster-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
@@ -296,7 +297,7 @@
 .df-roster .roster-event button { margin: 8px 8px 0 0; }
 .df-roster .roster-message { color: var(--text-error); margin: 8px 0; overflow-wrap: anywhere; }
 .df-roster .roster-message:empty { display: none; }
-.df-roster .roster-drawer { position: absolute; z-index: 10; inset: 0 0 0 auto; width: min(380px, 94%); max-width: 100%; overflow: auto; padding: 18px; border: 1px solid var(--background-modifier-border); border-radius: 12px; color: var(--text-normal); background: var(--background-primary); }
+.df-roster .roster-drawer { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; max-width: 100%; max-height: none; overflow: auto; padding: 18px; border: 1px solid var(--background-modifier-border); border-radius: 12px; color: var(--text-normal); background: var(--background-primary); }
 .df-roster .roster-drawer .drawer-close { align-self: flex-end; }
 .df-roster .drawer-head { position: sticky; top: -18px; z-index: 1; display: flex; flex-direction: column; gap: 8px; padding: 8px 0; margin-bottom: 12px; background: var(--background-primary); border-bottom: 1px solid var(--background-modifier-border); }
 .df-roster .drawer-project-nav { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
@@ -307,11 +308,9 @@
   .df-roster { padding: 12px; }
   .df-roster .roster-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(90px, .4fr) minmax(0, 1fr); gap: 12px; }
   .df-roster .roster-list { min-height: 0; }
-  .df-roster .roster-drawer { inset: auto 0 0; width: 100%; max-height: 80%; }
 }
 @container (max-width: 700px) {
   .df-roster .roster-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(90px, .4fr) minmax(0, 1fr); gap: 12px; }
-  .df-roster .roster-drawer { inset: auto 0 0; width: 100%; max-height: 80%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .df-roster * { transition: none !important; animation: none !important; }

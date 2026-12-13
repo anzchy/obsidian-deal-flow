@@ -23,6 +23,7 @@ export class RosterView extends ItemView {
   private root: HTMLElement | null = null;
   private list: HTMLElement | null = null;
   private profile: HTMLElement | null = null;
+  private layout: HTMLElement | null = null;
   private status: HTMLElement | null = null;
   private details: RosterDrawer | null = null;
   private renderingDetails = false;
@@ -69,7 +70,7 @@ export class RosterView extends ItemView {
     this.details = null;
     this.selectedRow = null;
     this.shown = [];
-    this.root = this.list = this.profile = this.status = this.search = null;
+    this.root = this.list = this.profile = this.layout = this.status = this.search = null;
     this.contentEl.empty();
   }
 
@@ -155,6 +156,7 @@ export class RosterView extends ItemView {
     this.button(toolbar, '新建项目', 'roster-new-project', () => this.services.newProject());
     this.status = this.root.createDiv({ cls: 'roster-message', attr: { role: 'status', 'aria-live': 'polite' } });
     const layout = this.root.createDiv({ cls: 'roster-layout' });
+    this.layout = layout;
     this.list = layout.createDiv({ cls: 'roster-list', attr: { 'aria-label': '公司名册' } });
     this.profile = layout.createDiv({ cls: 'roster-profile', attr: { 'aria-label': '公司档案' } });
     this.root.addEventListener('keydown', (event: KeyboardEvent) => {
@@ -183,17 +185,18 @@ export class RosterView extends ItemView {
       this.list.createDiv({ text: '没有匹配的项目。' });
       this.profile.createDiv({ text: '新建项目后即可在这里查看档案。' });
       this.drawerOpen = false;
-      this.profile.inert = false;
+      this.profile.hidden = false;
       if (focus) this.search?.focus();
       return;
     }
     const project = shown.find(item => projectKey(item) === this.selected)!;
-    // Only the covered dossier is inert; the company list and toolbar remain non-modal.
-    this.profile.inert = this.drawerOpen;
-    this.drawProfile(this.profile, project, false);
+    // One actionable detail region occupies the dossier slot at every pane width.
+    this.profile.hidden = this.drawerOpen;
     if (this.drawerOpen) {
       this.drawDetails(project);
       if (focus) this.details?.focus(focus);
+    } else {
+      this.drawProfile(this.profile, project, false);
     }
   }
 
@@ -254,6 +257,7 @@ export class RosterView extends ItemView {
 
   private drawDetails(project: RosterProject): void {
     this.details?.draw({
+      host: this.layout!,
       companies: this.shown.map(item => ({ key: projectKey(item), name: item.deal.name })),
       selected: projectKey(project), close: () => this.closeDetails(),
       select: (key, focus) => {
