@@ -184,9 +184,10 @@ export class RosterView extends ItemView {
       for (const project of members) {
         const selected = this.selected === projectKey(project);
         const row = this.list!.createEl('button', {
-          text: project.deal.name, cls: 'roster-company',
+          cls: 'roster-company',
           attr: { 'aria-pressed': String(selected), 'data-deal-id': project.deal.id },
         });
+        row.createEl('span', { text: project.deal.name, cls: 'roster-company-name' });
         if (selected) this.selectedRow = row;
         row.addEventListener('click', () => {
           this.showFeedback('');

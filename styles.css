@@ -260,7 +260,20 @@
 .df-roster .roster-layout { display: grid; grid-template-columns: minmax(210px, 290px) minmax(0, 1fr); gap: 20px; }
 .df-roster .roster-list { min-width: 0; max-height: 75vh; overflow: auto; }
 .df-roster .roster-group { margin: 16px 0 8px; font-size: 12px; color: var(--text-muted); }
-.df-roster button.roster-company { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-bottom: 6px; padding: 10px; text-align: left; white-space: normal; }
+.df-roster .roster-list button.roster-company {
+  box-sizing: border-box; width: 100%; min-width: 0; height: auto; min-height: 0; max-height: none;
+  display: flex; flex-direction: column; flex-shrink: 0; align-items: stretch; justify-content: flex-start;
+  gap: 3px; margin: 0 0 6px; padding: 8px 10px; line-height: 1.4; text-align: left;
+  white-space: normal; overflow: visible; overflow-wrap: anywhere;
+  color: var(--text-normal); background: var(--background-primary); border: 1px solid var(--background-modifier-border);
+}
+.df-roster .roster-company-name, .df-roster .roster-dot {
+  display: block; min-width: 0; max-width: 100%; flex-shrink: 0; line-height: 1.4;
+  white-space: normal; overflow-wrap: anywhere; overflow: visible;
+}
+.df-roster .roster-company-name { font-weight: 600; }
+.df-roster .roster-list button.roster-company[aria-pressed="true"] { border-color: var(--text-normal); background: var(--background-secondary); }
+.df-roster .roster-list button.roster-company:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
 .df-roster button { font: inherit; color: var(--text-normal); background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 8px; box-shadow: none; cursor: pointer; }
 .df-roster button:hover:not(:disabled) { background: var(--background-modifier-hover); }
 .df-roster button:focus-visible, .df-roster input:focus-visible, .df-roster select:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
