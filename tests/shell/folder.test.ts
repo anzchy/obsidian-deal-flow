@@ -168,3 +168,11 @@ describe('FolderModal submits the chosen same-name project (audit low)', () => {
     expect(out).toEqual([['d-2bbbbbbb', '/新路径']]);
   });
 });
+
+it('registering refuses a changed project identity and retains the complete current note', async () => {
+  const {fake,deal}=await seed(); const before=fake.store.get(deal.path)!.replace(deal.id,'d-another');
+  const process=fake.app.vault.process;
+  fake.app.vault.process=(file,fn)=>{fake.store.set(file.path,before);return process(file,fn);};
+  await expect(registerFolder(fake.app as never,deal.id,'/fictional/path',okPort)).rejects.toThrow('身份');
+  expect(fake.store.get(deal.path)).toBe(before);
+});

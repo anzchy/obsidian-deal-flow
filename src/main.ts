@@ -1,3 +1,6 @@
+import { folderActions } from './shell/folder-actions';
+import { systemFolderOpener, type FolderOpener } from './shell/open-folder';
+import { systemFolderPort, type FolderPort } from './shell/folder-port';
 import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
@@ -26,6 +29,8 @@ import { reportErrors } from './shell/report';
 import { WritesPausedError } from './shell/lock';
 
 export default class DealFlowPlugin extends Plugin {
+  folderPort: FolderPort = systemFolderPort;
+  folderOpener: FolderOpener = systemFolderOpener;
   private dataChain: Promise<unknown> = Promise.resolve();
 
   /**
@@ -109,6 +114,14 @@ export default class DealFlowPlugin extends Plugin {
           new Notice(`已为「${dealLabels(deals)[dealId] ?? dealId}」新建跟进:${engagement.fund} · ${engagement.stage ?? '线索'}`);
           for (const w of warnings) new Notice(w, 15000);
         }, listEngagements(files)).open();
+      }),
+    });
+    this.addCommand({
+      id: 'open-folder', name: '在 Finder 中打开',
+      callback: () => reportErrors(async () => {
+        const files = await readVaultFiles(this.app);
+        const selected = listDeals(files).find(d => d.path === this.app.workspace.getActiveFile()?.path)?.id ?? null;
+        await folderActions(this.app, this.folderPort, this.folderOpener).picker(selected);
       }),
     });
     this.addCommand({

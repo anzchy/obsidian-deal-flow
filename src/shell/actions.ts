@@ -81,10 +81,15 @@ export function createEngagementAndOpen(
 export function registerFolder(app: App, dealId: string, rawPath: string, port: FolderPort = systemFolderPort): Promise<string> {
   return serialized(async () => {
     const path = normalizeFolderPath(rawPath);
-    const deal = listDeals(await readVaultFiles(app)).find(d => d.id === dealId);
+    const matches = listDeals(await readVaultFiles(app)).filter(d => d.id === dealId);
+    if (matches.length > 1) throw new Error('项目 ID 重复,请先检查项目数据。');
+    const deal = matches[0];
     if (!deal) throw new Error('找不到这个项目,请重新选择。');
     port.assertDirectory(path);
-    await modifyNote(app, deal.path, c => setDefaultFolder(c, path));
+    await modifyNote(app, deal.path, c => {
+      if (listDeals(new Map([[deal.path, c]]))[0]?.id !== dealId) throw new Error('项目身份在登记期间改变,未登记材料夹,请重新选择。');
+      return setDefaultFolder(c, path);
+    });
     return path;
   });
 }

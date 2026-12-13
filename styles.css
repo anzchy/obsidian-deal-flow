@@ -248,3 +248,6 @@
 .df-modal textarea { box-sizing: border-box; width: 100%; min-height: 72px; padding: 8px 10px; font: inherit; color: var(--df-text); background: var(--df-bg); border: 1px solid var(--df-border); border-radius: var(--df-r-control); resize: vertical; }
 .df-modal textarea:focus-visible { outline: none; border-color: var(--df-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-accent) 22%, transparent); }
 .df-modal textarea:disabled { opacity: .5; cursor: default; }
+
+/* 材料夹弹窗按实际目录名显示空白，不把相近路径混成一个。 */
+.df-modal.df-folder .df-path-text { white-space: pre-wrap; overflow-wrap: anywhere; height: auto; min-height: var(--df-h); }

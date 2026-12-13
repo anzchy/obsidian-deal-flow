@@ -159,8 +159,8 @@
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
 |---|---|---|---|---|---|---|---|
 | FOLD-01 | 登记默认材料夹 | Shipped | 真机 | S4 | US47 | `src/core/folders.ts`、`src/shell/actions.ts`、`src/shell/FolderModal.ts`、`src/shell/folder-port.ts`、`src/main.ts` | 给项目登记一个本地目录并设为默认;只记录路径,不复制、不移动文件 范围说明:命令面板入口、替换、重启后仍在已真机通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「项目抽屉」入口随 #21;未做系统目录选择框;多材料夹与标签属 FOLD-05(v1.1);同名项目在选择器中可区分、跟进与材料夹写给所选项目已真机通过(Codex Computer Use,[SAMENAME-2026-12-04](validation/SAMENAME-RETEST-2026-12-04.md));骨架 J1+J2 真机复验通过([SKELETON-J1J2-2026-12-04](validation/SKELETON-J1J2-2026-12-04.md)) |
-| FOLD-02 | 在 Finder 中打开 | Absent | 无 | S4 | US48 | — | 项目抽屉里点「在 Finder 中打开」或命令面板同名命令:macOS 打开该目录本身(不是选中它);两个入口都要验 |
-| FOLD-03 | 路径不存在的提示 | Absent | 无 | S4 | US50 | — | 目录被移走后点打开:提示路径不存在,可重新选择;插件不报错、不静默无反应 |
+| FOLD-02 | 在 Finder 中打开 | Partial | 集成 | S4 | US48 | `src/core/folders.ts`、`src/shell/open-folder.ts`、`src/shell/folder-actions.ts`、`src/shell/OpenFolderModal.ts`、`src/main.ts`、`tests/shell/open-folder.test.ts` | 项目抽屉里点「在 Finder 中打开」或命令面板同名命令:macOS 打开该目录本身(不是选中它);两个入口都要验 限制：命令 `open-folder` 已接入，按所选项目最后读盘核对身份与展示路径、核实绝对目录后只调用 shell.openPath；失效时可重新登记并打开刚保存的路径。路径保留真实目录名末尾空白并要求确认，新版 #72 属性写入白名单原样保留。名册抽屉入口随 #21 接入；真正 Finder 与两个入口均真机未验。 |
+| FOLD-03 | 路径不存在的提示 | Partial | 集成 | S4 | US50 | `src/shell/open-folder.ts`、`src/shell/folder-actions.ts`、`src/shell/FolderModal.ts`、`tests/shell/open-folder.test.ts` | 目录被移走后点打开:提示路径不存在,可重新选择;插件不报错、不静默无反应 限制：命令入口模拟磁盘覆盖目录移走、文件冒充目录、权限错误、路径被同步改过、重新选择及打开器失败；显示原因并保留输入，路径不可用不调用打开器。名册抽屉随 #21 接入，真实 Finder 真机未验。 |
 | FOLD-04 | 不改动用户文件 | Partial | 真机 | S4 | US51 | `tests/shell/folder.test.ts`、`src/shell/folder-port.ts` | 登记与打开后,材料夹内的文件与目录名、修改时间都未变化 限制：登记不改动材料夹:自动化(真实文件系统)与真机 Finder 核对均通过([T05-2026-12-03](validation/T05-folder-2026-12-03.md));「打开」之后不变属 #17,未验 |
 | FOLD-05 | 多材料夹与标签 | Absent | 无 | V1.1 | US46、US49 | — | 给项目登记多个带标签的材料夹并在它们之间切换打开 |
 
