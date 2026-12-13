@@ -30,8 +30,8 @@ describe('styles.css', () => {
     expect(selectors().length).toBeGreaterThan(40);
   });
 
-  it('scopes every rule under .df-modal so nothing leaks into the rest of Obsidian', () => {
-    const scoped = new RegExp(`^(\\.theme-(light|dark) )?\\.df-modal${END}`);
+  it('scopes every rule under a known plugin root so nothing leaks into the rest of Obsidian', () => {
+    const scoped = new RegExp(`^(\\.theme-(light|dark) )?\\.df-(modal|roster|today)${END}`);
     expect(selectors().filter(s => !scoped.test(s))).toEqual([]);
   });
 
