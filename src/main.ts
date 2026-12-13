@@ -1,3 +1,5 @@
+import { RosterView, openRoster, ROSTER_VIEW } from './shell/RosterView';
+import { rosterServices } from './shell/roster-actions';
 import { folderActions } from './shell/folder-actions';
 import { systemFolderOpener, type FolderOpener } from './shell/open-folder';
 import { systemFolderPort, type FolderPort } from './shell/folder-port';
@@ -58,6 +60,13 @@ export default class DealFlowPlugin extends Plugin {
       return;
     }
 
+    this.registerView(ROSTER_VIEW, leaf => {
+      let view: RosterView;
+      view = new RosterView(leaf, rosterServices(this.app, this.folderPort, this.folderOpener,
+        async () => ((await this.loadData()) as { author?: string } | null)?.author ?? '',
+        author => this.patchData(base => ({ ...base, author })), id => view.refresh(id)));
+      return view;
+    });
     this.addCommand({
       id: 'new-deal',
       name: '新建项目',
@@ -244,7 +253,8 @@ export default class DealFlowPlugin extends Plugin {
         }).open();
       }),
     });
-    this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openLedger(this.app)) });
+    this.addCommand({ id: 'open-ledger', name: '打开项目台账', callback: () => reportErrors(() => openRoster(this.app)) });
+    this.addCommand({ id: 'open-project-table', name: '打开项目表格', callback: () => reportErrors(() => openLedger(this.app)) });
     // 打开前检查同名文件是否仍是插件的受管模板,不是就先提示(审计 M2)
     const openManaged = async (path: string): Promise<void> =>
       openBase(this.app, path, msg => new Notice(msg, 15000), readRecordedBaseVersions(await this.loadData()));

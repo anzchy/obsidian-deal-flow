@@ -38,13 +38,13 @@ export function ensureScaffold(app: App): Promise<number> {
 }
 
 /** 新建项目并打开它。项目页内嵌的 .base 也一并保证存在。 */
-export function createDealAndOpen(app: App, input: NewDealInput, random: () => string = randomHex): Promise<Deal> {
+export function createDealAndOpen(app: App, input: NewDealInput, random: () => string = randomHex, open = true): Promise<Deal> {
   return serialized(async () => {
     const files = await readVaultFiles(app);
     const { deal, writes } = createDeal(files, input, random);
     const created = await applyWrites(app, [...ensureBaseFiles(files), ...writes]);
     const note = created.find(f => f.path === deal.path);
-    if (note) await app.workspace.getLeaf(false).openFile(note);
+    if (note && open) await app.workspace.getLeaf(false).openFile(note);
     return deal;
   });
 }
@@ -56,7 +56,7 @@ export function createDealAndOpen(app: App, input: NewDealInput, random: () => s
  * 崩溃恢复的边界:如果恰好在「跟进笔记已建、项目笔记还没写」之间崩溃,不经保存日志;下次启动的重建会按跟进与事件补上项目的摘要与派生属性。
  */
 export function createEngagementAndOpen(
-  app: App, input: NewEngagementInput, random: () => string = randomHex, today: string = localToday(),
+  app: App, input: NewEngagementInput, random: () => string = randomHex, today: string = localToday(), open = true,
 ): Promise<{ engagement: Engagement; dealPath: string; warnings: string[] }> {
   return serialized(async () => {
     const files = await readVaultFiles(app, true);
@@ -72,7 +72,7 @@ export function createEngagementAndOpen(
       throw e;
     }
     const note = asFile(app, dealPath);
-    if (note) await app.workspace.getLeaf(false).openFile(note);
+    if (note && open) await app.workspace.getLeaf(false).openFile(note);
     return { engagement, dealPath, warnings };
   });
 }

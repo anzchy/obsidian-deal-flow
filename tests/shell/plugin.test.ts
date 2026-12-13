@@ -41,9 +41,9 @@ describe('plugin shell', () => {
     expect(Notice.messages.join('\n')).toContain('1.14.4');
   });
 
-  it('opens the ledger base, creating it first if needed', async () => {
+  it('keeps the original ledger base available through its table command', async () => {
     const { fake, cmd } = await boot();
-    await cmd('open-ledger').callback!();
+    await cmd('open-project-table').callback!();
     expect(fake.opened).toEqual(['视图/项目.base']);
   });
 
