@@ -63,3 +63,31 @@ describe('styles.css', () => {
     expect(lum(stroke(dark))).toBeGreaterThan(150);
   });
 });
+
+describe('report-specific table width', () => {
+  it('fits a 1060px table inside the report modal on desktop and bounds it to the viewport', () => {
+    const report = css.match(/\.df-modal\.df-wide\.df-report\s*\{([^}]+)\}/)?.[1] ?? '';
+    const width = Number(report.match(/--dialog-width:\s*(\d+)px/)?.[1]);
+    expect(width).toBeGreaterThanOrEqual(1060 + 44);
+    expect(width).toBeLessThanOrEqual(1200);
+    expect(report).toMatch(/max-width:\s*94vw/);
+    expect(css).toMatch(/width:\s*min\(var\(--dialog-width\),\s*94vw\)/);
+    expect(css).toMatch(/\.df-modal\.df-wide\s*\{\s*--dialog-width:\s*720px/);
+    expect(css).toMatch(/--dialog-width:\s*460px/);
+    const scroll = css.match(/\.df-modal\.df-wide\.df-report\s+\.report-table\s*\{([^}]+)\}/)?.[1] ?? '';
+    expect(scroll).toMatch(/max-width:\s*100%/); expect(scroll).toMatch(/overflow-x:\s*auto/);
+  });
+});
+
+describe('audit M3 visible errors and shared input styling', () => {
+  it('shows errors in red and lets long draft statuses wrap without truncation', () => {
+    expect(css).toMatch(/\.df-modal \.df-error\s*\{[^}]*color:\s*var\(--df-bad\)/);
+    const status = css.match(/\.df-modal \.draft-status\s*\{([^}]+)\}/)?.[1] ?? '';
+    expect(status).toMatch(/height:\s*auto/); expect(status).toMatch(/white-space:\s*normal/); expect(status).toMatch(/overflow:\s*visible/);
+  });
+  it('styles all date fields and all modal textareas rather than only affairs', () => {
+    expect(css).toMatch(/\.df-modal input\[type="date"\][^{]*\{/);
+    expect(css).toMatch(/\.df-modal textarea\s*\{[^}]*border/);
+    expect(css).toMatch(/\.df-modal textarea:focus-visible/);
+  });
+});

@@ -115,6 +115,7 @@ describe('ReportModal project suggestions (DEAL-02)', () => {
     const el = (m as unknown as { contentEl: FakeEl }).contentEl;
     const row = el.find('div', 'deal-flow-rows')!.children[0]!;
     const s = row.find('select', 'deal')!; s.value = 'd-2'; s.fire('change');
+    el.find('input', 'text')!.value = '电话沟通'; el.find('input', 'text')!.fire('input');
     el.find('button', 'save')!.fire('click');
     expect(el.find('input', 'deal-filter')!.disabled).toBe(true);
     expect(el.find('select', 'deal')!.disabled).toBe(true);

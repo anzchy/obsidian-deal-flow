@@ -75,7 +75,7 @@
 .df-modal .df-week-picker[hidden], .df-modal .week-note:empty { display: none; }
 
 .df-modal input[type="text"],
-.df-modal input.week-date,
+.df-modal input[type="date"],
 .df-modal select {
   box-sizing: border-box; width: 100%; height: var(--df-h);
   padding: 0 10px; font: inherit; font-size: 13px; color: var(--df-text);
@@ -94,10 +94,10 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%23c4c4cc' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
 }
 .df-modal input[type="text"]:hover,
-.df-modal input.week-date:hover,
+.df-modal input[type="date"]:hover,
 .df-modal select:hover { border-color: var(--df-faint); }
 .df-modal input[type="text"]:focus-visible,
-.df-modal input.week-date:focus-visible,
+.df-modal input[type="date"]:focus-visible,
 .df-modal select:focus-visible { border-color: var(--df-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-accent) 22%, transparent); }
 .df-modal input:disabled, .df-modal select:disabled { opacity: .5; cursor: default; background-color: var(--df-surface); }
 .df-modal select option { background: var(--df-bg); color: var(--df-text); }
@@ -198,3 +198,53 @@
   .df-modal .df-head, .df-modal .df-body, .df-modal .df-foot { padding-left: 16px; padding-right: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .df-modal * { transition: none !important; animation: none !important; } }
+
+/* 快速记录:主内容一行,次要字段在宽窗口并排。 */
+.df-modal .df-capture-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 560px) {
+  .df-modal .df-capture-meta { grid-template-columns: 1fr; gap: 0; }
+}
+
+/* 周报专用录入表：DOM 和视觉列顺序一致，窄窗口横向滚动保留列头。 */
+.df-modal .report-table { overflow-x: auto; }
+.df-modal .report-table-head,
+.df-modal .report-table .df-row {
+  display: grid; grid-template-columns: minmax(150px, 1.2fr) 82px minmax(200px, 2fr) 118px minmax(140px, 1fr) minmax(160px, 1fr) 116px;
+  min-width: 1060px; gap: 8px; align-items: start;
+}
+.df-modal .report-table-head { padding: 8px 0; color: var(--df-muted); font-size: 12px; font-weight: 600; }
+.df-modal .report-table .df-row { padding: 8px 0; border-top: 1px solid var(--df-border-subtle); }
+.df-modal .report-cell { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.df-modal .report-cell input, .df-modal .report-cell select { width: 100%; min-width: 0; }
+.df-modal .report-cell .df-row-stage { flex-direction: column; align-items: stretch; }
+.df-modal .report-cell .df-note { height: auto; min-height: 36px; white-space: normal; }
+.df-modal .report-cell.report-actions { flex-direction: row; flex-wrap: wrap; }
+.df-modal .row-problems { grid-column: 1 / -1; font-size: 12px; }
+.df-modal .row-problems:empty { display: none; }
+.df-modal .recent-projects { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.df-modal .report-validation { max-width: 280px; white-space: normal; }
+/* 周月日历:只在显式展开后显示,待保存输入以虚线和文字共同标识。 */
+.df-modal .df-week-calendar { border: 1px solid var(--background-modifier-border); border-radius: 6px; margin-bottom: 12px; padding: 8px; }
+.df-modal .df-week-calendar .calendar-head { display: flex; gap: 6px; flex-wrap: wrap; }
+.df-modal .df-week-calendar .calendar-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
+.df-modal .df-week-calendar .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.df-modal .df-week-calendar .calendar-week { display: contents; }
+.df-modal .df-week-calendar .calendar-coverage { grid-column: 1 / -1; font-size: 12px; color: var(--text-muted); padding-top: 6px; }
+.df-modal .df-week-calendar .calendar-weekday { text-align: center; font-size: 11px; color: var(--text-muted); }
+.df-modal .df-week-calendar .calendar-cell { min-width: 0; }
+.df-modal .df-week-calendar button.calendar-day { width: 100%; padding: 3px; font-size: 12px; }
+.df-modal .df-week-calendar button.calendar-day[aria-pressed="true"] { border-color: var(--text-normal); font-weight: 600; }
+.df-modal .df-week-calendar .calendar-item { padding: 4px; margin-top: 4px; overflow-wrap: anywhere; border: 1px solid var(--background-modifier-border); border-radius: 4px; font-size: 11px; }
+.df-modal .df-week-calendar .calendar-draft { border-style: dashed; }
+
+/* 仅周报表格扩宽；其他 wide 弹窗继续使用原来的 720px。 */
+.df-modal.df-wide.df-report { --dialog-width: 1160px; max-width: 94vw; }
+.df-modal.df-wide.df-report .report-table { min-width: 0; max-width: 100%; overflow-x: auto; }
+
+/* Audit M3: long recovery instructions and all local-only text controls remain readable. */
+.df-modal .df-error { color: var(--df-bad); }
+.df-modal .draft-status { height: auto; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.df-modal .report-inline { min-width: 0; margin: 0; padding: 0; border: 0; }
+.df-modal textarea { box-sizing: border-box; width: 100%; min-height: 72px; padding: 8px 10px; font: inherit; color: var(--df-text); background: var(--df-bg); border: 1px solid var(--df-border); border-radius: var(--df-r-control); resize: vertical; }
+.df-modal textarea:focus-visible { outline: none; border-color: var(--df-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--df-accent) 22%, transparent); }
+.df-modal textarea:disabled { opacity: .5; cursor: default; }

@@ -144,8 +144,12 @@ function stageProblems(r: Row, engagementId: string | null, es: readonly Engagem
  * 锁定的原记录不在这里校验(由 buildSave 核对它没被动过);它们的跟进算作本周报里已经变过一次。
  */
 export function validateRows(vault: VaultFiles, rows: readonly Row[], week: string, originals?: ReadonlyMap<string, Row>): string[][] {
-  const ids = new Set(listDeals(vault).map(d => d.id));
-  const engagements = listEngagements(vault);
+  return validateRowsWithEntities(listDeals(vault), listEngagements(vault), rows, week, originals);
+}
+
+/** Same validator for the editable table and final save; UI never invents a weaker rule. */
+export function validateRowsWithEntities(deals: readonly Deal[], engagements: readonly Engagement[], rows: readonly Row[], week: string, originals?: ReadonlyMap<string, Row>): string[][] {
+  const ids = new Set(deals.map(d => d.id));
   const days = isValidDate(week) ? new Set([0, 1, 2, 3, 4, 5, 6].map(k => addDays(week, k))) : new Set<string>();
   const changed = new Set<string>(); // 本份周报里已经有阶段变化的跟进:同一条跟进一份周报只能变一次
   // 只有真的记录过阶段变化的旧记录才占用「本周报一次」;只是受保护(不可删改)的不算
