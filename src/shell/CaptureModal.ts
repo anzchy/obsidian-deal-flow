@@ -9,7 +9,7 @@ import type { VaultFiles } from '../core/bases';
 import { captureCandidates } from '../core/capture';
 import { dealSuggestionLabels, type Deal } from '../core/deals';
 import { attributableEngagements, engagementLabels, type Engagement } from '../core/engagements';
-import { EVENT_TYPES, PROJECT_ONLY, ReportError, type EventType, type Row } from '../core/reports';
+import { EVENT_TYPES, PROJECT_ONLY, ReportError, draftText, type EventType, type Row } from '../core/reports';
 import { CommitPendingError } from './journal';
 import { WritesPausedError } from './lock';
 import { ALERT_ATTR, dialogActions, dialogField, dialogHead, styleModal } from './dialog';
@@ -161,7 +161,7 @@ export class CaptureModal extends Modal {
     const copyBox = area.createEl('details'); copyBox.createEl('summary', { text: '复制原文与待确认记录' });
     if (this.conflict || this.paused || this.draftMessage.includes('失败')) copyBox.setAttribute('open', '');
     const copy = copyBox.createEl('textarea', { cls: 'capture-copy', attr: { readonly: 'true', rows: 3, 'aria-label': '原文与待确认记录(可全选复制)' } });
-    copy.value = [this.author, this.scopeWeek, this.rawText, ...this.rows.map(r => `${r.day} · ${r.dealId || '未归属'} · ${r.type} · ${r.text}`)].join('\n');
+    copy.value = [this.rawText, draftText({ author: this.author, week: this.scopeWeek, rows: this.rows, affairs: [] }, this.deals, this.engagements)].filter(Boolean).join('\n');
     if (this.conflict) { const original = area.createEl('textarea', { cls: 'capture-original', attr: { readonly: 'true', rows: 3, 'aria-label': '草稿原快照' } }); original.value = JSON.stringify(this.loaded, null, 2); }
   }
   private applyDisabled(): void {

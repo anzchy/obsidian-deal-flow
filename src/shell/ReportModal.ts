@@ -627,8 +627,10 @@ export class ReportModal extends Modal {
       const day = this.track(date.createEl('select', { cls: 'day', attr: { 'aria-label': '日期' } }));
       for (let k = 0; k < 7; k++) { const d = addDays(this.week, k); day.createEl('option', { text: d, value: d }); }
       day.value = r.day; day.addEventListener('change', () => { if (this.busy) return; r.day = day.value; this.clearPlan(); });
+      const original = r.eventId ? this.loaded?.rows.find(row => row.eventId === r.eventId) : undefined;
+      if (original?.type === '待办') this.fixed.add(day);
       const engSel = this.drawEngagementPicker(attribution, r);
-      if (r.type === '待办') this.drawTodoPicker(stage, r, day);
+      if (r.type === '待办') this.drawTodoPicker(stage, r);
       if (lockedRow) {
         for (const c of [find, deal, type, text, day]) this.fixed.add(c);
         if (engSel) this.fixed.add(engSel);
@@ -723,7 +725,7 @@ export class ReportModal extends Modal {
     return sel;
   }
 
-  private drawTodoPicker(line: HTMLElement, row: Row, recordDay: HTMLSelectElement): void {
+  private drawTodoPicker(line: HTMLElement, row: Row): void {
     const planned = this.track(line.createEl('input', {
       type: 'date', cls: 'planned-day', attr: { 'aria-label': '计划日期（可选）' },
     }));
@@ -736,7 +738,6 @@ export class ReportModal extends Modal {
     });
     if (row.locked) this.fixed.add(planned);
     if (!row.eventId) return;
-    this.fixed.add(recordDay);
     const action = this.track(line.createEl('button', {
       text: row.locked ? '查看完成待办' : '安排/改期/完成', cls: 'df-btn edit-todo',
     }));

@@ -31,7 +31,7 @@ export function rosterServices(
   return {
     // Wait for an in-flight official write instead of displaying its uncommitted files.
     async load() {
-      return serialized(async () => rosterProjects(await readVaultFiles(app, true), localToday()));
+      return serialized(async () => rosterProjects(await readVaultFiles(app, true), localToday()), { allowWhenBlocked: true });
     },
     async openNote(path) {
       const file = asFile(app, path);

@@ -3,6 +3,7 @@ import { filterRoster, ROSTER_GROUPS, type RosterGroup, type RosterProject } fro
 import { STAGES } from '../core/stages';
 import { FOLDERS } from '../core/paths';
 import type { RosterServices } from './roster-actions';
+import { FolderChangedError } from './open-folder';
 
 export const ROSTER_VIEW = 'deal-flow-roster';
 const projectKey = (project: RosterProject): string => JSON.stringify([project.deal.id, project.deal.path]);
@@ -16,6 +17,7 @@ export class RosterView extends ItemView {
   private drawerOpen = false;
   private closed = false;
   private revision = 0;
+  private feedback = '';
   private root: HTMLElement | null = null;
   private list: HTMLElement | null = null;
   private profile: HTMLElement | null = null;
@@ -36,8 +38,9 @@ export class RosterView extends ItemView {
     this.root = this.contentEl.createDiv({ cls: 'df-roster' });
     this.drawShell();
     const roots = [FOLDERS.deals, FOLDERS.engagements, FOLDERS.events, FOLDERS.reports].map(root => `${root}/`);
-    const observe = (file: { path: string }): void => {
-      if (!roots.some(root => file.path.startsWith(root))) return;
+    const watched = (path: string | undefined): boolean => !!path && roots.some(root => path === root.slice(0, -1) || path.startsWith(root));
+    const observe = (file: { path: string }, oldPath?: string): void => {
+      if (!watched(file.path) && !watched(oldPath)) return;
       if (this.timer) clearTimeout(this.timer);
       this.timer = setTimeout(() => {
         this.timer = null;
@@ -62,7 +65,7 @@ export class RosterView extends ItemView {
 
   async refresh(dealId?: string): Promise<void> {
     const revision = ++this.revision;
-    this.status?.setText('正在刷新名册…');
+    this.status?.setText(this.feedback || '正在刷新名册…');
     try {
       const projects = await this.services.load();
       if (this.closed || revision !== this.revision) return;
@@ -72,10 +75,10 @@ export class RosterView extends ItemView {
         if (project) this.selected = projectKey(project);
       }
       this.render();
-      this.status?.setText('');
+      this.status?.setText(this.feedback);
     } catch (error) {
       if (!this.closed && revision === this.revision) {
-        this.status?.setText(`未能刷新名册,原显示保留:${error instanceof Error ? error.message : String(error)}`);
+        this.showFeedback(`未能刷新名册,原显示保留:${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
@@ -86,11 +89,30 @@ export class RosterView extends ItemView {
     button.addEventListener('click', () => {
       if (button.disabled) return;
       button.disabled = true;
+      this.showFeedback('');
       void Promise.resolve().then(action).catch(error => {
-        this.status?.setText(error instanceof Error ? error.message : String(error));
+        this.showFeedback(error instanceof Error ? error.message : String(error));
       }).finally(() => { button.disabled = disabled; });
     });
     return button;
+  }
+
+  private showFeedback(message: string): void {
+    this.feedback = message;
+    this.status?.setText(message);
+  }
+
+  private async openMaterialFolder(project: RosterProject): Promise<void> {
+    try {
+      await this.services.openFolder(project.deal.id, project.folderShown);
+    } catch (error) {
+      if (error instanceof FolderChangedError) {
+        const current = this.projects.find(item => projectKey(item) === projectKey(project));
+        if (current) current.folderShown = error.shown;
+        this.render();
+      }
+      throw error;
+    }
   }
 
   private drawShell(): void {
@@ -103,6 +125,7 @@ export class RosterView extends ItemView {
     });
     search.value = this.query;
     search.addEventListener('input', () => {
+      this.showFeedback('');
       this.query = search.value;
       this.render();
     });
@@ -111,6 +134,7 @@ export class RosterView extends ItemView {
     for (const [value, text] of ROSTER_GROUPS) filter.createEl('option', { value, text });
     filter.value = this.group;
     filter.addEventListener('change', () => {
+      this.showFeedback('');
       this.group = filter.value as RosterGroup | 'all';
       this.render();
     });
@@ -165,6 +189,7 @@ export class RosterView extends ItemView {
         });
         if (selected) this.selectedRow = row;
         row.addEventListener('click', () => {
+          this.showFeedback('');
           this.selected = projectKey(project);
           this.render();
         });
@@ -185,6 +210,7 @@ export class RosterView extends ItemView {
   }
 
   private openDetails(project: RosterProject): void {
+    this.showFeedback('');
     this.selected = projectKey(project);
     this.drawerOpen = true;
     this.render();
@@ -213,7 +239,7 @@ export class RosterView extends ItemView {
     const actions = parent.createDiv({ cls: 'roster-actions' });
     this.button(actions, '打开项目笔记', 'roster-open-project', () => this.services.openNote(project.deal.path));
     this.button(actions, '在 Finder 中打开', detail ? 'drawer-open-folder' : 'roster-open-folder',
-      () => this.services.openFolder(project.deal.id, project.folderShown), project.ambiguous);
+      () => this.openMaterialFolder(project), project.ambiguous);
     if (!detail) this.button(actions, '完整详情', 'roster-details', () => this.openDetails(project));
     const returning = project.engagements.some(item => item.engagement.outcome === '放弃');
     this.button(actions, returning ? '重新跟进' : '新建跟进', 'roster-new-engagement',

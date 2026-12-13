@@ -93,7 +93,7 @@ export function draftText(
     const eng = r.engagementId === PROJECT_ONLY ? '仅项目' : r.engagementId ? (label[r.engagementId] ?? r.engagementId) : '';
     const st = r.stage && ((r.stage.toStage ?? '') !== '' || (r.stage.outcome ?? '') !== '')
       ? `阶段变化 ${r.stage.outcome ? `结局 ${r.stage.outcome}` : `→ ${r.stage.toStage}`}${(r.stage.reason ?? '').trim() ? `(原因:${oneLine(r.stage.reason!)})` : ''}` : '';
-    out.push(`- ${[deal, r.type, r.day, eng, st].filter(x => x !== '').join(' · ')}:${oneLine(r.text)}`);
+    out.push(`- ${[deal, r.type, r.day, r.plannedDay ? `计划日期 ${r.plannedDay}` : '', eng, st].filter(x => x !== '').join(' · ')}:${oneLine(r.text)}`);
   }
   const affairs = draft.affairs.map(a => a.trim()).filter(a => a !== '');
   if (affairs.length > 0) out.push('', '公司事务:', ...affairs.map(a => `- ${a}`));
@@ -168,6 +168,7 @@ export function validateRowsWithEntities(deals: readonly Deal[], engagements: re
       if ('problem' in a) p.push(a.problem);
       else if (hasStageChange(r)) p.push(...stageProblems(r, a.id, engagements, changed));
     }
+    if (orig?.type === '待办' && r.day !== orig.day) p.push('待办的记录日不能修改，请调整计划日期');
     if (r.text.trim() === '') p.push('请写内容');
     else if (r.text.includes('<!--') && !(orig && orig.text === r.text.trim())) p.push('内容里不能有「<!--」');
     if (r.plannedDay && (r.type !== '待办' || !isValidDate(r.plannedDay))) p.push('计划日期仅能用于待办且必须有效');
@@ -428,7 +429,10 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
   return { snapshot: { path, author, week, text, events }, rows, affairs };
 }
 
-const sameRow = (a: Row, b: Row): boolean => a.dealId === b.dealId && a.type === b.type && a.text.trim() === b.text.trim() && a.day === b.day && attrOf(a) === attrOf(b);
+const sameRow = (a: Row, b: Row): boolean =>
+  a.dealId === b.dealId && a.type === b.type && a.text.trim() === b.text.trim()
+  && a.day === b.day && attrOf(a) === attrOf(b)
+  && (a.plannedDay ?? '') === (b.plannedDay ?? '');
 
 /**
  * 把表格变成要写入的文件(WEEK-08/09/10):
@@ -490,12 +494,6 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
     const r = input.rows.find(x => x.eventId === o.eventId);
     if (!r) throw new ReportError('locked', `${label}已记录${o.locked},不可删除,只能用新事件更正。`);
     if (!sameRow(r, o) || hasStageChange(r)) throw new ReportError('locked', `${label}已记录${o.locked},不可修改,只能用新事件更正。`);
-  }
-  for (const row of input.rows) {
-    const original = row.eventId ? originals.get(row.eventId) : undefined;
-    if (original?.type === '待办' && row.day !== original.day) {
-      throw new ReportError('rows-invalid', '待办的记录日不能修改，请调整计划日期。');
-    }
   }
   const problems = validateRows(vault, input.rows, week, originals);
   const firstBad = problems.findIndex(p => p.length > 0);
