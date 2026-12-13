@@ -1,3 +1,4 @@
+import { completionProtected } from './todo-state';
 import { frontmatterProblems, isSimplePropertyArea, parseFrontmatter, propertyLine, propertyValueKind, serializeFrontmatter, setFrontmatterKey, setNoteBody, UnsafePropertyError, type FormatProblem, type Frontmatter, type Value } from './frontmatter';
 import { listDeals, type Deal } from './deals';
 import { attributableEngagements, engagementLabels, listEngagements, type Engagement } from './engagements';
@@ -22,7 +23,7 @@ export const PROJECT_ONLY = 'project-only';
 export interface Row {
   dealId: string; type: EventType; text: string; day: string; engagementId?: string;
   /** 决策可附阶段变化(WEEK-05);必须指向一条跟进;只能加在新行上 */ stage?: StageChangeInput;
-  eventId?: string; locked?: string;
+  eventId?: string; locked?: string; plannedDay?: string;
   /** 载入的记录确实记录过一次阶段变化或结局(isLockedEvent):算作这条跟进本周报里的那一次 */ stageEvent?: true;
 }
 /** 载入时的快照:周报与它的每篇事件笔记的路径与原文。保存时核对磁盘仍是这个样子,不拿旧快照覆盖别处的改动。 */
@@ -169,6 +170,7 @@ export function validateRowsWithEntities(deals: readonly Deal[], engagements: re
     }
     if (r.text.trim() === '') p.push('请写内容');
     else if (r.text.includes('<!--') && !(orig && orig.text === r.text.trim())) p.push('内容里不能有「<!--」');
+    if (r.plannedDay && (r.type !== '待办' || !isValidDate(r.plannedDay))) p.push('计划日期仅能用于待办且必须有效');
     if (!isValidDate(r.day)) p.push('日期无效');
     else if (!days.has(r.day)) p.push('日期不在这一周');
     return p;
@@ -241,6 +243,7 @@ function listProblems(ps: readonly FormatProblem[]): string {
 
 /** 锁定事件的只读说明,如「推进:初聊 → 深入」「结局:放弃」。 */
 function lockLabel(data: Record<string, unknown>): string {
+  if (completionProtected(data)) return data.completed_todo_id ? '待办完成关联进展' : '待办完成';
   const outcome = strOf(data.outcome);
   if (outcome !== null) return `结局:${outcome}`;
   if (strOf(data.stage_to) === null) return '阶段变化(记录不完整)';
@@ -406,7 +409,8 @@ export function loadReport(vault: VaultFiles, authorInput: string, weekInput: st
     // 失败即安全——按受保护处理,不可删除或修改;说明以「读不全」为准,不显示读错的值(审计 r3 H1、H2)
     const simple = isSimplePropertyArea(ev.text);
     if (!simple.ok) row.locked = `的内容插件读不全(事件笔记第 ${simple.line} 行:${simple.why}),按受保护处理`;
-    else if (isProtectedEvent(ev.data)) row.locked = lockLabel(ev.data);
+    else if (isProtectedEvent(ev.data) || completionProtected(ev.data)) row.locked = lockLabel(ev.data);
+    if (type === '待办' && typeof ev.data.planned_day === 'string' && ev.data.planned_day.trim()) row.plannedDay = ev.data.planned_day.trim();
     if (isLockedEvent(ev.data)) row.stageEvent = true;
     rows.push(row);
     events.push({ id, path: ev.path, text: ev.text });
@@ -487,6 +491,12 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
     if (!r) throw new ReportError('locked', `${label}已记录${o.locked},不可删除,只能用新事件更正。`);
     if (!sameRow(r, o) || hasStageChange(r)) throw new ReportError('locked', `${label}已记录${o.locked},不可修改,只能用新事件更正。`);
   }
+  for (const row of input.rows) {
+    const original = row.eventId ? originals.get(row.eventId) : undefined;
+    if (original?.type === '待办' && row.day !== original.day) {
+      throw new ReportError('rows-invalid', '待办的记录日不能修改，请调整计划日期。');
+    }
+  }
   const problems = validateRows(vault, input.rows, week, originals);
   const firstBad = problems.findIndex(p => p.length > 0);
   if (firstBad !== -1) throw new ReportError('rows-invalid', `第 ${firstBad + 1} 行${problems[firstBad]!.join('、')}。`);
@@ -504,7 +514,7 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
     const res = !orig && hasStageChange(r) && e ? resolveStageChange(e, r.stage ?? {}) : null;
     return {
       id: orig ? orig.eventId! : newEventId(taken, lower, random), orig, dealId: r.dealId, dealName: dealName(r.dealId),
-      type: r.type, text: r.text.trim(), day: r.day, engagementId,
+      type: r.type, text: r.text.trim(), day: r.day, engagementId, plannedDay: r.type === '待办' ? (r.plannedDay?.trim() || null) : null,
       change: res && 'change' in res ? res.change : null as StageChange | null, // 已校验过,不会是 problem
     };
   });
@@ -519,6 +529,7 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
         content: serializeFrontmatter({
           event_id: i.id, deal_id: i.dealId, engagement_id: i.engagementId, type: i.type, week, day: i.day, author,
           source: `[[${sourcePath}]]`, // 带链接,时间线里点一下就能跳回周报原文
+          ...(i.plannedDay ? { planned_day: i.plannedDay } : {}),
           ...(i.change ? stageEventFields(i.change) : {}), // 带阶段变化的决策:记下变化前后与原因,这样的事件不可删除
         }) + `${oneLine(i.text)}\n`,
       });
@@ -538,6 +549,7 @@ export function buildSave(vault: VaultFiles, input: ReportInput, random: () => s
     if (i.engagementId !== attrOf(i.orig)) c = set(c, 'engagement_id', i.engagementId);
     if (i.type !== i.orig.type) c = set(c, 'type', i.type);
     if (i.day !== i.orig.day) c = set(c, 'day', i.day);
+    if (i.plannedDay !== (i.orig.plannedDay ?? null)) c = set(c, 'planned_day', i.plannedDay);
     if (oneLine(i.text) !== i.orig.text) c = setNoteBody(c, `${oneLine(i.text)}\n`);
     if (c !== snap.text) { replaces.push({ path: snap.path, before: snap.text, after: c }); updated.push(i); }
   }

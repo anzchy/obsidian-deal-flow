@@ -8,7 +8,7 @@ import { listDeals } from '../core/deals';
 import { normalizeFolderPath, setDefaultFolder } from '../core/folders';
 import { systemFolderPort, type FolderPort } from './folder-port';
 import { applyNoteEdit, baselineCandidates, baselineEdit, candidateKey, findStageViolations, relatedEventsOf, type BaselineCandidate } from '../core/stages';
-import { buildSave, buildStageDecision, loadReport, type LoadedReport, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
+import { buildSave, buildStageDecision, loadReport, type BuiltSave, type LoadedReport, type ReportInput, type SavePlan, type StageDecisionInput } from '../core/reports';
 import { FOLDERS } from '../core/paths';
 import { runReportSave, STAGE_ROOT, writeAtomicallyUnlocked, type ExtraOps } from './journal';
 import { ChangeWatcher } from './change-watcher';
@@ -163,14 +163,24 @@ function activityProtection(app: App, forReport = false): {
  * 编辑已存周报时(input.base),改动的事件笔记与周报整篇替换,移除的事件先移到暂存区,全部与新建一起全有或全无;
  * 提交之前再读一遍盘,确认这份周报载入出来正好是写进去的样子(没有同步冲突出的副本、没有别处插进来的改动)。
  */
-export async function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
+export function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
+  return savePreparedReport(app, files => ({ input, built: buildSave(files, input, random) }));
+}
+
+/** Todo closure and its progress reuse exactly the report transaction guard and journal. */
+export async function savePreparedReport(
+  app: App,
+  prepare: (files: Map<string, string>) => { input: ReportInput; built: BuiltSave; verify?: (files: Map<string, string>) => void },
+  openNote = true,
+): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
   const warnings: string[] = [];
   const { plan, path } = await runReportSave(async () => {
     const guard = activityProtection(app, true);
     try {
       guard.start();
       const files = await readVaultFiles(app, true);
-      const built = buildSave(files, input, random);
+      const prepared = prepare(files);
+      const { input, built } = prepared;
       const { writes, plan, edits, replaces, removes } = built;
       const path = plan.report!;
       const protect = guard.bind([], built.activityScope, path);
@@ -188,6 +198,7 @@ export async function saveReport(app: App, input: ReportInput, random: () => str
         for (const [path, text] of expected) {
           if (now.get(path) !== text) throw new Error(`「${path}」在保存过程中被改动过。`);
         }
+        prepared.verify?.(now);
         let again: LoadedReport | null;
         try { again = loadReport(now, input.author, input.week); } catch (e) {
           throw new Error(`保存过程中这份周报的事件被别处改动过(${e instanceof Error ? e.message : String(e)})。`);
@@ -207,7 +218,7 @@ export async function saveReport(app: App, input: ReportInput, random: () => str
     }
   });
   const note = asFile(app, path);
-  if (note && !plan.noop) { try { await app.workspace.getLeaf(false).openFile(note); } catch { /* 已保存;打开失败不算保存失败 */ } }
+  if (openNote && note && !plan.noop) { try { await app.workspace.getLeaf(false).openFile(note); } catch { /* 已保存;打开失败不算保存失败 */ } }
   return { plan, path, warnings };
 }
 

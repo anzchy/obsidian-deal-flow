@@ -9,6 +9,6 @@ export async function saveCapture(app: App, author: string, row: Row, expected?:
   const week = mondayOf(row.day);
   const saved = expected === undefined ? await loadSavedReport(app, author, week) : expected;
   // 快速记录只接受普通新记录,不让调用方带入旧 ID 或阶段变更。
-  const next: Row = { dealId: row.dealId, type: row.type, text: row.text, day: row.day, ...(row.engagementId ? { engagementId: row.engagementId } : {}) };
+  const next: Row = { dealId: row.dealId, type: row.type, text: row.text, day: row.day, ...(row.engagementId ? { engagementId: row.engagementId } : {}), ...(row.type === '待办' && row.plannedDay ? {plannedDay: row.plannedDay} : {}) };
   return saveReport(app, { author, week, rows: [...(saved?.rows ?? []), next], affairs: saved?.affairs ?? [], ...(saved ? { base: saved.snapshot } : {}) });
 }

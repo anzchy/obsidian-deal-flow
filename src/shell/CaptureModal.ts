@@ -37,7 +37,7 @@ export class CaptureModal extends Modal {
   private ready: Promise<void> = Promise.resolve();
   private newId(): string { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
   private draftScope(): DraftScope { return { vault: this.drafts!.vault, entry: 'quick', author: this.author.trim(), week: this.scopeWeek }; }
-  private hasContent(): boolean { return this.rawText !== '' || this.rows.some(r => r.text !== ''); }
+  private hasContent(): boolean { return this.rawText !== '' || this.rows.some(r => r.text !== '' || !!r.plannedDay); }
   private readCurrent(): Promise<LoadedReport | null> {
     return this.author.trim() ? loadSavedReport(this.app, this.author, this.scopeWeek) : Promise.resolve(null);
   }
@@ -257,7 +257,23 @@ export class CaptureModal extends Modal {
     day.addEventListener('change', () => { if (!this.busy) this.changeContext(this.author, day.value); });
     const type = this.track(dialogField(meta, '类型').createEl('select', { cls: 'type' }));
     for (const t of EVENT_TYPES) type.createEl('option', { value: t, text: t }); type.value = this.row.type;
-    type.addEventListener('change', () => { if (!this.busy) { this.row.type = type.value as EventType; this.changed(); } });
+    type.addEventListener('change', () => {
+      if (this.busy) return;
+      this.row.type = type.value as EventType;
+      if (this.row.type !== '待办') delete this.row.plannedDay;
+      this.changed();
+      this.draw();
+    });
+    if (this.row.type === '待办') {
+      const planned = this.track(dialogField(meta, '计划日期（可选）').createEl('input', { type: 'date', cls: 'planned-day' }));
+      planned.value = this.row.plannedDay ?? '';
+      planned.addEventListener('change', () => {
+        if (this.busy) return;
+        if (planned.value) this.row.plannedDay = planned.value;
+        else delete this.row.plannedDay;
+        this.changed();
+      });
+    }
     const who = this.track(dialogField(meta, '作者').createEl('input', { type: 'text', cls: 'author' })); who.value = this.author; this.authorInput = who;
     who.addEventListener('change', () => { if (!this.busy) this.changeContext(who.value, this.row.day); });
     body.createDiv({ cls: 'df-hint', text: '阶段变更请用「更改跟进阶段」;这里不会自动改变阶段。' });

@@ -137,14 +137,21 @@ describe('buildSave on a loaded report (WEEK-09 idempotent, ids stay with record
     const v = saved();
     v.set('事件/ev-00000002.md', setFrontmatterKey(v.get('事件/ev-00000002.md')!, 'my_tag', '自己加的'));
     const rows = load(v).rows;
-    rows[2] = { ...rows[2]!, text: '第二条(改过)', day: '2026-12-05' };
+    rows[2] = { ...rows[2]!, text: '第二条(改过)', plannedDay: '2026-12-05' };
     const res = edit(v, rows);
     expect(res.replaces.map(x => x.path).sort()).toEqual([RP, '事件/ev-00000002.md'].sort());
     apply(v, res);
-    expect(fm(v, 'ev-00000002').data).toMatchObject({ event_id: 'ev-00000002', day: '2026-12-05', my_tag: '自己加的', type: '待办' });
+    expect(fm(v, 'ev-00000002').data).toMatchObject({ event_id: 'ev-00000002', day: '2026-12-04', planned_day: '2026-12-05', my_tag: '自己加的', type: '待办' });
     expect(fm(v, 'ev-00000002').body).toBe('第二条(改过)\n');
     expect(res.plan.update!.map(x => x.text)).toEqual(['第二条(改过)']);
     expect(v.get(RP)).toContain('- 待办:第二条(改过) <!-- ev:ev-00000002 -->');
+  });
+  it('ordinary progress record dates remain editable while todo record dates are fixed', () => {
+    const v = saved();
+    const rows = load(v).rows;
+    rows[0] = { ...rows[0]!, day: '2026-12-05' };
+    apply(v, edit(v, rows));
+    expect(fm(v, 'ev-00000001').data.day).toBe('2026-12-05');
   });
   it('keeps the report frontmatter bytes (including properties the user added) when rewriting its body', () => {
     const v = saved();
