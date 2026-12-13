@@ -149,3 +149,37 @@ it('completed todo and linked progress stay in their original report weeks and a
   expect(meetingRollup(v,'2026-12-07').projects[0]!.items.map(i=>i.eventId)).toEqual(['ev-12345678']);
   expect(v).toEqual(before);
 });
+
+it.each([undefined, 'weeky', 'meeting'])('diagnoses a managed weekly note with damaged type %s, excluding all its content', type => {
+  const bad = report('作者甲', [['项目/甲', '示例项目甲', [{id:'ev-a',deal:'d-1',author:'',text:'坏篇不可计入'}]]], ['坏篇事务']);
+  const path = '周报/2026-W49-作者甲.md';
+  bad[path] = bad[path]!.replace('type: weekly\n', type === undefined ? '' : `type: ${type}\n`);
+  const good = report('作者乙', [['项目/甲', '示例项目甲', [{id:'ev-b',deal:'d-1',author:'',text:'正常作者'}]]]);
+  const r = meetingRollup(vault(BASE,bad,good), W);
+  expect(r.problems).toEqual([expect.objectContaining({path, message:expect.stringContaining('type')})]);
+  expect(r.projects.flatMap(p=>p.items).map(item=>item.text)).toEqual(['正常作者']);
+  expect(r.affairs).toEqual([]);
+  expect(r.reports.find(n=>n.author==='作者甲')).toMatchObject({problems:1,records:0});
+});
+it('keeps damaged renamed event-owned reports visible but ignores ordinary non-weekly notes', () => {
+  const data=report('作者甲', [['项目/甲','示例项目甲',[{id:'ev-a',deal:'d-1',author:'',text:'来源变更'}]]]);
+  const old='周报/2026-W49-作者甲.md', renamed='周报/改名后的原稿.md';
+  data[renamed]=data[old]!.replace('type: weekly','type: broken');delete data[old];
+  data['事件/ev-a.md']=data['事件/ev-a.md']!.replace('周报/2026-W49-作者甲','周报/改名后的原稿');
+  data['周报/例会说明.md']='---\ntype: meeting\nweek: 2026-11-30\nauthor: 普通笔记\n---\n不是周报\n';
+  const r=meetingRollup(vault(BASE,data),W);
+  expect(r.problems).toEqual([expect.objectContaining({path:renamed,message:expect.stringContaining('type')})]);
+  expect(r.reports.map(n=>n.author)).toEqual(['作者甲']);expect(r.projects).toEqual([]);
+});
+it('recognizes an affairs-only managed filename without event evidence and does not infer content from broken metadata', () => {
+  const data=report('作者甲',[],['纯事务原文']);
+  const path='周报/2026-W49-作者甲.md';
+  data[path]=data[path]!.replace('type: weekly','type: broken');
+  const r=meetingRollup(vault(data),W);
+  expect(r.reports).toEqual([expect.objectContaining({path,problems:1,affairs:0})]);
+  expect(r.problems[0]!.message).toContain('type');expect(r.affairs).toEqual([]);
+  data[path]=data[path]!.replace(`week: ${W}`,'week: broken');
+  const invalid=meetingRollup(vault(data),W);
+  expect(invalid.problems).toEqual([expect.objectContaining({path,message:expect.stringContaining('type')})]);
+  expect(invalid.problems[0]!.message).toContain('周次');expect(invalid.reports).toEqual([]);
+});

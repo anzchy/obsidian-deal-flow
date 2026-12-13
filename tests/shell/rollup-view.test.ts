@@ -72,3 +72,66 @@ it('a readonly refresh waits for writes and remains usable after writes pause',a
   view.contentEl.find('button','rollup-refresh')!.fire('click');await tick();expect(view.contentEl.find('div','rollup-title')).toBe(old);expect(read).not.toHaveBeenCalled();release();await held;await tick();
   blockWrites('虚构暂停，只读可用');view.contentEl.find('button','rollup-refresh')!.fire('click');await tick();expect(view.contentEl.find('div','rollup-error')).toBeUndefined();
 });
+
+it('reentering from command or today reloads persistent data while retaining an explicitly chosen week', async () => {
+  const s=await setup();await s.command('open-rollup');
+  const view=s.fake.leaves.find(leaf=>leaf.type===ROLLUP_VIEW_TYPE)!.view!;
+  enter(view.contentEl.find('select','rollup-weeks')!,previous);await tick();
+  const dealId='d-11111111';
+  await saveCapture(s.app,'新增作者',{dealId,type:'进展',text:'选择周后的新提交',day:'2026-11-26'});
+  const before=new Map(s.fake.store);
+  await s.command('open-today');await tick();
+  s.fake.leaves.find(leaf=>leaf.type==='deal-flow-today')!.view!.contentEl.find('button','nav-meeting')!.fire('click');await tick();
+  expect(view.contentEl.find('select','rollup-weeks')!.value).toBe(previous);
+  expect(view.contentEl.all().map(el=>el.text).join('|')).toContain('选择周后的新提交');
+  await s.command('open-rollup');expect(s.fake.leaves.filter(leaf=>leaf.type===ROLLUP_VIEW_TYPE)).toHaveLength(1);
+  expect(s.fake.store).toEqual(before);for(const[path,text]of before)expect(readFileSync(join(dir,path),'utf8')).toBe(text);
+});
+it('an untouched default follows the current week across a week boundary on reentry', async () => {
+  const s=await setup();await s.command('open-rollup');
+  const view=s.fake.leaves.find(leaf=>leaf.type===ROLLUP_VIEW_TYPE)!.view!;
+  vi.setSystemTime(new Date(2026,11,8,12));await s.command('open-rollup');
+  expect(view.contentEl.find('select','rollup-weeks')!.value).toBe('2026-12-07');
+  enter(view.contentEl.find('select','rollup-weeks')!,W);await tick();
+  await s.command('open-rollup');expect(view.contentEl.find('select','rollup-weeks')!.value).toBe(W);
+  view.contentEl.find('button','rollup-current')!.fire('click');await tick();
+  vi.setSystemTime(new Date(2026,11,15,12));await s.command('open-rollup');
+  expect(view.contentEl.find('select','rollup-weeks')!.value).toBe('2026-12-14');
+});
+it('reentry shows damaged-type diagnostics with a usable original-source link without writing', async () => {
+  const s=await setup();await s.command('open-rollup');
+  const path='周报/2026-W49-作者甲.md';s.fake.store.set(path,s.fake.store.get(path)!.replace('type: weekly','type: broken'));
+  const before=new Map(s.fake.store);await s.command('open-rollup');
+  const view=s.fake.leaves.find(leaf=>leaf.type===ROLLUP_VIEW_TYPE)!.view!;
+  const problem=view.contentEl.find('div','rollup-problems')!;
+  expect(problem.all().map(el=>el.text).join('|')).toContain('汇总不完整');
+  problem.find('button','rollup-source-link')!.fire('click');await tick();expect(s.fake.opened.at(-1)).toBe(path);
+  const text=view.contentEl.all().map(el=>el.text).join('|');expect(text).toContain('乙的本周记录');expect(text).not.toContain('甲的本周记录');expect(text).not.toContain('公司事务独立');
+  expect(s.fake.store).toEqual(before);for(const[p,raw]of before)expect(readFileSync(join(dir,p),'utf8')).toBe(raw);
+});
+it('reentry requests respect ordering and cannot revive a closed panel', async () => {
+  const host=new FakeEl(),source=panelSource();
+  const requests:Array<(value:Awaited<ReturnType<RollupSource['load']>>)=>void>=[];
+  source.load=()=>new Promise(resolve=>requests.push(resolve));
+  const panel=new RollupPanel(host as never,source);
+  const older=panel.reopen(),newer=panel.reopen();
+  const latest=meetingRollup(new Map(),W);
+  latest.affairs=[{author:'作者甲',text:'最新重入响应',reportPath:'周报/甲.md'}];
+  requests[1]!({rollup:latest,weeks:[W]});await newer;
+  requests[0]!({rollup:meetingRollup(new Map(),W),weeks:[W]});await older;
+  expect(host.find('div','rollup-affairs')!.all().map(el=>el.text).join('|')).toContain('最新重入响应');
+  panel.close();await panel.reopen();await panel.showToday();
+  expect(requests).toHaveLength(2);expect(host.children).toEqual([]);
+});
+it('closing during a command refresh neither repaints nor reveals the closed leaf after the read', async () => {
+  const s=await setup();await s.command('open-rollup');
+  const view=s.fake.leaves.find(leaf=>leaf.type===ROLLUP_VIEW_TYPE)!.view!;
+  const source=(view as unknown as {source:RollupSource}).source;
+  const data=await source.load(W);
+  let resolve!:(value:typeof data)=>void;
+  vi.spyOn(source,'load').mockImplementation(()=>new Promise(done=>{resolve=done;}));
+  const reveal=vi.spyOn((s.app as import('obsidian').App).workspace,'revealLeaf');
+  const pending=s.command('open-rollup');await tick();
+  await view.onClose();reveal.mockClear();resolve(data);await pending;
+  expect(reveal).not.toHaveBeenCalled();expect(view.contentEl.children).toEqual([]);
+});

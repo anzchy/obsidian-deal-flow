@@ -13,6 +13,7 @@ export interface RollupSource {
  * event/report links. Keep its toolbar alive and ignore late/closed responses. */
 export class RollupPanel {
   private week: string;
+  private followCurrentWeek = true;
   private sequence = 0;
   private closed = false;
   private available: string[] = [];
@@ -31,7 +32,7 @@ export class RollupPanel {
     this.button(bar, '下一周', 'rollup-next', () => this.show(addDays(this.week, 7)));
     this.picker = bar.createEl('select', { cls: 'rollup-weeks', attr: { 'aria-label': '选择例会周次' } });
     this.picker.addEventListener('change', () => { void this.show(this.picker.value); });
-    this.button(bar, '刷新', 'rollup-refresh', () => this.show(this.week));
+    this.button(bar, '刷新', 'rollup-refresh', () => this.reopen());
     root.createDiv({ cls: 'rollup-scope', text: '只读汇总所选周所有作者的周报；独立记录的阶段决策不在这里。新提交请点刷新查看。' });
     this.status = root.createDiv({ cls: 'rollup-status', attr: { role: 'status', 'aria-live': 'polite' } });
     this.content = root.createDiv({ cls: 'rollup-content' });
@@ -55,11 +56,17 @@ export class RollupPanel {
     this.picker.value = this.week;
   }
 
-  showToday(): Promise<void> { this.closed = false; return this.show(this.source.today()); }
+  showToday(): Promise<void> { return this.show(this.source.today(), true); }
 
-  async show(dateInWeek: string): Promise<void> {
+  /** Reentry refreshes data, retaining explicit navigation or following the default current week. */
+  reopen(): Promise<void> {
+    return this.show(this.followCurrentWeek ? this.source.today() : this.week, this.followCurrentWeek);
+  }
+
+  async show(dateInWeek: string, followCurrentWeek = false): Promise<void> {
     if (this.closed) return;
     if (!isValidDate(dateInWeek)) { this.status.setText('请选择有效的周次。'); return; }
+    this.followCurrentWeek = followCurrentWeek;
     this.week = mondayOf(dateInWeek);
     const sequence = ++this.sequence;
     this.updateWeek();
@@ -132,6 +139,7 @@ export class RollupView extends ItemView {
   override getDisplayText(): string { return '例会汇总'; }
   override getIcon(): string { return 'calendar-range'; }
   override async onOpen(): Promise<void> { this.panel = new RollupPanel(this.contentEl, this.source); await this.panel.showToday(); }
+  refresh(): Promise<void> { return this.panel?.reopen() ?? Promise.resolve(); }
   showWeek(day: string): Promise<void> { return this.panel?.show(day) ?? Promise.resolve(); }
   override async onClose(): Promise<void> { this.panel?.close(); this.panel = null; }
 }
@@ -141,4 +149,5 @@ export async function openRollup(app: App): Promise<void> {
   const leaf = existing ?? app.workspace.getLeaf('tab');
   if (!existing) await leaf.setViewState({ type: ROLLUP_VIEW_TYPE, active: true });
   await app.workspace.revealLeaf(leaf);
+  if (existing && leaf.view instanceof RollupView) await leaf.view.refresh();
 }

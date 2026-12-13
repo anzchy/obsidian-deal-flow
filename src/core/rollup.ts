@@ -2,6 +2,7 @@ import { parseFrontmatter, type Frontmatter } from './frontmatter';
 import { dealLabels, listDeals } from './deals';
 import { listEngagements } from './engagements';
 import { loadReport, PROJECT_ONLY, type EventType } from './reports';
+import { sourcePointsTo } from './report-format';
 import { isProtectedEvent } from './stages';
 import { FOLDERS } from './paths';
 import { isoWeekKey, isValidDate, mondayOf } from './weeks';
@@ -21,18 +22,24 @@ export interface MeetingRollup {
   week: string; isoWeek: string; reports: RollupReport[]; projects: RollupProject[];
   affairs: RollupAffair[]; problems: RollupProblem[];
 }
-interface WeeklyNote { path: string; author: string; week: string | null }
+interface WeeklyNote { path: string; author: string; week: string | null; typeProblem: string | null }
 const text = (value: unknown): string | null => typeof value === 'string' && value.trim() ? value.trim() : null;
 const byText = (a: string, b: string): number => a.localeCompare(b, 'zh');
 
 function weeklyNotes(files: VaultFiles): WeeklyNote[] {
   const notes: WeeklyNote[] = [];
+  const eventSources = [...files].filter(([path]) => path.startsWith(`${FOLDERS.events}/`) && path.endsWith('.md'))
+    .map(([, raw]) => parseFrontmatter(raw).data.source);
   for (const [path, raw] of files) {
     if (!path.startsWith(`${FOLDERS.reports}/`) || !path.endsWith('.md')) continue;
     const { data } = parseFrontmatter(raw);
-    if (data.type !== 'weekly') continue;
+    // A managed filename or an explicit event back-link remains evidence of a
+    // report even when its type was damaged. Other notes in this folder are not reports.
+    const managedName = /^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])-.+\.md$/i.test(path.split('/').at(-1)!);
+    if (data.type !== 'weekly' && !managedName && !eventSources.some(source => sourcePointsTo(source, path))) continue;
+    const typeProblem = data.type === 'weekly' ? null : '周报属性 type 缺失或损坏（应为 weekly），本篇未计入，请核对原文。';
     const week = text(data.week);
-    notes.push({ path, author: text(data.author) ?? '(没有作者)', week: week && isValidDate(week) ? mondayOf(week) : null });
+    notes.push({ path, author: text(data.author) ?? '(没有作者)', week: week && isValidDate(week) ? mondayOf(week) : null, typeProblem });
   }
   return notes;
 }
@@ -60,7 +67,7 @@ export function meetingRollup(files: VaultFiles, dateInWeek: string): MeetingRol
   const selected = notes.filter(note => note.week === week)
     .sort((a, b) => byText(a.author, b.author) || a.path.localeCompare(b.path));
   const problems: RollupProblem[] = notes.filter(note => !note.week)
-    .map(note => ({ path: note.path, message: '周报周次缺失或无效，无法确定所属周，请核对。' }));
+    .map(note => ({ path: note.path, message: [note.typeProblem, '周报周次缺失或无效，无法确定所属周，请核对。'].filter(Boolean).join(' ') }));
   const reports: RollupReport[] = [], affairs: RollupAffair[] = [];
   const groups = new Map<string, RollupItem[]>();
   const authors = new Map<string, number>();
@@ -69,6 +76,7 @@ export function meetingRollup(files: VaultFiles, dateInWeek: string): MeetingRol
     const report: RollupReport = { author: note.author, path: note.path, records: 0, affairs: 0, problems: 0 };
     reports.push(report);
     try {
+      if (note.typeProblem) throw new Error(note.typeProblem);
       if ((authors.get(note.author) ?? 0) > 1) throw new Error('同一位作者在这一周有多份周报，请核对同步副本；本作者暂未计入汇总。');
       const loaded = loadReport(files, note.author, week);
       if (!loaded || loaded.snapshot.path !== note.path) throw new Error('无法按当前作者与周次确认这份周报，请核对文件名和属性。');
