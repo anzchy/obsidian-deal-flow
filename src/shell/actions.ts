@@ -163,8 +163,8 @@ function activityProtection(app: App, forReport = false): {
  * 编辑已存周报时(input.base),改动的事件笔记与周报整篇替换,移除的事件先移到暂存区,全部与新建一起全有或全无;
  * 提交之前再读一遍盘,确认这份周报载入出来正好是写进去的样子(没有同步冲突出的副本、没有别处插进来的改动)。
  */
-export function saveReport(app: App, input: ReportInput, random: () => string = randomHex): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
-  return savePreparedReport(app, files => ({ input, built: buildSave(files, input, random) }));
+export function saveReport(app: App, input: ReportInput, random: () => string = randomHex, options: { openNote?: boolean } = {}): Promise<{ plan: SavePlan; path: string; warnings: string[] }> {
+  return savePreparedReport(app, files => ({ input, built: buildSave(files, input, random) }), options.openNote ?? true);
 }
 
 /** Todo closure and its progress reuse exactly the report transaction guard and journal. */

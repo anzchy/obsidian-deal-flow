@@ -4,6 +4,8 @@ import { listDeals, dealSuggestionLabels } from '../core/deals';
 import { listEngagements, engagementLabels } from '../core/engagements';
 import { isValidDate, isoWeekKey } from '../core/weeks';
 import { completeTodo, rescheduleTodo } from './todos';
+import { CommitPendingError } from './journal';
+import { WritesPausedError } from './lock';
 import { localToday } from './actions';
 import { readVaultFiles } from './vault-port';
 import { ALERT_ATTR, dialogActions, dialogCloseOnly, dialogField, dialogHead, styleModal } from './dialog';
@@ -14,6 +16,7 @@ type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
 class TodoModal extends Modal {
   private busy = false;
   private closed = false;
+  private paused = false;
   private controls: Control[] = [];
   private status: HTMLElement | null = null;
 
@@ -74,7 +77,7 @@ class TodoModal extends Modal {
   }
 
   private async run(save: () => Promise<unknown>): Promise<void> {
-    if (this.busy || this.closed) return;
+    if (this.busy || this.closed || this.paused) return;
     this.busy = true;
     for (const control of this.controls) control.disabled = true;
     try {
@@ -84,11 +87,15 @@ class TodoModal extends Modal {
       if (!this.closed) this.close();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (this.closed) new Notice(message, 10000);
-      else this.status?.setText(`未完成本次操作，输入已保留：${message}`);
+      this.paused = error instanceof CommitPendingError || error instanceof WritesPausedError;
+      const state = error instanceof CommitPendingError ? '保存结果待确认' : this.paused ? '写入已暂停' : '本次操作未保存';
+      const next = this.paused ? '请保留计划日和完成日，重启恢复后重新打开待办核对。' : '请核对后重试。';
+      const notice = `${state}，输入已保留：${message}。${next}`;
+      if (this.closed) new Notice(notice, 10000);
+      else this.status?.setText(notice);
     } finally {
       this.busy = false;
-      for (const control of this.controls) control.disabled = false;
+      for (const control of this.controls) control.disabled = this.paused;
     }
   }
 

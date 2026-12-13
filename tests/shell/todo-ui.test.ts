@@ -1,6 +1,8 @@
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { CaptureModal } from '../../src/shell/CaptureModal';
 import { ReportModal } from '../../src/shell/ReportModal';
+import * as todoActions from '../../src/shell/todos';
+import { CommitPendingError } from '../../src/shell/journal';
 import { openTodo } from '../../src/shell/TodoModal';
 import { createDealAndOpen, loadSavedReport, previewReport, saveReport } from '../../src/shell/actions';
 import { saveCapture } from '../../src/shell/capture';
@@ -32,4 +34,13 @@ it('weekly table accepts a todo plan and offers the shared editor after reloadin
   const open=async()=>{const m=new ReportModal(app,listDeals(files),'2026-11-30','2026-12-03','作者甲',(rows,a,extra)=>previewReport(app,{rows,author:a,...extra}),async(rows,a,extra)=>{await saveReport(app,{rows,author:a,...extra});},[],(a,w)=>loadSavedReport(app,a,w));m.open();await tick();return m;};
   let m=await open();let root=m.contentEl as unknown as FakeEl;enter(root.find('select','deal')!,d.id,'change');enter(root.find('select','type')!,'待办','change');enter(root.find('input','text')!,'周报待办');enter(root.find('input','planned-day')!,'2026-12-18','change');root.find('button','save')!.fire('click');await tick();
   m=await open();root=m.contentEl as unknown as FakeEl;expect(root.find('input','planned-day')!.value).toBe('2026-12-18');expect(root.find('select','day')!.disabled).toBe(true);root.find('button','edit-todo')!.fire('click');await tick();expect(Modal.instances.at(-1)!.contentEl.find('input','completed-day')).toBeDefined();
+});
+
+it('an uncertain completion keeps the dialog neutral and disables another submit',async()=>{
+  const fake=makeFakeApp(),app=fake.app as never;const d=await createDealAndOpen(app,{name:'示例结果待确认'},()=> '11111111');
+  await saveCapture(app,'作者甲',{dealId:d.id,type:'待办',text:'保留待核对事项',day:'2026-12-03'});
+  const id=readTodos(await readVaultFiles(app,true)).todos[0]!.id;
+  const fail=vi.spyOn(todoActions,'completeTodo').mockRejectedValueOnce(new CommitPendingError('提交标记待核对'));
+  try{await openTodo(app,id);const m=Modal.instances.at(-1)!;m.contentEl.find('button','submit')!.fire('click');await tick();expect(m.contentEl.find('div','todo-message')!.text).toContain('结果待确认');expect(m.contentEl.find('button','submit')!.disabled).toBe(true);}
+  finally{fail.mockRestore();}
 });

@@ -3,6 +3,8 @@ import { rosterServices } from './shell/roster-actions';
 import { folderActions } from './shell/folder-actions';
 import { systemFolderOpener, type FolderOpener } from './shell/open-folder';
 import { systemFolderPort, type FolderPort } from './shell/folder-port';
+
+import { TodayView, TODAY_VIEW, openToday } from './shell/TodayView';
 import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
@@ -151,10 +153,7 @@ export default class DealFlowPlugin extends Plugin {
         }, listEngagements(files)).open();
       }),
     });
-    this.addCommand({
-      id: 'quick-capture',
-      name: '快速记录',
-      callback: () => reportErrors(async () => {
+    const quickCapture = (openAfterSave = true) => reportErrors(async () => {
         await ensureScaffold(this.app);
         const files = await readVaultFiles(this.app, true);
         const deals = listDeals(files);
@@ -162,17 +161,14 @@ export default class DealFlowPlugin extends Plugin {
         const selected = deals.find(d => d.path === activePath)?.id ?? null;
         const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
         new CaptureModal(this.app, deals, listEngagements(files), files, selected, localToday(), remembered, async (row, author, base) => {
-          const { warnings } = await saveCapture(this.app, author, row, base);
+          const { warnings } = await saveCapture(this.app, author, row, base, { openNote: openAfterSave });
           try { await this.patchData(base => ({ ...base, author: authorKey(author) })); }
           catch { new Notice('记录已保存,但未能记住作者名。'); }
           for (const w of warnings) new Notice(w, 15000);
         }).open();
-      }),
     });
-    this.addCommand({
-      id: 'write-report',
-      name: '写周报',
-      callback: () => reportErrors(async () => {
+    this.addCommand({ id: 'quick-capture', name: '快速记录', callback: () => quickCapture() });
+    const writeReport = () => reportErrors(async () => {
         await ensureScaffold(this.app);
         const files = await readVaultFiles(this.app, true);
         const today = localToday();
@@ -203,8 +199,17 @@ export default class DealFlowPlugin extends Plugin {
           (author, selectedWeek) => loadSavedReport(this.app, author, selectedWeek),
           undefined, files,
         ).open();
-      }),
     });
+    this.addCommand({ id: 'write-report', name: '写周报', callback: writeReport });
+    this.registerView(TODAY_VIEW, leaf => new TodayView(leaf, {
+      getAuthor: async () => ((await this.loadData()) as { author?: string } | null)?.author ?? '',
+      onQuick: () => quickCapture(false),
+      onProjects: () => reportErrors(() => openRoster(this.app)),
+      onReport: writeReport,
+    }));
+    const showToday = () => reportErrors(() => openToday(this.app));
+    this.addCommand({ id: 'open-today', name: '打开今日工作台', callback: showToday });
+    this.addRibbonIcon('calendar-check', '打开今日工作台', () => { void showToday(); });
     this.addCommand({
       id: 'change-stage',
       name: '更改跟进阶段',
