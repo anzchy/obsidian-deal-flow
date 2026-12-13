@@ -22,6 +22,13 @@ export interface Command { id: string; name: string; callback?: () => unknown }
 export class Plugin {
   commands: Command[] = [];
   views = new Map<string, (leaf: WorkspaceLeaf) => ItemView>();
+  ribbons: Array<{ icon: string; title: string; callback: (event: MouseEvent) => unknown; el: FakeEl }> = [];
+  addRibbonIcon(icon: string, title: string, callback: (event: MouseEvent) => unknown): FakeEl {
+    const el = new FakeEl('button');
+    el.addEventListener('click', event => { callback(event as MouseEvent); });
+    this.ribbons.push({ icon, title, callback, el });
+    return el;
+  }
   registerView(type: string, create: (leaf: WorkspaceLeaf) => ItemView): void { this.views.set(type, create); }
   constructor(public app: unknown, public manifest: unknown) {}
   addCommand(c: Command): Command { this.commands.push(c); return c; }
