@@ -345,3 +345,15 @@
   .df-today .today-nav h2 { margin: 0 12px 0 0; }
 }
 @media (prefers-reduced-motion: reduce) { .df-today * { transition: none !important; animation: none !important; } }
+
+/* Read-only meeting rollup. */
+.df-rollup { padding: 24px; color: var(--text-normal); background: var(--background-primary); }
+.df-rollup .rollup-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.df-rollup .rollup-title { font-size: var(--font-ui-large); font-weight: 600; margin-bottom: 16px; }
+.df-rollup button.rollup-button { white-space: normal; height: auto; min-height: 30px; text-align: left; }
+.df-rollup .rollup-project, .df-rollup .rollup-affairs, .df-rollup .rollup-problems { margin-top: 20px; padding: 16px; border: 1px solid var(--background-modifier-border); border-radius: 8px; }
+.df-rollup .rollup-item { padding: 12px 0; border-bottom: 1px solid var(--background-modifier-border); overflow-wrap: anywhere; }
+.df-rollup .rollup-meta, .df-rollup .rollup-scope, .df-rollup .rollup-empty { color: var(--text-muted); margin: 8px 0; }
+.df-rollup .rollup-error, .df-rollup .rollup-problems { color: var(--text-error); }
+.df-rollup .rollup-links, .df-rollup .rollup-reports { display: flex; flex-wrap: wrap; gap: 8px; }
+.df-rollup button.rollup-button:focus-visible, .df-rollup select:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }

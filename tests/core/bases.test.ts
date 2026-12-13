@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   BASE_SPECS,
+  REPORTS_BASE_PATH,
+  ENDED_BASE_PATH,
   BOARD_BASE_PATH,
   STALE_BASE_PATH,
   managedBaseWarning,
@@ -37,7 +39,7 @@ views:
 describe('base version markers and default semantics', () => {
   it('generates every .base with a version marker while keeping existing YAML semantics', () => {
     const writes = ensureBaseFiles(new Map());
-    expect(writes.map(w => w.path).sort()).toEqual([EVENT_BASE_PATH, ENGAGEMENT_BASE_PATH, PROJECT_BASE_PATH, BOARD_BASE_PATH, STALE_BASE_PATH].sort());
+    expect(writes.map(w => w.path).sort()).toEqual([REPORTS_BASE_PATH, ENDED_BASE_PATH, EVENT_BASE_PATH, ENGAGEMENT_BASE_PATH, PROJECT_BASE_PATH, BOARD_BASE_PATH, STALE_BASE_PATH].sort());
     for (const w of writes) {
       expect(parseBaseVersion(w.content)).toBeGreaterThanOrEqual(1);
       expect(w.content.startsWith('# deal-flow-base-version: ')).toBe(true);

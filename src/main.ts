@@ -1,3 +1,5 @@
+import { RollupView, ROLLUP_VIEW_TYPE, openRollup } from './shell/RollupView';
+import { rollupSource } from './shell/rollup-source';
 import { RosterView, openRoster, ROSTER_VIEW } from './shell/RosterView';
 import { rosterServices } from './shell/roster-actions';
 import { folderActions } from './shell/folder-actions';
@@ -9,7 +11,7 @@ import { Notice, Platform, Plugin, apiVersion } from 'obsidian';
 import { MIN_APP_VERSION, versionAtLeast } from './core/version';
 import { dealLabels, listDeals } from './core/deals';
 import { parseFunds } from './core/funds';
-import { BASE_SPECS, BOARD_BASE_PATH, STALE_BASE_PATH, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
+import { BASE_SPECS, BOARD_BASE_PATH, ENDED_BASE_PATH, REPORTS_BASE_PATH, STALE_BASE_PATH, applyRecordChanges, findOutdatedBases, readDismissedBaseVersions, readRecordedBaseVersions, reconcileRecordedVersions } from './core/bases';
 import { listEngagements } from './core/engagements';
 import { describeRebuild, loadSavedReport, openBase, readManagedBases, rebuildActivity, createDealAndOpen, createEngagementAndOpen, ensureScaffold, localToday, openLedger, previewReport, registerFolder, saveReport, saveStageDecision, stageDecisionNotices, acceptStageBaseline, updateBaseWithBackup } from './shell/actions';
 import { StageChangeModal } from './shell/StageChangeModal';
@@ -201,11 +203,15 @@ export default class DealFlowPlugin extends Plugin {
         ).open();
     });
     this.addCommand({ id: 'write-report', name: '写周报', callback: writeReport });
+    this.registerView(ROLLUP_VIEW_TYPE, leaf => new RollupView(leaf, rollupSource(this.app)));
+    const showRollup = () => reportErrors(() => openRollup(this.app));
+    this.addCommand({ id: 'open-rollup', name: '打开例会汇总', callback: showRollup });
     this.registerView(TODAY_VIEW, leaf => new TodayView(leaf, {
       getAuthor: async () => ((await this.loadData()) as { author?: string } | null)?.author ?? '',
       onQuick: () => quickCapture(false),
       onProjects: () => reportErrors(() => openRoster(this.app)),
       onReport: writeReport,
+      onMeeting: showRollup,
     }));
     const showToday = () => reportErrors(() => openToday(this.app));
     this.addCommand({ id: 'open-today', name: '打开今日工作台', callback: showToday });
@@ -265,6 +271,8 @@ export default class DealFlowPlugin extends Plugin {
       openBase(this.app, path, msg => new Notice(msg, 15000), readRecordedBaseVersions(await this.loadData()));
     this.addCommand({ id: 'open-board', name: '打开跟进看板', callback: () => reportErrors(() => openManaged(BOARD_BASE_PATH)) });
     this.addCommand({ id: 'open-stale', name: '打开超期未动', callback: () => reportErrors(() => openManaged(STALE_BASE_PATH)) });
+    this.addCommand({ id: 'open-reports', name: '打开周报列表', callback: () => reportErrors(() => openManaged(REPORTS_BASE_PATH)) });
+    this.addCommand({ id: 'open-ended', name: '打开已结束', callback: () => reportErrors(() => openManaged(ENDED_BASE_PATH)) });
     this.addCommand({
       id: 'rebuild-activity',
       name: '重建「最近一次」与超期',
