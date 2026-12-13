@@ -1,7 +1,7 @@
 {
   "id": "deal-flow",
   "name": "Deal Flow",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "minAppVersion": "1.15.1",
   "description": "把周报、项目台账和材料夹连成一条时间线。数据只存在你的 vault 里。",
   "author": "Deal Flow",
