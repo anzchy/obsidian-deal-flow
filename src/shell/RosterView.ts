@@ -39,7 +39,10 @@ export class RosterView extends ItemView {
     const observe = (file: { path: string }): void => {
       if (!roots.some(root => file.path.startsWith(root))) return;
       if (this.timer) clearTimeout(this.timer);
-      this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, 80);
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        void this.refresh();
+      }, 80);
     };
     this.refs.push(
       this.app.vault.on('create', observe), this.app.vault.on('modify', observe),
@@ -99,12 +102,18 @@ export class RosterView extends ItemView {
       type: 'search', cls: 'roster-search', placeholder: '搜索名称或别名', attr: { 'aria-label': '搜索公司' },
     });
     search.value = this.query;
-    search.addEventListener('input', () => { this.query = search.value; this.render(); });
+    search.addEventListener('input', () => {
+      this.query = search.value;
+      this.render();
+    });
     const filter = toolbar.createEl('select', { cls: 'roster-filter', attr: { 'aria-label': '筛选分组' } });
     filter.createEl('option', { value: 'all', text: '全部分组' });
     for (const [value, text] of ROSTER_GROUPS) filter.createEl('option', { value, text });
     filter.value = this.group;
-    filter.addEventListener('change', () => { this.group = filter.value as RosterGroup | 'all'; this.render(); });
+    filter.addEventListener('change', () => {
+      this.group = filter.value as RosterGroup | 'all';
+      this.render();
+    });
     this.button(toolbar, '刷新', 'roster-refresh', () => this.refresh());
     this.button(toolbar, '新建项目', 'roster-new-project', () => this.services.newProject());
     this.status = this.root.createDiv({ cls: 'roster-message', attr: { role: 'status', 'aria-live': 'polite' } });
@@ -155,7 +164,10 @@ export class RosterView extends ItemView {
           attr: { 'aria-pressed': String(selected), 'data-deal-id': project.deal.id },
         });
         if (selected) this.selectedRow = row;
-        row.addEventListener('click', () => { this.selected = projectKey(project); this.render(); });
+        row.addEventListener('click', () => {
+          this.selected = projectKey(project);
+          this.render();
+        });
         row.addEventListener('keydown', (event: KeyboardEvent) => {
           if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
           event.preventDefault();
@@ -247,7 +259,10 @@ export class RosterView extends ItemView {
       return;
     }
     const next = project.nextStep;
-    if (!next) { parent.createDiv({ text: '未安排', cls: 'roster-next-step' }); return; }
+    if (!next) {
+      parent.createDiv({ text: '未安排', cls: 'roster-next-step' });
+      return;
+    }
     const box = parent.createDiv({ cls: next.overdue ? 'roster-next-step roster-todo-overdue' : 'roster-next-step' });
     box.createDiv({ text: `${next.todo.plannedDay} · ${next.todo.text}` });
     box.createDiv({ text: `负责人：${next.todo.author} · 归属：${next.engagementLabel} · ${next.overdue ? '已逾期' : '未逾期'}` });
