@@ -3,6 +3,8 @@ import { deriveToday, type TodayModel } from '../core/today';
 import { listDeals, dealSuggestionLabels, type Deal } from '../core/deals';
 import { engagementLabels, listEngagements } from '../core/engagements';
 import type { Todo } from '../core/todo-state';
+import { FOLDERS } from '../core/paths';
+import { serialized } from './lock';
 import { isValidDate } from '../core/weeks';
 import { localToday } from './actions';
 import { openTodo } from './TodoModal';
@@ -30,6 +32,15 @@ export class TodayView extends ItemView {
   private refs: EventRef[] = [];
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private dayTimer?: ReturnType<typeof setInterval>;
+  private dataArea: HTMLElement | null = null;
+  private errorArea: HTMLElement | null = null;
+  private otherBody: HTMLElement | null = null;
+  private otherSummary: HTMLElement | null = null;
+  private problemArea: HTMLElement | null = null;
+  private dateLabel: HTMLElement | null = null;
+  private dateInput: HTMLInputElement | null = null;
+  private displayedDay = '';
+
 
   constructor(leaf: WorkspaceLeaf, private readonly options: TodayOptions) { super(leaf); }
   override getViewType(): string { return TODAY_VIEW; }
@@ -40,9 +51,16 @@ export class TodayView extends ItemView {
     this.closed = false;
     this.author = await this.options.getAuthor();
     if (this.closed) return;
-    const vault = this.app.vault as unknown as { on(name: string, callback: () => void): EventRef };
+    const vault = this.app.vault as unknown as {
+      on(name: string, callback: (file: {path: string}, oldPath?: string) => void): EventRef;
+    };
+    const relevant = (path: string | undefined): boolean => path !== undefined
+      && [FOLDERS.deals, FOLDERS.engagements, FOLDERS.events, FOLDERS.reports]
+        .some(root => path === root || path.startsWith(`${root}/`));
     for (const name of ['create', 'modify', 'delete', 'rename']) {
-      this.refs.push(vault.on(name, () => this.scheduleRefresh()));
+      this.refs.push(vault.on(name, (file, oldPath) => {
+        if (relevant(file.path) || (name === 'rename' && relevant(oldPath))) this.scheduleRefresh();
+      }));
     }
     this.dayTimer = setInterval(() => {
       if (!this.selectedDay && this.model?.day !== this.today()) void this.refresh();
@@ -60,7 +78,11 @@ export class TodayView extends ItemView {
   private async refresh(): Promise<void> {
     const sequence = ++this.sequence;
     try {
-      const files = await readVaultFiles(this.app, true);
+      const files = await serialized(() => {
+        if (this.closed || sequence !== this.sequence) return Promise.resolve(null);
+        return readVaultFiles(this.app, true);
+      }, { allowWhenBlocked: true });
+      if (!files) return;
       if (this.closed || sequence !== this.sequence) return;
       const deals = listDeals(files), engagements = listEngagements(files);
       this.model = deriveToday(files, this.selectedDay ?? this.today(), this.author);
@@ -116,12 +138,17 @@ export class TodayView extends ItemView {
     }
   }
 
-  private draw(): void {
+  private drawShell(): void {
     const root = this.contentEl;
     root.empty(); root.addClass('df-today');
     const nav = root.createEl('nav', { cls: 'today-nav', attr: { 'aria-label': 'Deal Flow 导航' } });
     nav.createEl('h2', { text: 'Deal Flow' });
-    this.button(nav, '今天', 'nav-today', async () => { this.selectedDay = null; await this.refresh(); });
+    this.button(nav, '今天', 'nav-today', async () => {
+      this.selectedDay = null;
+      if (this.dateInput) this.dateInput.value = this.today();
+      this.displayedDay = this.today();
+      await this.refresh();
+    });
     this.button(nav, '项目', 'nav-projects', () => this.options.onProjects());
     this.button(nav, '周报', 'nav-report', () => this.options.onReport());
     const main = root.createDiv({ cls: 'today-main' });
@@ -130,18 +157,41 @@ export class TodayView extends ItemView {
     this.button(head, '快速记录', 'today-primary quick-top', () => this.options.onQuick());
     const day = this.model?.day ?? this.selectedDay ?? this.today();
     const weekday = ['日', '一', '二', '三', '四', '五', '六'][new Date(`${day}T12:00:00Z`).getUTCDay()];
-    main.createDiv({ cls: 'today-date', text: `${day} · 星期${weekday}` });
+    this.dateLabel = main.createDiv({ cls: 'today-date', text: `${day} · 星期${weekday}` });
+    this.displayedDay = day;
     const filters = main.createDiv({ cls: 'today-filters' });
     const dateLabel = filters.createEl('label', { text: '查看日期' });
-    const date = dateLabel.createEl('input', { type: 'date', cls: 'today-day' }); date.value = day;
+    const date = dateLabel.createEl('input', { type: 'date', cls: 'today-day' }); date.value = day; this.dateInput = date;
     date.addEventListener('change', () => {
       if (isValidDate(date.value)) { this.selectedDay = date.value; void this.refresh(); }
     });
     const authorLabel = filters.createEl('label', { text: '负责人（留空显示全部）' });
     const author = authorLabel.createEl('input', { type: 'text', cls: 'today-author' }); author.value = this.author;
-    author.addEventListener('change', () => { this.author = author.value.trim(); void this.refresh(); });
+    author.addEventListener('change', () => { this.author = author.value.trim(); author.value = this.author; void this.refresh(); });
     this.button(filters, '刷新', 'refresh-today', () => this.refresh());
-    if (this.error) main.createDiv({ cls: 'today-error', text: this.error, attr: { role: 'alert' } });
+    this.errorArea = main.createDiv();
+    this.dataArea = main.createDiv({ cls: 'today-content' });
+    const others = main.createEl('details', { cls: 'today-other' });
+    this.otherSummary = others.createEl('summary');
+    this.otherBody = others.createDiv();
+    this.problemArea = main.createDiv();
+    this.button(main, '记录刚发生的事', 'quick-bottom', () => this.options.onQuick());
+  }
+
+  /** Keep editing controls and the native details host alive across data updates. */
+  private draw(): void {
+    if (!this.dataArea) this.drawShell();
+    const main = this.dataArea!;
+    const day = this.model?.day ?? this.selectedDay ?? this.today();
+    const weekday = ['日', '一', '二', '三', '四', '五', '六'][new Date(`${day}T12:00:00Z`).getUTCDay()];
+    this.dateLabel?.setText(`${day} · 星期${weekday}`);
+    if (this.dateInput?.value === this.displayedDay) this.dateInput.value = day;
+    this.displayedDay = day;
+    this.errorArea!.empty();
+    if (this.error) this.errorArea!.createDiv({ cls: 'today-error', text: this.error, attr: { role: 'alert' } });
+    main.empty();
+    this.otherBody!.empty();
+    this.problemArea!.empty();
     if (!this.model) return;
     const tasks = this.section(main, '今天要做', this.model.due.length + this.model.overdue.length, 'today-todos');
     if (!this.model.due.length && !this.model.overdue.length) tasks.createDiv({ cls: 'todo-empty', text: '今天没有安排的待办；可快速记录并设置计划日期。' });
@@ -164,16 +214,15 @@ export class TodayView extends ItemView {
       this.project(row, event.dealId);
       row.createDiv({ text: `${event.type} · ${event.text}` });
       row.createDiv({ cls: 'today-meta', text: `${event.author} · ${event.day}${event.time ? ` ${event.time}` : ''}` });
-      this.button(row, '来源周报', 'today-source', () => this.openFile(event.source));
+      const path = event.source ?? event.path;
+      this.button(row, event.source ? '来源周报' : '事件原文', 'today-source', () => this.openFile(path));
     }
-    const others = main.createEl('details', { cls: 'today-other' });
-    others.createEl('summary', { text: `未安排与以后计划 · ${this.model.unplanned.length + this.model.upcoming.length}` });
-    this.todoRows(others, [...this.model.unplanned, ...this.model.upcoming]);
+    this.otherSummary!.setText(`未安排与以后计划 · ${this.model.unplanned.length + this.model.upcoming.length}`);
+    this.todoRows(this.otherBody!, [...this.model.unplanned, ...this.model.upcoming]);
     if (this.model.problems.length) {
-      const problems = this.section(main, '需要核对的数据', this.model.problems.length, 'today-problems');
+      const problems = this.section(this.problemArea!, '需要核对的数据', this.model.problems.length, 'today-problems');
       for (const problem of this.model.problems) problems.createDiv({ cls: 'today-error', text: `「${problem.path}」${problem.message}`, attr: { role: 'alert' } });
     }
-    this.button(main, '记录刚发生的事', 'quick-bottom', () => this.options.onQuick());
   }
 
   override async onClose(): Promise<void> {
@@ -182,6 +231,8 @@ export class TodayView extends ItemView {
     if (this.dayTimer) clearInterval(this.dayTimer);
     for (const ref of this.refs) this.app.vault.offref(ref);
     this.refs = []; this.contentEl.empty();
+    this.dataArea = this.errorArea = this.otherBody = this.otherSummary = this.problemArea = this.dateLabel = null;
+    this.dateInput = null;
   }
 }
 
