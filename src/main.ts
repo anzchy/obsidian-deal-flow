@@ -282,7 +282,14 @@ export default class DealFlowPlugin extends Plugin {
       }),
     });
 
+    this.addCommand({
+      id: 'check-base-updates',
+      name: '检查视图更新',
+      callback: () => this.checkBaseUpdates(true),
+    });
+
     this.app.workspace.onLayoutReady(() => {
+      // 视图版本检查单独排在最后:前面任何一步失败(脚手架、重建)都不能让它被跳过(v0.0.6 真机 r3 没看到提示)
       void reportErrors(async () => {
         const n = await recoverPending(this.app, msg => new Notice(msg, 15000));
         if (n > 0) new Notice(`上次保存时中断,已回滚 ${n} 个未完成的文件,请重新保存。`, 10000);
@@ -310,10 +317,33 @@ export default class DealFlowPlugin extends Plugin {
         } catch (e) {
           if (!(e instanceof WritesPausedError)) new Notice(`启动时没能重建「最近一次」与超期:${e instanceof Error ? e.message : String(e)}`, 10000);
         }
+      }).finally(() => this.checkBaseUpdates(false));
+    });
+  }
+
+  private baseCheck: Promise<void> | null = null;
+  private baseModalOpen = false;
+
+  /**
+   * 检查受管视图有没有新版本(VIEW-12):有就打开更新提示,只提示不自动改。
+   * 启动时自动跑一次(manual=false,没有更新时不打扰);命令「检查视图更新」随时重试(manual=true,总给一句结果)。
+   * 同一时刻只有一次检查、一个提示弹窗:避免重复弹窗,也避免两个弹窗拿着不同的快照各自写同一个文件。
+   */
+  private checkBaseUpdates(manual: boolean): Promise<void> {
+    if (this.baseModalOpen) {
+      if (manual) new Notice('视图更新提示已经打开,请在弹窗里选择「更新」「保留我的版本」或「稍后」。');
+      return Promise.resolve();
+    }
+    if (this.baseCheck) {
+      if (manual) new Notice('正在检查视图更新,请稍候。');
+      return this.baseCheck;
+    }
+    const run = async (): Promise<void> => {
+      try {
         const files = await readManagedBases(this.app);
         const data = await this.loadData();
         // 让记录跟上磁盘上能确认的事实。Obsidian 的 Bases 编辑器重写文件时会丢掉首行标记(真机验收 B9),
-        // 有了记录,标记丢了也不会被误判成旧版本。记录失败不阻塞启动,只影响标记丢失后的识别。
+        // 有了记录,标记丢了也不会被误判成旧版本。记录失败不阻塞检查,只影响标记丢失后的识别。
         let recorded = readRecordedBaseVersions(data);
         const changes = reconcileRecordedVersions(files, recorded);
         if (Object.keys(changes.set).length > 0 || changes.clear.length > 0) {
@@ -322,25 +352,45 @@ export default class DealFlowPlugin extends Plugin {
             recorded = applyRecordChanges(recorded, changes);
           } catch { /* 见上 */ }
         }
-        const updates = findOutdatedBases(files, readDismissedBaseVersions(data), BASE_SPECS, recorded);
-        if (updates.length > 0) {
-          new BaseUpdateModal(
-            this.app,
-            updates,
-            async u => {
-              const done = await updateBaseWithBackup(this.app, u.path, u.latestContent, u.currentContent);
-              // 更新成功:记下新版本(失败也不影响已经写好的文件,文件首行本来就有标记)
-              try { await this.patchData(b => ({ ...b, baseVersions: { ...readRecordedBaseVersions(b), [u.path]: u.latestVersion } })); } catch { /* 见上 */ }
-              return done;
-            },
-            u => this.patchData(base => ({
-              ...base,
-              dismissedBaseVersions: { ...readDismissedBaseVersions(base), [u.path]: u.latestVersion },
-            })),
-          ).open();
+        const dismissed = readDismissedBaseVersions(data);
+        const updates = findOutdatedBases(files, dismissed, BASE_SPECS, recorded);
+        if (updates.length === 0) {
+          if (manual) {
+            // 用户选过「保留我的版本」的不再提示(遵守原有选择),但要说清楚为什么没提示
+            const kept = findOutdatedBases(files, {}, BASE_SPECS, recorded).map(u => `「${u.label}」(v${u.currentVersion},已选择保留,v${u.latestVersion} 不再提示)`);
+            new Notice(kept.length > 0
+              ? `没有需要更新的视图。${kept.join('、')}。`
+              : '视图都是最新版本,没有需要更新的。', 10000);
+          }
+          return;
         }
-      });
-    });
+        this.baseModalOpen = true;
+        new BaseUpdateModal(
+          this.app,
+          updates,
+          async u => {
+            const done = await updateBaseWithBackup(this.app, u.path, u.latestContent, u.currentContent);
+            // 更新成功:记下新版本(失败也不影响已经写好的文件,文件首行本来就有标记)
+            try { await this.patchData(b => ({ ...b, baseVersions: { ...readRecordedBaseVersions(b), [u.path]: u.latestVersion } })); } catch { /* 见上 */ }
+            return done;
+          },
+          u => this.patchData(base => ({
+            ...base,
+            dismissedBaseVersions: { ...readDismissedBaseVersions(base), [u.path]: u.latestVersion },
+          })),
+          () => { this.baseModalOpen = false; },
+        ).open();
+      } catch (e) {
+        this.baseModalOpen = false;
+        const err = e instanceof Error ? e.message : String(e);
+        new Notice(manual
+          ? `检查视图更新失败:${err}。没有改动任何文件,可以稍后再运行「检查视图更新」。`
+          : `启动时没能检查视图更新:${err}。没有改动任何文件,可用命令「检查视图更新」重试。`, 10000);
+      }
+    };
+    const p = run().finally(() => { this.baseCheck = null; });
+    this.baseCheck = p;
+    return p;
   }
 }
 
