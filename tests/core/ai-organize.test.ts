@@ -124,7 +124,7 @@ describe('itemsToSeed: only what the user kept', () => {
       { dealId: 'd2', type: '决策', text: '不采用的建议', day: refDay },
       { dealId: '', type: '进展', text: '未匹配', day: refDay },
     ]);
-    expect(seed.hints).toEqual(['', '', '没有匹配到公司「新公司戊」']);
+    expect(seed.hints).toEqual(['', '', '没有匹配到公司「新公司戊」,请选公司或用「新建项目」']);
     expect(seed.affairs).toEqual(['内部分享改到周五']);
     expect(seed.source).toBe('AI 整理');
   });

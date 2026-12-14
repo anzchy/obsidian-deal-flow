@@ -107,7 +107,12 @@ it('dictated text → consent → editable items → report preview → save; ol
   const beforeSave = new Map(s.t.store);
   rel().find('button', 'save')!.fire('click'); await tick(); await tick();
   expect(new Map(s.t.store)).toEqual(beforeSave);
-  delete (rows[2] as { stage?: unknown }).stage;
+  // 界面上能看到这条建议落不到跟进,并能用按钮去掉它(M3,不再直接改内部状态)
+  const orphan = rel().find('div', 'stage-orphan')!;
+  expect(orphan.text).toContain('没有可归属的跟进');
+  rel().find('button', 'drop-stage')!.fire('click'); await tick();
+  expect(rows[2]!.stage).toBeUndefined();
+  expect(rel().find('div', 'stage-orphan')).toBeUndefined();
   rel().find('button', 'preview')!.fire('click'); await tick();
   rel().find('button', 'save')!.fire('click'); await tick(); await tick();
   const reportPath = [...s.t.store.keys()].find(p => p.startsWith('周报/'))!;
@@ -143,12 +148,49 @@ it('re-organizing replaces the items; without local storage the panel says so; a
   expect(texts()).toEqual(['第二次', '跟进']);
   expect(s.el().all().map(e => e.text).join('\n')).toContain('已替换上一次');
   await s.view.onClose(); await s.view.onOpen(); await tick();
-  // 测试环境没有 localStorage:暂存不可用时如实提示(真机用 localStorage,集成测试见 ai-workbench.test.ts)
+  // 测试环境没有 localStorage:改用面板内存并如实提示(真机用 localStorage,集成测试见 ai-workbench.test.ts)
   expect(s.el().all().map(e => e.text).join('\n')).toContain('本机暂存不可用');
   respond = () => 'not json at all' as unknown;
   const a2 = s.el().find('input', 'ai-author')!; a2.value = '作者乙'; a2.fire('change');
   const ta2 = s.el().find('textarea', 'ai-input')!; ta2.value = '今天看了示例项目乙'; ta2.fire('input');
   await s.click('ai-organize'); await s.click('ai-send');
-  expect(s.el().all().filter(e => e.cls === 'ai-text')).toHaveLength(0);
+  expect(texts()).toEqual(['第二次', '跟进']); // 坏返回不替换、不新增条目
   expect(s.el().all().map(e => e.text).join('\n')).toContain('没有生成任何条目');
+});
+
+it('M3: an accepted stage suggestion on a company with an engagement shows in the picker and is saved; an illegal one can be removed in the UI', async () => {
+  const { createEngagementAndOpen } = await import('../../src/shell/actions');
+  const s = await boot();
+  const deals = listDeals(s.t.store);
+  const yi = deals.find(d => d.name === '示例项目乙')!;
+  const { engagement } = await createEngagementAndOpen(s.t.app as never, { dealId: yi.id, fund: '主基金' }, () => '33333333', s.refDay);
+  // 重新打开工作台,让它读到新的跟进
+  const on = s.el().find('input', 'ai-enabled')! as FakeEl & { checked: boolean }; on.checked = true; on.fire('change'); await tick();
+  const k = s.el().find('input', 'ai-key-input')!; k.value = KEY; await s.click('ai-key-save');
+  const author = s.el().find('input', 'ai-author')!; author.value = '作者丁'; author.fire('change');
+  const ta = s.el().find('textarea', 'ai-input')!; ta.value = '今天决定示例项目乙推进到初聊。今天决定示例项目乙推进到线索。'; ta.fire('input');
+  respond = () => ({ items: [
+    { kind: '决策', company: '示例项目乙', text: '推进到初聊', stage: { to: '初聊' }, quote: '今天决定示例项目乙推进到初聊' },
+    { kind: '决策', company: '示例项目乙', text: '退回线索', stage: { to: '线索' }, quote: '今天决定示例项目乙推进到线索' },
+  ] });
+  await s.click('ai-organize'); await s.click('ai-send');
+  for (const box of s.el().all().filter(e => e.cls === 'ai-accept-stage')) { (box as FakeEl & { checked: boolean }).checked = true; box.fire('change'); await tick(); }
+  await s.click('ai-handover'); await tick(); await tick();
+  const report = Modal.instances.find(m => m instanceof ReportModal)!;
+  const rel = () => report.contentEl as unknown as FakeEl;
+  const rows = (report as unknown as { rows: Array<{ text: string; stage?: { toStage?: string } }> }).rows;
+  expect(rows.map(r => r.stage?.toStage)).toEqual(['初聊', '线索']);
+  expect(rel().find('select', 'stage-choice')!.value).toBe('to:初聊');
+  // 第二条「线索」不是当前「线索」跟进的合法选项:界面说明并可去掉
+  const orphans = rel().all().filter(e => e.cls.includes('stage-orphan'));
+  expect(orphans).toHaveLength(1);
+  expect(orphans[0]!.text).toContain('不在这条跟进');
+  orphans[0]!.find('button', 'drop-stage')!.fire('click'); await tick();
+  rel().find('button', 'preview')!.fire('click'); await tick();
+  rel().find('button', 'save')!.fire('click'); await tick(); await tick();
+  const engNote = s.t.store.get(engagement.path)!;
+  expect(engNote).toMatch(/stage: 初聊/);
+  const events = [...s.t.store.entries()].filter(([p]) => p.startsWith('事件/')).map(([, t]) => t);
+  expect(events).toHaveLength(2);
+  expect(events.filter(t => /stage_to: 初聊/.test(t))).toHaveLength(1);
 });

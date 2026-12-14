@@ -6,9 +6,10 @@ import type { Row } from '../core/reports';
  */
 export interface ReportSeed {
   rows: Row[];
-  /** 与 rows 一一对应:公司没认出或认出多家时给用户的提示(空串表示无) */ hints: string[];
+  /** 与 rows 一一对应:需要用户核对的提示(公司、日期;空串表示无) */ hints: string[];
   affairs: string[];
   /** 来源说明,显示在周报弹窗里:「手动整理」或「AI 整理」 */ source: string;
+  /** 没有放入的内容(例如只有标记的行)及原因:必须告诉用户,不能无声丢弃 */ notes?: string[];
 }
 
 const same = (a: Row, b: Row) => a.dealId === b.dealId && a.type === b.type && a.text.trim() === b.text.trim() && a.day === b.day;

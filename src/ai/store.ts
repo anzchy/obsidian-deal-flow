@@ -79,3 +79,9 @@ export function localWorkbenchStorage(): WorkbenchStorage | undefined {
     remove: key => localStorage.removeItem(key),
   };
 }
+
+/** localStorage 不可用时的退路:只在内存里,面板关闭即丢失(界面如实提示)。 */
+export function memoryWorkbenchStorage(): WorkbenchStorage {
+  const map = new Map<string, string>();
+  return { keys: () => [...map.keys()], get: k => map.get(k) ?? null, set: (k, v) => { map.set(k, v); }, remove: k => { map.delete(k); } };
+}

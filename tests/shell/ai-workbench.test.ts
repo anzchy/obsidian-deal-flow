@@ -144,7 +144,7 @@ describe('ReportModal 接收工作台内容 (#97/#99 薄接入)', () => {
     expect(state.affairs).toBe('旧事务\n事务甲');
     const msg = (m.contentEl as unknown as FakeEl).find('div', 'deal-flow-msg')!.text;
     expect(msg).toContain('跳过');
-    expect(msg).toContain('第 2 行没有认出公司');
+    expect(msg).toContain('第 2 行:没有认出公司');
     expect(saved).toHaveLength(0);
   });
 });
@@ -165,6 +165,12 @@ describe('plugin wiring', () => {
     expect(leaf.view).toBeInstanceOf(AiWorkbenchView);
     await cmd.callback!(); await tick();
     expect(t.leaves.filter(l => l.type === AI_WORKBENCH_VIEW)).toHaveLength(1);
+    // 今日页导航入口打开的是同一个面板(审计 M6 ①);连点也不叠开
+    const todayCmd = (plugin as unknown as { commands: Command[] }).commands.find(c => c.id === 'open-today')!;
+    await todayCmd.callback!(); await tick();
+    const today = t.leaves.find(l => l.type === 'deal-flow-today')!.view as unknown as { contentEl: FakeEl };
+    today.contentEl.find('button', 'nav-ai')!.fire('click'); today.contentEl.find('button', 'nav-ai')!.fire('click'); await tick();
+    expect(t.leaves.filter(l => l.type === AI_WORKBENCH_VIEW)).toHaveLength(1);
     const before = new Map(t.store);
     const el = (leaf.view as unknown as { contentEl: FakeEl }).contentEl;
     const author = el.find('input', 'ai-author')!; author.value = '作者甲'; author.fire('change');
@@ -175,4 +181,18 @@ describe('plugin wiring', () => {
     expect(report!.rows.map(r => r.text)).toEqual(['和示例项目甲聊了']);
     expect(new Map(t.store)).toEqual(before);
   });
+});
+
+it('two quick opens share one open and create a single panel', async () => {
+  const { openWorkbench } = await import('../../src/ai/AiWorkbenchView');
+  // 极简替身:setViewState 先等一拍才登记视图类型(真实 Obsidian 的视图加载是异步的)
+  const leaves: Array<{ type: string; setViewState(s: { type: string }): Promise<void> }> = [];
+  const app = { workspace: {
+    getLeavesOfType: (type: string) => leaves.filter(l => l.type === type),
+    getRightLeaf: () => { const l = { type: 'empty', async setViewState(st: { type: string }) { await tick(); l.type = st.type; } }; leaves.push(l); return l; },
+    revealLeaf: async () => undefined,
+  } };
+  await Promise.all([openWorkbench(app as never), openWorkbench(app as never)]);
+  expect(leaves.filter(l => l.type === AI_WORKBENCH_VIEW)).toHaveLength(1);
+  expect(leaves).toHaveLength(1);
 });

@@ -179,4 +179,67 @@ describe('AI 设置与发送确认 (#98)', () => {
     const again = setup({ settings: { enabled: true }, storage }); await again.view.onOpen();
     expect(again.find('textarea', 'ai-text')!.value).toBe('迟到的结果');
   });
+
+  it('M4: a quick double click sends once; failures and cancel restore the buttons; the empty-reply retry is kept', async () => {
+    const t = setup({ settings: { enabled: true } }); await t.view.onOpen();
+    t.saveKey(); t.type('一段话');
+    t.click('ai-organize'); t.click('ai-organize'); await tick();
+    expect(t.el().all().filter(e => e.cls.split(' ').includes('ai-consent'))).toHaveLength(1);
+    const send = t.find('button', 'ai-send')!;
+    send.fire('click'); send.fire('click'); await tick();
+    expect(t.calls).toHaveLength(1);
+    // 失败后可再整理
+    t.reply.next = async () => ({ status: 500, text: '' });
+    t.click('ai-organize'); await tick(); t.click('ai-send'); await tick();
+    expect(t.calls).toHaveLength(2);
+    expect(t.find('button', 'ai-organize')!.disabled).toBe(false);
+    // 撤销后可再整理
+    let release!: (r: WireResponse) => void;
+    t.reply.next = () => new Promise(r => { release = r; });
+    t.click('ai-organize'); await tick(); t.click('ai-send'); await tick();
+    t.click('ai-cancel'); await tick();
+    expect(t.find('button', 'ai-organize')!.disabled).toBe(false);
+    release({ status: 200, text: '{}' }); await tick();
+    // 空返回仍重试一次:一次同意,两次请求
+    const before = t.calls.length;
+    let n = 0;
+    t.reply.next = async () => ({ status: 200, text: JSON.stringify({ choices: [{ message: { content: n++ === 0 ? '' : LATE } }] }) });
+    t.click('ai-organize'); await tick(); t.click('ai-send'); await tick();
+    expect(t.calls.length - before).toBe(2);
+    expect(t.find('div', 'ai-items')).toBeDefined();
+  });
+
+  it('M5: changing the reference day inside the week discards an in-flight request', async () => {
+    const t = setup({ settings: { enabled: true } }); await t.view.onOpen();
+    t.saveKey(); t.type('一段话');
+    let release!: (r: WireResponse) => void;
+    t.reply.next = () => new Promise(r => { release = r; });
+    t.click('ai-organize'); await tick();
+    expect(t.find('div', 'ai-consent-day')!.text).toContain('2026-12-09');
+    t.click('ai-send'); await tick();
+    const day = t.find('input', 'ai-ref-day')!; day.value = '2026-12-08'; day.fire('change');
+    release({ status: 200, text: JSON.stringify({ choices: [{ message: { content: LATE } }] }) }); await tick();
+    expect(t.find('div', 'ai-items')).toBeUndefined();
+    expect(t.msg()).toContain('参考日期改了');
+  });
+
+  it('M4: double clicks on offline organize and hand-over open the report once; a failing open restores the button', async () => {
+    let opens = 0; let fail = false;
+    const view = new AiWorkbenchView(new WorkspaceLeaf({}) as never, {
+      getAuthor: async () => '作者甲', readDeals: async () => deals,
+      openReport: async () => { opens++; await tick(); if (fail) throw new Error('打不开(模拟)'); },
+      storage: memoryStorage(), vault: '/虚构/库', today: () => '2026-12-09',
+    });
+    views.push(view); await view.onOpen();
+    const el = () => (view as unknown as { contentEl: FakeEl }).contentEl;
+    const ta = el().find('textarea', 'ai-input')!; ta.value = '和示例项目甲通话'; ta.fire('input');
+    el().find('button', 'ai-manual')!.fire('click'); el().find('button', 'ai-manual')!.fire('click');
+    await tick(); await tick();
+    expect(opens).toBe(1);
+    fail = true;
+    el().find('button', 'ai-manual')!.fire('click'); await tick(); await tick();
+    expect(opens).toBe(2);
+    expect(el().find('button', 'ai-manual')!.disabled).toBe(false);
+    expect(el().all().map(e => e.text).join()).toContain('打不开');
+  });
 });

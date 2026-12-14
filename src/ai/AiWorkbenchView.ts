@@ -8,7 +8,7 @@ import { ITEM_KINDS, itemFlags, itemsToSeed, parseItems, reviveItems, type Draft
 import { KeyVault, type SecretStorageLike } from './secrets';
 import { DEFAULT_AI, DEFAULT_MODELS, PROVIDERS, endpointFor, normalizeAiSettings, secretIdFor, type AiSettings, type ProviderId } from './settings';
 import { COMPATIBLE_EXAMPLE, PROVIDER_BASES, postJson } from './transport';
-import { WorkbenchStore, localWorkbenchStorage, type WorkbenchRecord, type WorkbenchScope, type WorkbenchStorage } from './store';
+import { WorkbenchStore, localWorkbenchStorage, memoryWorkbenchStorage, type WorkbenchRecord, type WorkbenchScope, type WorkbenchStorage } from './store';
 
 export const AI_WORKBENCH_VIEW = 'deal-flow-ai-workbench';
 
@@ -46,7 +46,13 @@ export class AiWorkbenchView extends ItemView {
   protected record: WorkbenchRecord | null = null;
   protected message = '';
   protected messageIsError = false;
-  protected readonly store: WorkbenchStore | null;
+  protected readonly store: WorkbenchStore;
+  /** 本机暂存(localStorage)不可用:改用只在面板里的内存存储,关闭面板即丢失,并如实提示 */
+  protected readonly volatile: boolean;
+  /** F1:换格后,上一格的原文没有带过来(目标格已有内容,或换的是有名字的作者)——给一个显式的「移到这里」 */
+  protected moveOffer: WorkbenchScope | null = null;
+  /** M4:整理、离线整理、放入周报、同意发送的第一步正在进行;连点不重复进入 */
+  protected busy = false;
   protected readonly vault: string;
   protected closed = true;
   protected deals: Deal[] = [];
@@ -69,7 +75,8 @@ export class AiWorkbenchView extends ItemView {
   constructor(leaf: WorkspaceLeaf, protected readonly options: WorkbenchOptions) {
     super(leaf);
     const storage = options.storage ?? localWorkbenchStorage();
-    this.store = storage ? new WorkbenchStore(storage) : null;
+    this.volatile = !storage;
+    this.store = new WorkbenchStore(storage ?? memoryWorkbenchStorage());
     const adapter = (this.app as App | undefined)?.vault?.adapter as { getBasePath?: () => string } | undefined;
     this.vault = options.vault ?? adapter?.getBasePath?.() ?? '';
     this.refDay = this.today();
@@ -90,7 +97,15 @@ export class AiWorkbenchView extends ItemView {
     try { this.deals = await this.options.readDeals(); } catch { this.deals = []; }
     if (this.closed) return;
     this.loadScope();
+    this.offerUnsigned();
     this.draw();
+  }
+
+  /** 重开面板时:当前作者这一周之外,还有一份「未署名」的原文——提示可以移过来(不自动合并)。 */
+  private offerUnsigned(): void {
+    if (!this.author || this.corrupt) return;
+    const unsigned = { vault: this.vault, author: '', week: this.week() };
+    try { const r = this.store.read(unsigned); if (r && (r.text || r.items?.length)) this.moveOffer = unsigned; } catch { /* 损坏的格在「本机还暂存着」里可见 */ }
   }
 
   override async onClose(): Promise<void> {
@@ -103,7 +118,7 @@ export class AiWorkbenchView extends ItemView {
   /** 读当前格;没有就从空白开始(参考日期保持当前选择)。损坏的格不覆盖。 */
   protected loadScope(useRecordDay = true): void {
     this.record = null; this.text = '';
-    if (!this.store) { this.setMessage('本机暂存不可用:原文只在面板里,关闭面板即丢失,请先复制留底。', true); return; }
+    if (this.volatile) this.setMessage('本机暂存不可用:原文只在面板开着时保留,关闭面板即丢失,请先复制留底。', true);
     try {
       this.record = this.store.read(this.slot());
       this.items = reviveItems(this.record?.items);
@@ -120,7 +135,7 @@ export class AiWorkbenchView extends ItemView {
   protected save(extra: Partial<WorkbenchRecord> = {}): boolean {
     const next = { text: this.text, refDay: this.refDay, items: this.items.length ? this.items : null, handed: this.record?.handed ?? [], ...extra };
     // 内存里的记录总是更新(本机暂存不可用时,面板开着期间仍能提醒重复放入);磁盘只在可用且未损坏时写
-    if (!this.store || this.corrupt) { this.record = { ...next, updated: Date.now() }; return false; }
+    if (this.corrupt) { this.record = { ...next, updated: Date.now() }; return false; }
     try {
       this.store.write(this.slot(), next);
       this.record = { ...next, updated: Date.now() };
@@ -134,27 +149,73 @@ export class AiWorkbenchView extends ItemView {
   protected setMessage(text: string, error = false): void { this.message = text; this.messageIsError = error; }
 
   /**
-   * 换作者或换周:先存当前格,再换到另一格,两格的文字互不混用。
-   * 同一格内只改参考日期时不重新读盘。useRecordDay:从「本机还暂存着」切过去时用那一格自己的参考日期。
+   * 换作者或换周:先存当前格(存不进就不换,原文留在面板里),再换到另一格。
+   * F1:从「未署名」换到空的格时,原文与条目一起带过去(用户先写后署名的普通路径);
+   * 目标格已有内容、或从有名字的作者换走时不合并,两份都保留,并给出显式的「移到这里」。
+   * 同一格内只改参考日期时不重新读盘,但在途与待确认的请求作废(M5)。
+   * useRecordDay:从「本机还暂存着」切过去时用那一格自己的参考日期。
    */
   protected switchScope(author: string, refDay: string, useRecordDay = false): void {
     const a = author.trim();
-    if (a === this.author && mondayOf(refDay) === this.week()) { this.refDay = refDay; this.save(); this.draw(); return; }
-    this.save();
+    if (a === this.author && mondayOf(refDay) === this.week()) {
+      if (refDay !== this.refDay) this.invalidate('参考日期改了:待确认或进行中的整理已作废,请按新日期重新整理。');
+      this.refDay = refDay; this.save(); this.draw(); return;
+    }
+    const from = this.slot();
+    const carry = !this.corrupt && (this.text !== '' || this.items.length > 0);
+    if (!this.corrupt && !this.save()) { this.draw(); return; }
     this.author = a; this.refDay = refDay;
     this.setMessage('');
     this.confirmClear = false;
+    this.moveOffer = null;
     this.onScopeChange();
     this.loadScope(useRecordDay);
+    if (carry && !this.corrupt) {
+      if (from.author === '' && this.text === '' && this.items.length === 0) this.moveFrom(from, true);
+      else this.moveOffer = from;
+    } else if (!carry) this.offerUnsigned();
     this.draw();
   }
+
+  /** 把另一格的原文与条目移到当前格:当前格为空时整体移入,否则追加在末尾;先写目标、再清来源,写不进就什么都不清。 */
+  protected moveFrom(src: WorkbenchScope, auto: boolean): void {
+    let rec: WorkbenchRecord | null;
+    try { rec = this.store.read(src); } catch (e) { this.setMessage(e instanceof Error ? e.message : String(e), true); return; }
+    const label = `${src.author || '(未填作者)'} · ${isoWeekKey(src.week)}`;
+    if (!rec || (!rec.text && !rec.items?.length)) { this.moveOffer = null; this.setMessage(`「${label}」那一格已经没有原文了。`); return; }
+    const empty = this.text === '' && this.items.length === 0;
+    const before = { text: this.text, items: this.items, refDay: this.refDay };
+    this.text = empty ? rec.text : `${this.text}\n${rec.text}`;
+    this.items = [...this.items, ...reviveItems(rec.items)];
+    if (empty && isValidDate(rec.refDay) && mondayOf(rec.refDay) === this.week()) this.refDay = rec.refDay;
+    if (!this.save()) {
+      this.text = before.text; this.items = before.items; this.refDay = before.refDay;
+      this.moveOffer = src;
+      this.setMessage(`没能把「${label}」的原文移过来(本机暂存写入失败),两份都原样保留,请先复制留底。`, true);
+      return;
+    }
+    let cleared = true;
+    try { this.store.clear(src); } catch { cleared = false; }
+    this.moveOffer = null;
+    this.invalidate('');
+    const here = `${this.author || '(未填作者)'} · ${isoWeekKey(this.week())}`;
+    this.setMessage(`${auto ? '你署名前写的原文已带到' : `已把「${label}」的原文${empty ? '移到' : '追加到'}`}「${here}」${cleared ? '' : ';原来那一格没能清除,两处都有一份'}。`);
+  }
+
+  /** 在途与待确认的请求作废(结果不会使用);message 为空时不改提示。 */
+  protected invalidate(message: string): void {
+    const had = this.pending !== null || this.consent !== null;
+    this.token++; this.pending = null; this.consent = null;
+    if (had && message) this.setMessage(message, true);
+  }
+
   /** 换格:待确认与在途的请求、上一格的整理结果都作废。 */
   protected onScopeChange(): void { this.token++; this.pending = null; this.consent = null; this.items = []; }
 
   protected statusText(): string {
     const who = this.author || '(未填作者)';
     const base = `${who} · ${isoWeekKey(this.week())} · 参考日期 ${this.refDay}`;
-    if (!this.store) return `${base} · 本机暂存不可用`;
+    if (this.volatile) return `${base} · 本机暂存不可用(只在面板里)`;
     if (this.corrupt) return `${base} · 本机原文损坏,未覆盖`;
     return this.text ? `${base} · 已暂存本机(${this.text.length} 字)` : `${base} · 还没有原文`;
   }
@@ -190,6 +251,14 @@ export class AiWorkbenchView extends ItemView {
       guide.createDiv({ text: '没有开启听写或拒绝了麦克风权限也没关系:直接键入即可。' });
     }
 
+    if (this.moveOffer) this.drawMoveOffer(root, this.moveOffer);
+    const today = this.today();
+    if (this.refDay !== today) {
+      const warn = root.createDiv({ cls: 'ai-refday-warn ai-flag', attr: { role: 'note' } });
+      warn.createEl('span', { text: `参考日期是 ${this.refDay},不是今天(${today}):「今天」「昨天」「下周一」都按 ${this.refDay} 计算,记录会归到 ${isoWeekKey(this.week())}。` });
+      const fix = warn.createEl('button', { text: '改为今天', cls: 'ai-refday-today' });
+      fix.addEventListener('click', () => this.switchScope(this.author, today));
+    }
     const ta = root.createEl('textarea', { cls: 'ai-input', attr: { 'aria-label': '工作台原文', rows: 10, placeholder: '例:周二和示例项目甲的创始人通了电话,对方下周一发补充材料。待办:周四前看完示例项目乙的财务模型。公司事务:内部分享会改到周五。' } });
     ta.value = this.text;
     if (this.corrupt) ta.disabled = true;
@@ -236,10 +305,10 @@ export class AiWorkbenchView extends ItemView {
   protected primaryAction(): void { if (this.settings.enabled) this.organize(); else this.manual(); }
   protected drawActions(actions: HTMLElement): void {
     const ai = actions.createEl('button', { text: this.settings.enabled ? 'AI 整理(先预览将发送的内容)' : 'AI 整理(未开启)', cls: 'ai-organize ai-primary' });
-    ai.disabled = !this.settings.enabled || this.pending !== null || this.corrupt;
+    ai.disabled = !this.settings.enabled || this.pending !== null || this.corrupt || this.busy;
     ai.addEventListener('click', () => this.organize());
     const manual = actions.createEl('button', { text: '按行整理到周报(离线)', cls: 'ai-manual' });
-    manual.disabled = this.corrupt;
+    manual.disabled = this.corrupt || this.busy;
     manual.addEventListener('click', () => this.manual());
   }
   /** #99:逐条核对整理结果,改好后放进「写周报」。 */
@@ -254,8 +323,9 @@ export class AiWorkbenchView extends ItemView {
     const row = box.createDiv({ cls: 'ai-actions' });
     const hand = row.createEl('button', { text: `放入周报核对保存(${kept} 条)`, cls: 'ai-handover ai-primary' });
     hand.disabled = kept === 0 || this.pending !== null;
+    hand.disabled ||= this.busy;
     hand.addEventListener('click', () => {
-      void this.run(async () => {
+      this.exclusive(async () => {
         if (!this.requireAuthor()) return;
         this.deals = await this.options.readDeals();
         await this.handOver(itemsToSeed(this.items, this.deals));
@@ -321,8 +391,8 @@ export class AiWorkbenchView extends ItemView {
 
   /** 第一步:组装请求并逐字展示;不发送。 */
   protected organize(): void {
-    void this.run(async () => {
-      if (this.pending || this.corrupt) return;
+    if (this.pending || this.corrupt) return;
+    this.exclusive(async () => {
       if (!this.requireAuthor()) return;
       const p = await this.prepare();
       if (!p) return;
@@ -358,6 +428,7 @@ export class AiWorkbenchView extends ItemView {
     const box = body.createDiv({ cls: 'ai-consent', attr: { role: 'group', 'aria-label': '发送前确认' } });
     box.createEl('h4', { text: '发送前确认:以下内容将离开本机' });
     box.createDiv({ cls: 'ai-meta', text: `服务:${p.providerLabel} · 模型:${p.model}` });
+    box.createDiv({ cls: 'ai-meta ai-consent-day', text: `参考日期 ${this.refDay}(相对日期按它换算,记录归到 ${isoWeekKey(this.week())})` });
     box.createDiv({ cls: 'ai-meta ai-target', text: `目标地址:${p.url}` });
     const red = p.redaction;
     box.createDiv({ cls: red ? 'ai-meta ai-redaction' : 'ai-flag ai-redaction', text: !red
@@ -375,6 +446,7 @@ export class AiWorkbenchView extends ItemView {
     box.createDiv({ cls: 'ai-meta', text: '只发送上面的内容,不附带 vault 里的项目清单、别名表或其他笔记;发出后由服务商按其条款处理与留存。' });
     const row = box.createDiv({ cls: 'ai-actions' });
     const send = row.createEl('button', { text: '同意并发送', cls: 'ai-send ai-primary' });
+    send.disabled = this.busy;
     send.addEventListener('click', () => this.send(p));
     const cancel = row.createEl('button', { text: '不发送', cls: 'ai-decline' });
     cancel.addEventListener('click', () => { this.consent = null; this.setMessage('没有发送任何内容。'); this.redrawBody(); });
@@ -382,9 +454,12 @@ export class AiWorkbenchView extends ItemView {
 
   /** 第二步:用户点了同意。重新组装并逐字比对,一致才发送。 */
   private send(agreed: PreparedRequest): void {
+    // M4:在第一个 await 之前就占住,连点两下只发一次;重新组装结束就释放,之后由 pending 挡住重复发送
+    if (this.busy || this.pending || this.consent !== agreed) return;
+    this.busy = true;
     void this.run(async () => {
-      if (this.consent !== agreed || this.pending) return;
-      const now = await this.prepare();
+      let now: PreparedRequest | null;
+      try { now = await this.prepare(); } finally { this.busy = false; }
       if (!now) return;
       if (!sameRequest(agreed, now)) {
         this.consent = now;
@@ -393,10 +468,10 @@ export class AiWorkbenchView extends ItemView {
         return;
       }
       const token = ++this.token;
-      const slot = JSON.stringify(this.slot()), text = this.text;
+      const slot = JSON.stringify(this.slot()), text = this.text, refDay = this.refDay;
       this.consent = null; this.pending = agreed; this.setMessage('');
       this.redrawBody();
-      const current = () => token === this.token && !this.closed && JSON.stringify(this.slot()) === slot && this.text === text;
+      const current = () => token === this.token && !this.closed && JSON.stringify(this.slot()) === slot && this.text === text && this.refDay === refDay;
       try {
         const content = await sendPrepared(agreed, this.keys.get(agreed.secretId), this.options.transport ?? postJson, { timeoutMs: this.settings.timeoutSec * 1000, isCurrent: current });
         if (!current()) return;
@@ -497,16 +572,28 @@ export class AiWorkbenchView extends ItemView {
   private clearScope(): void {
     if (!this.confirmClear) { this.confirmClear = true; this.draw(); return; }
     this.confirmClear = false;
-    try { this.store?.clear(this.slot()); } catch (e) { this.setMessage(String(e), true); this.draw(); return; }
+    try { this.store.clear(this.slot()); } catch (e) { this.setMessage(String(e), true); this.draw(); return; }
     this.text = ''; this.record = null; this.corrupt = false;
     this.onScopeChange();
     this.setMessage('已清除这份原文(只清本机暂存,不影响任何笔记)。');
     this.draw();
   }
 
+  private drawMoveOffer(root: HTMLElement, src: WorkbenchScope): void {
+    const label = `${src.author || '(未填作者)'} · ${isoWeekKey(src.week)}`;
+    const box = root.createDiv({ cls: 'ai-move ai-flag', attr: { role: 'note' } });
+    box.createDiv({ text: `「${label}」还存着一份原文,没有带到这里${this.text || this.items.length ? '(这一格已有内容,不自动合并)' : ''}。两份都原样保留。` });
+    const move = box.createEl('button', { text: this.text || this.items.length ? '追加到这一格末尾' : '移到这一格', cls: 'ai-move-here' });
+    move.disabled = this.busy || this.pending !== null;
+    move.addEventListener('click', () => { if (this.busy || this.pending) return; this.moveFrom(src, false); this.draw(); });
+    const look = box.createEl('button', { text: '去那一格查看', cls: 'ai-move-view' });
+    look.addEventListener('click', () => this.switchScope(src.author, src.week, true));
+    const keep = box.createEl('button', { text: '保持分开', cls: 'ai-move-keep' });
+    keep.addEventListener('click', () => { this.moveOffer = null; this.draw(); });
+  }
+
   /** 本机还存着别的作者或别的周的原文:列出来,点一下切过去。 */
   private drawOthers(root: HTMLElement): void {
-    if (!this.store) return;
     let others: Array<{ author: string; week: string; updated: number | null }> = [];
     try { others = this.store.list(this.vault).filter(o => !(o.author === this.author && o.week === this.week())); } catch { return; }
     if (!others.length) return;
@@ -527,7 +614,7 @@ export class AiWorkbenchView extends ItemView {
 
   /** 离线整理:一行一条,放进「写周报」核对。 */
   protected manual(): void {
-    void this.run(async () => {
+    this.exclusive(async () => {
       if (!this.requireAuthor()) return;
       this.deals = await this.options.readDeals();
       const seed = manualSeed(this.text, this.refDay, this.deals);
@@ -541,10 +628,18 @@ export class AiWorkbenchView extends ItemView {
     const times = this.record?.handed?.length ?? 0;
     await this.options.openReport(this.author, this.week(), seed);
     this.save({ handed: [...(this.record?.handed ?? []), Date.now()] });
-    this.setMessage(times > 0
+    const skipped = seed.notes?.length ? `\n${seed.notes.join(';')}。` : '';
+    this.setMessage((times > 0
       ? `已再次放入「写周报」(这份原文第 ${times + 1} 次);与表格里已有内容相同的行会被跳过。请在周报里核对、预览、确认保存。`
-      : '已放入「写周报」,请在周报里核对、预览、确认保存。没有保存前,不会写入任何文件。');
+      : '已放入「写周报」,请在周报里核对、预览、确认保存。没有保存前,不会写入任何文件。') + skipped);
     this.draw();
+  }
+
+  /** M4:同一时刻只做一件(整理预览、离线整理、放入周报);第一个 await 之前就占住,结束(含失败)后释放并恢复按钮。 */
+  protected exclusive(fn: () => Promise<void>): void {
+    if (this.busy) return;
+    this.busy = true;
+    void this.run(fn).finally(() => { this.busy = false; if (!this.closed) this.redrawBody(); });
   }
 
   protected async run(fn: () => Promise<void>): Promise<void> {
@@ -557,7 +652,13 @@ export class AiWorkbenchView extends ItemView {
 }
 
 /** 在右侧边栏打开工作台;已经打开就复用并显示它,不新开第二个。 */
-export async function openWorkbench(app: App): Promise<void> {
+let opening: Promise<void> | null = null;
+export function openWorkbench(app: App): Promise<void> {
+  // M4 同类:连点入口时共用同一次打开,不会在右侧叠出两个工作台
+  opening ??= openOnce(app).finally(() => { opening = null; });
+  return opening;
+}
+async function openOnce(app: App): Promise<void> {
   const existing = app.workspace.getLeavesOfType(AI_WORKBENCH_VIEW)[0];
   const leaf = existing ?? app.workspace.getRightLeaf(false);
   if (!leaf) throw new Error('没能打开右侧边栏,请先展开右侧边栏再试。');

@@ -19,7 +19,8 @@ export function resolveDates(text: string, refDay: string): string[] {
   const found: Array<{ at: number; day: string }> = [];
   const push = (at: number, day: string) => { if (isValidDate(day)) found.push({ at, day }); };
   for (const m of text.matchAll(/大前天|大后天|前天|昨天|昨日|今天|今日|明天|明日|后天/g)) push(m.index!, addDays(refDay, RELATIVE[m[0]]!));
-  for (const m of text.matchAll(/(上上|下下|上|下|本|这)?(?:周|星期|礼拜)([一二三四五六日天])/g)) {
+  // 「下个周一」「这个星期五」也算;「每周一」「隔周一」「每周一次」「两周一轮」是频率,不是日期
+  for (const m of text.matchAll(/(?<![每隔])(上上|下下|上|下|本|这)?个?(?:周|星期|礼拜)([一二三四五六日天])(?![次轮遍趟])/g)) {
     push(m.index!, addDays(mondayOf(refDay), WEEK_SHIFT[m[1] ?? '本']! + WEEKDAY[m[2]!]!));
   }
   for (const m of text.matchAll(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})[日号]?/g)) push(m.index!, `${m[1]}-${pad(+m[2]!)}-${pad(+m[3]!)}`);
@@ -56,26 +57,46 @@ export function findDealByName(name: string, deals: readonly Deal[]): Deal | nul
   return hits.length === 1 ? hits[0]! : null;
 }
 
-const PREFIXES: Array<[RegExp, EventType | '公司事务']> = [
-  [/^(?:公司事务|事务)\s*[::]\s*/, '公司事务'], [/^(?:待办|todo)\s*[::]?\s*/i, '待办'], [/^(?:决策|决定)\s*[::]\s*/, '决策'], [/^进展\s*[::]\s*/, '进展'],
+/**
+ * 行首语法(F2 修复):只有明确的写法才算语法,其余一律原样保留为正文。
+ * - 列表标记:`-`、`*`、`•`、`·` 或 `1.`、`1)`、`1）` 后面必须有空白;`1、` 后面不能紧跟数字。
+ *   所以「3.5小时」「12.08」「-5%」「50%」原样保留。
+ * - 类型字段:`待办`、`todo`、`决策`、`决定`、`进展`、`公司事务`、`事务` 后面必须有冒号(半角 `:` 或全角 `\uFF1A`)。
+ *   所以「待办事项」「进展顺利」「决策会议」是正文。
+ */
+const LIST_MARKER = /^(?:[-*\u2022\u00B7]\s+|\d{1,3}[.)\uFF09]\s+|\d{1,3}\u3001(?!\d))/;
+const BARE_MARKER = /^(?:[-*\u2022\u00B7]|\d{1,3}[.)\uFF09\u3001])$/;
+const FIELDS: Array<[RegExp, EventType | '公司事务']> = [
+  [/^(?:公司事务|事务)\s*[:\uFF1A]\s*/, '公司事务'], [/^(?:待办|todo)\s*[:\uFF1A]\s*/i, '待办'], [/^(?:决策|决定)\s*[:\uFF1A]\s*/, '决策'], [/^进展\s*[:\uFF1A]\s*/, '进展'],
 ];
 
+/** 行内提到的日期为什么没被采用,或提到多个日期:写成提示,交给用户核对(M2)。 */
+function dateHint(dates: readonly string[], day: string, planned: string | undefined, refDay: string): string {
+  if (dates.length > 1) return `提到多个日期(${dates.join('、')}),记录日用了 ${day}${planned ? `、计划日 ${planned}` : ''},请核对`;
+  const [d] = dates;
+  if (!d || d === day || d === planned) return '';
+  const why = mondayOf(d) !== mondayOf(refDay) ? '不在目标周' : '晚于参考日期';
+  return `行内日期 ${d} ${why},记录日暂用参考日期 ${refDay},请核对`;
+}
+
 /**
- * 手动整理:一行一条。行首写「待办:」「决策:」「公司事务:」可指定类型,否则记为进展;
+ * 手动整理:一行一条。行首写「待办:」「决策:」「公司事务:」(冒号必需)可指定类型,否则记为进展;正文一字不改。
  * 只提到一家已知公司时自动选上,提到零家或多家时留空,由用户在周报表格里选或新建;
- * 日期:行内第一个落在目标周内的日期作记录日,否则用参考日期;待办提到的晚于参考日期的日期作为计划日。
- * 不推断阶段变化,不新建公司。
+ * 日期:行内第一个落在目标周、且不晚于参考日期的日期作记录日,否则用参考日期并提示;待办提到的更晚日期作为计划日。
+ * 只有标记没有内容的行不放入,但写进 notes 告诉用户。不推断阶段变化,不新建公司。
  */
 export function manualSeed(text: string, refDay: string, deals: readonly Deal[]): ReportSeed {
   const week = mondayOf(refDay);
-  const rows: Row[] = [], hints: string[] = [], affairs: string[] = [];
-  for (const raw of text.split(/\r?\n/)) {
-    let line = raw.trim().replace(/^(?:[-*•·]|\d+[.、)])\s*/, '');
-    if (!line) continue;
+  const rows: Row[] = [], hints: string[] = [], affairs: string[] = [], notes: string[] = [];
+  text.split(/\r?\n/).forEach((raw, i) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (BARE_MARKER.test(trimmed)) { notes.push(`第 ${i + 1} 行「${trimmed}」只有标记,没有内容,未放入`); return; }
+    let line = trimmed.replace(LIST_MARKER, '');
     let kind: EventType | '公司事务' = '进展';
-    for (const [re, k] of PREFIXES) if (re.test(line)) { kind = k; line = line.replace(re, ''); break; }
-    if (!line) continue;
-    if (kind === '公司事务') { affairs.push(line); continue; }
+    for (const [re, k] of FIELDS) if (re.test(line)) { kind = k; line = line.replace(re, '').trim(); break; }
+    if (!line) { notes.push(`第 ${i + 1} 行「${trimmed}」只有标记,没有内容,未放入`); return; }
+    if (kind === '公司事务') { affairs.push(line); return; }
     const found = mentionedDeals(line, deals);
     const dates = resolveDates(line, refDay);
     const inWeek = dates.find(d => mondayOf(d) === week && d <= refDay);
@@ -83,7 +104,8 @@ export function manualSeed(text: string, refDay: string, deals: readonly Deal[])
     const later = dates.find(d => d > refDay);
     if (kind === '待办' && later) row.plannedDay = later;
     rows.push(row);
-    hints.push(found.length > 1 ? `提到多家:${found.map(d => d.name).join('、')}` : found.length === 0 ? '没有认出公司' : '');
-  }
-  return { rows, affairs, hints, source: '手动整理' };
+    const company = found.length > 1 ? `提到多家(${found.map(d => d.name).join('、')}),请选一家` : found.length === 0 ? '没有认出公司,请选公司或用「新建项目」' : '';
+    hints.push([company, dateHint(dates, row.day, row.plannedDay, refDay)].filter(Boolean).join(';'));
+  });
+  return { rows, affairs, hints, notes, source: '手动整理' };
 }

@@ -25,6 +25,12 @@ describe('resolveDates (相对日期按参考日期)', () => {
     expect(resolveDates('2027年1月5日', ref)).toEqual(['2027-01-05']);
     expect(resolveDates('2026-12-10', ref)).toEqual(['2026-12-10']);
   });
+  it('M2: "下个周一" and "这个星期五" are dates; frequency phrases are not', () => {
+    expect(resolveDates('下个周一回复', ref)).toEqual(['2026-12-14']);
+    expect(resolveDates('这个星期五', ref)).toEqual(['2026-12-11']);
+    expect(resolveDates('上个礼拜三', ref)).toEqual(['2026-12-02']);
+    for (const f of ['每周一次', '两周一轮', '一周一次', '每周一开会', '隔周一复盘', '周一次']) expect(resolveDates(f, ref), f).toEqual([]);
+  });
   it('drops impossible dates and de-duplicates', () => {
     expect(resolveDates('2月30日', ref)).toEqual([]);
     expect(resolveDates('今天 今日', ref)).toEqual(['2026-12-09']);
@@ -55,7 +61,7 @@ describe('manualSeed (离线按行整理)', () => {
       { dealId: '', type: '决策', text: '未知公司暂不跟进', day: '2026-12-09' },
     ]);
     expect(s.affairs).toEqual(['内部分享改到周五']);
-    expect(s.hints).toEqual(['', '', '没有认出公司']);
+    expect(s.hints).toEqual(['', '', '没有认出公司,请选公司或用「新建项目」']);
     expect(s.rows.some(r => r.stage)).toBe(false);
   });
   it('a line naming two companies is left for the user to choose', () => {

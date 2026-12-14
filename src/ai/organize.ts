@@ -135,7 +135,7 @@ export function itemsToSeed(items: readonly DraftItem[], deals: readonly Deal[])
     if (it.kind === '待办' && isValidDate(it.plannedDay)) row.plannedDay = it.plannedDay;
     if (it.kind === '决策' && it.acceptStage && it.stage) row.stage = { ...it.stage, reason: it.stage.reason ?? '' };
     rows.push(row);
-    hints.push(dealId ? '' : it.company ? `没有匹配到公司「${it.company}」` : '没有选公司');
+    hints.push(dealId ? '' : `${it.company ? `没有匹配到公司「${it.company}」` : '没有选公司'},请选公司或用「新建项目」`);
   }
   return { rows, hints, affairs, source: 'AI 整理' };
 }
