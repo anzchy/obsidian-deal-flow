@@ -10,13 +10,14 @@ import { defaultMailboxRoot, Mailbox, realVaultPath } from './mailbox';
 import { ProposalManager } from './proposals';
 import { modalConfirmUi } from './ConfirmModal';
 import { PROJECT_PLANNERS } from './project-writes';
+import { REPORT_PLANNERS } from './report-writes';
 import { PROPOSAL_TOOLS } from '../../core/mcp/proposal-tools';
 import { localToday } from '../actions';
 
 /** 插件默认的写入提议:Obsidian 弹窗确认,写入走插件已有的动作。 */
 export function defaultProposals(app: App): ProposalHost {
   return new ProposalManager({
-    app, ui: modalConfirmUi(app), planners: { ...PROJECT_PLANNERS }, tools: PROPOSAL_TOOLS,
+    app, ui: modalConfirmUi(app), planners: { ...PROJECT_PLANNERS, ...REPORT_PLANNERS }, tools: PROPOSAL_TOOLS,
     today: () => localToday(), notify: m => new Notice(m, 8000),
   });
 }

@@ -11,6 +11,7 @@ import { McpBridge } from '../../src/shell/mcp/bridge';
 import { Mailbox } from '../../src/shell/mcp/mailbox';
 import { ProposalManager } from '../../src/shell/mcp/proposals';
 import { PROJECT_PLANNERS } from '../../src/shell/mcp/project-writes';
+import { REPORT_PLANNERS } from '../../src/shell/mcp/report-writes';
 import { PROPOSAL_TOOLS } from '../../src/core/mcp/proposal-tools';
 import { seedVault, tempDirs } from './helpers';
 
@@ -144,7 +145,7 @@ it('a write proposal from the external client waits for the decision made in Obs
   const s = await seedVault();
   const decisions: Array<(ok: boolean) => void> = [];
   const m = new ProposalManager({
-    app: s.app, planners: PROJECT_PLANNERS, tools: PROPOSAL_TOOLS, today: () => '2026-12-10',
+    app: s.app, planners: { ...PROJECT_PLANNERS, ...REPORT_PLANNERS }, tools: PROPOSAL_TOOLS, today: () => '2026-12-10',
     ui: { show: (_p, decide) => { decisions.push(decide); return { close() {}, setBusy() {} }; } },
   });
   const b = new McpBridge({ app: s.app, mailbox: new Mailbox(dirs.root, dirs.vault), vaultName: '示例库', allow: { query: true, propose: true }, proposals: m });
@@ -166,4 +167,16 @@ it('a write proposal from the external client waits for the decision made in Obs
   expect(done.isError).toBeUndefined();
   expect(done.structuredContent).toMatchObject({ status: 'done', result: { deal: { dealId: s.b.id, aliases: ['溪谷甲'] } } });
   expect(s.fake.store.get(s.b.path)).toContain('溪谷甲');
+
+  // 周报:外部客户端提出 → 确认前不写 → Obsidian 里确认 → 读回
+  const before = s.fake.store.get('周报/2026-W49-作者乙.md');
+  setTimeout(() => { expect(s.fake.store.get('周报/2026-W49-作者乙.md')).toBe(before); decisions[2]?.(true); }, 400);
+  const rep = await c.call('deal_flow_propose_report', { author: '作者乙', week: '2026-12-03', add: [{ dealId: s.b.id, type: '待办', text: '虚构的回访', day: '2026-12-04', plannedDay: '2026-12-11' }], requestKey: 'w49-yi-1' });
+  expect(rep.structuredContent).toMatchObject({ status: 'done', result: { totalRows: 2, rows: [{ type: '待办', text: '虚构的回访', plannedDay: '2026-12-11' }] } });
+  const read = await c.call('deal_flow_read_report', { author: '作者乙', week: '2026-12-03' });
+  expect((read.structuredContent as { rows: Array<{ text: string }> }).rows.map(r => r.text)).toEqual(['收到虚构清单', '虚构的回访']);
+  // 用同一个 requestKey 重试:返回同一项结果,不再弹窗、不重复写
+  const retry = await c.call('deal_flow_propose_report', { author: '作者乙', week: '2026-12-03', add: [{ dealId: s.b.id, type: '待办', text: '虚构的回访', day: '2026-12-04', plannedDay: '2026-12-11' }], requestKey: 'w49-yi-1' });
+  expect(retry.structuredContent).toMatchObject({ status: 'done', proposalId: rep.structuredContent!.proposalId });
+  expect(decisions).toHaveLength(3);
 }, 30_000);

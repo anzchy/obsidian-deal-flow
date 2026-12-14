@@ -59,4 +59,54 @@ export const PROJECT_PROPOSALS: readonly ToolDef[] = [
   },
 ];
 
-export const PROPOSAL_TOOLS: readonly ToolDef[] = [STATUS_OF_PROPOSAL, ...PROJECT_PROPOSALS];
+const DATE = '^\\d{4}-\\d{2}-\\d{2}$';
+const date = (description: string): JsonSchema => ({ type: 'string', description, pattern: DATE });
+const TYPES = ['进展', '决策', '待办'];
+
+export const REPORT_PROPOSALS: readonly ToolDef[] = [
+  {
+    name: 'deal_flow_propose_report', kind: 'proposal',
+    description: `按作者与周新建、追加或修改周报:新增进展/决策/待办记录、修改已有记录(按事件 ID,其他记录原样保留)、追加公司事务。不能删除记录,不能附阶段变化(阶段与结局用 deal_flow_propose_stage_change 单独确认)。已记录阶段变化或结局、已完成的待办不可修改。项目有多条可归属跟进时必须给 engagementId 或 "project-only"。${NOTE}`,
+    inputSchema: obj({
+      author: str('周报作者', 40),
+      week: date('这一周里的任意一天 YYYY-MM-DD'),
+      add: {
+        type: 'array', description: '新增的记录', maxItems: 20,
+        items: {
+          type: 'object', additionalProperties: false, required: ['dealId', 'type', 'text', 'day'],
+          properties: {
+            dealId: str('项目 ID', 40), type: { type: 'string', description: '类型', enum: TYPES },
+            text: str('内容(一行)', 500), day: date('记录日(在这一周里)'),
+            engagementId: str('跟进 ID,或 "project-only" 表示只属于项目', 40),
+            plannedDay: date('计划日期(仅待办)'),
+          },
+        },
+      },
+      edit: {
+        type: 'array', description: '修改已有记录(按事件 ID;只给要改的字段)', maxItems: 20,
+        items: {
+          type: 'object', additionalProperties: false, required: ['eventId'],
+          properties: {
+            eventId: str('事件 ID', 40), type: { type: 'string', description: '类型', enum: TYPES },
+            text: str('新内容', 500), day: date('新记录日(在这一周里;待办的记录日不能改)'),
+            engagementId: str('跟进 ID 或 "project-only"', 40),
+            plannedDay: { type: ['string', 'null'], description: '计划日期(仅待办;null 表示清空)', pattern: DATE },
+          },
+        },
+      },
+      affairs: { type: 'array', description: '追加的公司事务(一行一条)', maxItems: 10, items: str('公司事务', 300) },
+    }, ['author', 'week']),
+  },
+  {
+    name: 'deal_flow_propose_todo_reschedule', kind: 'proposal',
+    description: `给未完成的待办安排或改计划日期(保留原事件 ID,不新建副本,不算实际动静);plannedDay 为 null 表示取消安排。${NOTE}`,
+    inputSchema: obj({ todoId: str('待办的事件 ID', 40), plannedDay: { type: ['string', 'null'], description: '新的计划日期,或 null', pattern: DATE } }, ['todoId', 'plannedDay']),
+  },
+  {
+    name: 'deal_flow_propose_todo_complete', kind: 'proposal',
+    description: `完成一条待办:关闭它并新增恰好一条关联进展(写入原作者在完成日所在周的周报);原跟进已结束时必须给 projectOnly: true。已完成的不会重复完成。${NOTE}`,
+    inputSchema: obj({ todoId: str('待办的事件 ID', 40), completedDay: date('完成日 YYYY-MM-DD'), projectOnly: { type: 'boolean', description: '完成进展只归属项目' } }, ['todoId', 'completedDay']),
+  },
+];
+
+export const PROPOSAL_TOOLS: readonly ToolDef[] = [STATUS_OF_PROPOSAL, ...PROJECT_PROPOSALS, ...REPORT_PROPOSALS];
