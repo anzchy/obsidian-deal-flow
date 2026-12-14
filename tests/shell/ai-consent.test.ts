@@ -8,6 +8,7 @@ import { memoryStorage } from './ai-helpers';
 
 // 全部为虚构数据;只有替身网络,没有真实请求与真实 key。
 const KEY = 'sk-fake-test-only';
+const LATE = JSON.stringify({ items: [{ kind: '进展', company: null, text: '迟到的结果', day: '2026-12-09', quote: '一段话' }] });
 const tick = () => new Promise(r => setTimeout(r, 10));
 const deals: Deal[] = [{ id: 'd1', name: '示例项目甲', aliases: ['甲公司'], path: '项目/示例项目甲.md' }];
 const views: AiWorkbenchView[] = [];
@@ -135,14 +136,14 @@ describe('AI 设置与发送确认 (#98)', () => {
     t.click('ai-organize'); await tick(); t.click('ai-send'); await tick();
     expect(t.find('div', 'ai-pending')).toBeDefined();
     t.click('ai-cancel');
-    release({ status: 200, text: JSON.stringify({ choices: [{ message: { content: '迟到' } }] }) }); await tick();
-    expect(t.find('textarea', 'ai-raw')).toBeUndefined();
+    release({ status: 200, text: JSON.stringify({ choices: [{ message: { content: LATE } }] }) }); await tick();
+    expect(t.find('div', 'ai-items')).toBeUndefined();
     expect(t.msg()).toContain('撤销');
 
     t.click('ai-organize'); await tick(); t.click('ai-send'); await tick();
     const a = t.find('input', 'ai-author')!; a.value = '作者乙'; a.fire('change');
-    release({ status: 200, text: JSON.stringify({ choices: [{ message: { content: '迟到' } }] }) }); await tick();
-    expect(t.find('textarea', 'ai-raw')).toBeUndefined();
+    release({ status: 200, text: JSON.stringify({ choices: [{ message: { content: LATE } }] }) }); await tick();
+    expect(t.find('div', 'ai-items')).toBeUndefined();
   });
 
   it('errors are shown with the offline fallback, never with the key', async () => {
@@ -162,8 +163,20 @@ describe('AI 设置与发送确认 (#98)', () => {
     t.reply.next = () => new Promise(r => { release = r; });
     t.click('ai-organize'); await tick(); t.click('ai-send'); await tick();
     const on = t.find('input', 'ai-enabled')! as FakeEl & { checked: boolean }; on.checked = false; on.fire('change'); await tick();
-    release({ status: 200, text: JSON.stringify({ choices: [{ message: { content: '迟到' } }] }) }); await tick();
-    expect(t.find('textarea', 'ai-raw')).toBeUndefined();
+    release({ status: 200, text: JSON.stringify({ choices: [{ message: { content: LATE } }] }) }); await tick();
+    expect(t.find('div', 'ai-items')).toBeUndefined();
     expect(t.find('button', 'ai-organize')!.disabled).toBe(true);
+  });
+
+  it('a successful reply becomes items that are stored locally and restored after reopening', async () => {
+    const storage = memoryStorage();
+    const t = setup({ settings: { enabled: true }, storage }); await t.view.onOpen();
+    t.saveKey(); t.type('一段话');
+    t.reply.next = async () => ({ status: 200, text: JSON.stringify({ choices: [{ message: { content: LATE } }] }) });
+    t.click('ai-organize'); await tick(); t.click('ai-send'); await tick();
+    expect(t.find('div', 'ai-items')).toBeDefined();
+    await t.view.onClose();
+    const again = setup({ settings: { enabled: true }, storage }); await again.view.onOpen();
+    expect(again.find('textarea', 'ai-text')!.value).toBe('迟到的结果');
   });
 });

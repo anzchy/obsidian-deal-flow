@@ -4,7 +4,7 @@ import { isValidDate, isoWeekKey, mondayOf } from '../core/weeks';
 import { manualSeed } from './local';
 import type { ReportSeed } from './seed';
 import { AiError, prepareRequest, sameRequest, sendPrepared, type PreparedRequest, type Transport } from './client';
-import { restore } from './redact';
+import { ITEM_KINDS, itemFlags, itemsToSeed, parseItems, reviveItems, type DraftItem, type ItemKind } from './organize';
 import { KeyVault, type SecretStorageLike } from './secrets';
 import { DEFAULT_AI, DEFAULT_MODELS, PROVIDERS, endpointFor, normalizeAiSettings, secretIdFor, type AiSettings, type ProviderId } from './settings';
 import { COMPATIBLE_EXAMPLE, PROVIDER_BASES, postJson } from './transport';
@@ -63,8 +63,8 @@ export class AiWorkbenchView extends ItemView {
   protected pending: PreparedRequest | null = null;
   protected token = 0;
   private settingsOpen = false;
-  /** #98:模型返回的原文(代号已在本机换回) */
-  protected aiRaw = '';
+  /** #99:待核对的整理条目(只是草稿,随原文暂存本机) */
+  protected items: DraftItem[] = [];
 
   constructor(leaf: WorkspaceLeaf, protected readonly options: WorkbenchOptions) {
     super(leaf);
@@ -87,6 +87,7 @@ export class AiWorkbenchView extends ItemView {
     this.closed = false;
     this.author = (await this.options.getAuthor()).trim();
     try { this.settings = normalizeAiSettings(this.options.loadAi ? await this.options.loadAi() : DEFAULT_AI); } catch { this.settings = { ...DEFAULT_AI }; }
+    try { this.deals = await this.options.readDeals(); } catch { this.deals = []; }
     if (this.closed) return;
     this.loadScope();
     this.draw();
@@ -105,6 +106,7 @@ export class AiWorkbenchView extends ItemView {
     if (!this.store) { this.setMessage('本机暂存不可用:原文只在面板里,关闭面板即丢失,请先复制留底。', true); return; }
     try {
       this.record = this.store.read(this.slot());
+      this.items = reviveItems(this.record?.items);
       if (this.record) { this.text = this.record.text; if (useRecordDay && isValidDate(this.record.refDay) && mondayOf(this.record.refDay) === this.week()) this.refDay = this.record.refDay; }
       this.corrupt = false;
     } catch (e) {
@@ -116,10 +118,10 @@ export class AiWorkbenchView extends ItemView {
 
   /** 同步写本机;没有存储或这一格损坏时不写(不覆盖损坏的原始内容)。 */
   protected save(extra: Partial<WorkbenchRecord> = {}): boolean {
-    if (!this.store || this.corrupt) return false;
+    const next = { text: this.text, refDay: this.refDay, items: this.items.length ? this.items : null, handed: this.record?.handed ?? [], ...extra };
+    // 内存里的记录总是更新(本机暂存不可用时,面板开着期间仍能提醒重复放入);磁盘只在可用且未损坏时写
+    if (!this.store || this.corrupt) { this.record = { ...next, updated: Date.now() }; return false; }
     try {
-      const prev = this.record;
-      const next = { text: this.text, refDay: this.refDay, items: prev?.items ?? null, handed: prev?.handed ?? [], ...extra };
       this.store.write(this.slot(), next);
       this.record = { ...next, updated: Date.now() };
       return true;
@@ -147,7 +149,7 @@ export class AiWorkbenchView extends ItemView {
     this.draw();
   }
   /** 换格:待确认与在途的请求、上一格的整理结果都作废。 */
-  protected onScopeChange(): void { this.token++; this.pending = null; this.consent = null; this.aiRaw = ''; }
+  protected onScopeChange(): void { this.token++; this.pending = null; this.consent = null; this.items = []; }
 
   protected statusText(): string {
     const who = this.author || '(未填作者)';
@@ -240,12 +242,79 @@ export class AiWorkbenchView extends ItemView {
     manual.disabled = this.corrupt;
     manual.addEventListener('click', () => this.manual());
   }
+  /** #99:逐条核对整理结果,改好后放进「写周报」。 */
   protected drawBody(body: HTMLElement): void {
-    if (this.aiRaw) {
-      body.createDiv({ cls: 'ai-meta', text: '模型返回(代号已在本机换回,尚未整理成记录):' });
-      const ta = body.createEl('textarea', { cls: 'ai-raw', attr: { readonly: 'true', rows: 6, 'aria-label': '模型返回' } });
-      ta.value = this.aiRaw;
+    if (!this.items.length) return;
+    const box = body.createDiv({ cls: 'ai-items', attr: { role: 'group', 'aria-label': '待核对的整理结果' } });
+    const kept = this.items.filter(i => i.include).length;
+    box.createEl('h4', { text: `待核对 ${this.items.length} 条(留下 ${kept} 条)` });
+    box.createDiv({ cls: 'ai-meta', text: '这是模型给的草稿,可能有错:逐条核对公司、类型、内容与日期,不需要的取消勾选。公司只在本机匹配,没对上的不会自动建档;阶段建议默认不采用。' });
+    const ctx = { refDay: this.refDay, deals: this.deals };
+    this.items.forEach((item, i) => this.drawItem(box, item, i, itemFlags(item, this.items, ctx)));
+    const row = box.createDiv({ cls: 'ai-actions' });
+    const hand = row.createEl('button', { text: `放入周报核对保存(${kept} 条)`, cls: 'ai-handover ai-primary' });
+    hand.disabled = kept === 0 || this.pending !== null;
+    hand.addEventListener('click', () => {
+      void this.run(async () => {
+        if (!this.requireAuthor()) return;
+        this.deals = await this.options.readDeals();
+        await this.handOver(itemsToSeed(this.items, this.deals));
+      });
+    });
+    const drop = row.createEl('button', { text: '清空整理结果', cls: 'ai-discard-items' });
+    drop.addEventListener('click', () => { this.items = []; this.save(); this.setMessage('已清空整理结果,原文保留。'); this.redrawBody(); });
+  }
+
+  private drawItem(box: HTMLElement, item: DraftItem, i: number, flags: string[]): void {
+    const el = box.createDiv({ cls: item.include ? 'ai-item' : 'ai-item ai-excluded', attr: { 'data-item': item.id } });
+    const changed = () => { this.save(); this.redrawBody(); };
+    const head = el.createDiv({ cls: 'ai-item-head' });
+    const keepLabel = head.createEl('label', { cls: 'ai-check', text: `第 ${i + 1} 条` });
+    const keep = keepLabel.createEl('input', { type: 'checkbox', cls: 'ai-include' });
+    keep.checked = item.include;
+    keep.addEventListener('change', () => { item.include = keep.checked; changed(); });
+    const kind = head.createEl('select', { cls: 'ai-kind', attr: { 'aria-label': `第 ${i + 1} 条类型` } });
+    for (const k of ITEM_KINDS) { const o = kind.createEl('option', { text: k, value: k }); if (k === item.kind) o.selected = true; }
+    kind.value = item.kind;
+    kind.addEventListener('change', () => {
+      item.kind = kind.value as ItemKind;
+      if (item.kind === '公司事务') item.dealId = '';
+      if (item.kind !== '决策') item.acceptStage = false;
+      if (item.kind !== '待办') item.plannedDay = '';
+      changed();
+    });
+    if (item.kind !== '公司事务') {
+      const company = head.createEl('select', { cls: 'ai-company', attr: { 'aria-label': `第 ${i + 1} 条公司` } });
+      company.createEl('option', { text: item.company ? `(未选:${item.company})` : '(未选公司)', value: '' });
+      const ordered = [...this.deals].sort((a, b) => Number(item.candidates.includes(b.id)) - Number(item.candidates.includes(a.id)));
+      for (const d of ordered) { const o = company.createEl('option', { text: item.candidates.includes(d.id) ? `${d.name}(候选)` : d.name, value: d.id }); if (d.id === item.dealId) o.selected = true; }
+      company.value = item.dealId;
+      company.addEventListener('change', () => { item.dealId = company.value; changed(); });
     }
+    const text = el.createEl('textarea', { cls: 'ai-text', attr: { rows: 2, 'aria-label': `第 ${i + 1} 条内容` } });
+    text.value = item.text;
+    text.addEventListener('change', () => { item.text = text.value.trim() || item.text; changed(); });
+    const dates = el.createDiv({ cls: 'ai-dates' });
+    const dayLabel = dates.createEl('label', { text: item.kind === '待办' ? '记录日' : '日期' });
+    const day = dayLabel.createEl('input', { type: 'date', cls: 'ai-day' });
+    day.value = item.day;
+    day.addEventListener('change', () => { item.day = day.value; changed(); });
+    if (item.kind === '待办') {
+      const pl = dates.createEl('label', { text: '计划日期(可空)' });
+      const planned = pl.createEl('input', { type: 'date', cls: 'ai-planned' });
+      planned.value = item.plannedDay;
+      planned.addEventListener('change', () => { item.plannedDay = planned.value; changed(); });
+    }
+    if (item.stage) {
+      const what = item.stage.toStage ? `阶段改为「${item.stage.toStage}」` : `结局「${item.stage.outcome}」${item.stage.reason ? `(原因:${item.stage.reason})` : ''}`;
+      const sl = el.createEl('label', { cls: 'ai-check', text: `采用阶段建议:${what}(保存时仍按跟进的合法阶段校验)` });
+      const accept = sl.createEl('input', { type: 'checkbox', cls: 'ai-accept-stage' });
+      accept.checked = item.acceptStage;
+      accept.disabled = item.kind !== '决策';
+      accept.addEventListener('change', () => { item.acceptStage = accept.checked && item.kind === '决策'; changed(); });
+    }
+    if (item.quote) el.createDiv({ cls: 'ai-meta ai-quote', text: `原文:${item.quote}` });
+    for (const f of flags) el.createDiv({ cls: 'ai-flag', text: `⚠ ${f}` });
   }
 
   // ---- #98:发送预览与同意 ----
@@ -342,10 +411,18 @@ export class AiWorkbenchView extends ItemView {
     });
   }
 
-  /** 模型返回了文字(#98 只展示还原后的原文;#99 解析成待核对条目)。 */
+  /** 模型返回了文字:在本机解析成待核对条目;格式不对就不生成任何条目。重新整理会替换上一次的结果。 */
   protected onAiContent(content: string, p: PreparedRequest): void {
-    this.aiRaw = restore(content, p.redaction);
-    this.setMessage('已返回。');
+    let parsed: { items: DraftItem[]; dropped: number };
+    try { parsed = parseItems(content, { redaction: p.redaction, deals: this.deals, refDay: this.refDay, original: this.text }); }
+    catch (e) { this.setMessage(e instanceof Error ? e.message : String(e), true); return; }
+    const replaced = this.items.length > 0;
+    this.items = parsed.items;
+    this.save();
+    const dropped = parsed.dropped ? `,另有 ${parsed.dropped} 条格式无效已丢弃` : '';
+    this.setMessage(parsed.items.length
+      ? `整理出 ${parsed.items.length} 条待核对记录${dropped}${replaced ? '(已替换上一次的整理结果)' : ''}。请逐条核对,再放入周报。`
+      : `模型没有整理出任何记录${dropped}。可以改写原文后重新整理,或用离线整理。`, parsed.items.length === 0);
   }
 
   // ---- #98:设置 ----
