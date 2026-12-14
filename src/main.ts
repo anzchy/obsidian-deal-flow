@@ -35,6 +35,8 @@ import { reportErrors } from './shell/report';
 import { WritesPausedError } from './shell/lock';
 import { AiWorkbenchView, AI_WORKBENCH_VIEW, openWorkbench } from './ai/AiWorkbenchView';
 import type { ReportSeed } from './ai/seed';
+import { normalizeAiSettings } from './ai/settings';
+import type { SecretStorageLike } from './ai/secrets';
 
 export default class DealFlowPlugin extends Plugin {
   folderPort: FolderPort = systemFolderPort;
@@ -223,6 +225,9 @@ export default class DealFlowPlugin extends Plugin {
       getAuthor: async () => ((await this.loadData()) as { author?: string } | null)?.author ?? '',
       readDeals: async () => listDeals(await readVaultFiles(this.app, true)),
       openReport: (author, week, seed) => writeReport({ author, week, seed }),
+      loadAi: async () => normalizeAiSettings(((await this.loadData()) as { ai?: unknown } | null)?.ai),
+      saveAi: ai => this.patchData(base => ({ ...base, ai })),
+      secrets: (this.app as unknown as { secretStorage?: SecretStorageLike }).secretStorage,
     }));
     const showAi = () => reportErrors(() => openWorkbench(this.app));
     this.addCommand({ id: 'open-ai-workbench', name: '打开 AI 工作台', callback: showAi });

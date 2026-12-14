@@ -3,6 +3,11 @@ import type { Deal } from '../core/deals';
 import { isValidDate, isoWeekKey, mondayOf } from '../core/weeks';
 import { manualSeed } from './local';
 import type { ReportSeed } from './seed';
+import { AiError, prepareRequest, sameRequest, sendPrepared, type PreparedRequest, type Transport } from './client';
+import { restore } from './redact';
+import { KeyVault, type SecretStorageLike } from './secrets';
+import { DEFAULT_AI, DEFAULT_MODELS, PROVIDERS, endpointFor, normalizeAiSettings, secretIdFor, type AiSettings, type ProviderId } from './settings';
+import { COMPATIBLE_EXAMPLE, PROVIDER_BASES, postJson } from './transport';
 import { WorkbenchStore, localWorkbenchStorage, type WorkbenchRecord, type WorkbenchScope, type WorkbenchStorage } from './store';
 
 export const AI_WORKBENCH_VIEW = 'deal-flow-ai-workbench';
@@ -16,6 +21,13 @@ export interface WorkbenchOptions {
   storage?: WorkbenchStorage;
   vault?: string;
   today?: () => string;
+  /** AI 设置(插件数据的 `ai` 键,不含 key);不传则用默认值(关闭) */
+  loadAi?(): Promise<AiSettings>;
+  saveAi?(settings: AiSettings): Promise<void>;
+  /** Obsidian 安全存储;不可用时只能手动整理,没有明文回退 */
+  secrets?: SecretStorageLike;
+  /** 网络出口;默认是唯一的网络模块 transport.ts,测试注入替身 */
+  transport?: Transport;
 }
 
 const localDay = (): string => {
@@ -42,6 +54,17 @@ export class AiWorkbenchView extends ItemView {
   private statusEl: HTMLElement | null = null;
   private dictationOpen = false;
   private confirmClear = false;
+  private bodyEl: HTMLElement | null = null;
+  protected settings: AiSettings = { ...DEFAULT_AI };
+  protected readonly keys: KeyVault;
+  /** 等待用户逐字确认的请求 */
+  protected consent: PreparedRequest | null = null;
+  /** 正在发送的请求;token 变了(撤销、换格、改原文、关闭)就丢弃它的结果 */
+  protected pending: PreparedRequest | null = null;
+  protected token = 0;
+  private settingsOpen = false;
+  /** #98:模型返回的原文(代号已在本机换回) */
+  protected aiRaw = '';
 
   constructor(leaf: WorkspaceLeaf, protected readonly options: WorkbenchOptions) {
     super(leaf);
@@ -50,6 +73,7 @@ export class AiWorkbenchView extends ItemView {
     const adapter = (this.app as App | undefined)?.vault?.adapter as { getBasePath?: () => string } | undefined;
     this.vault = options.vault ?? adapter?.getBasePath?.() ?? '';
     this.refDay = this.today();
+    this.keys = new KeyVault(options.secrets);
   }
   override getViewType(): string { return AI_WORKBENCH_VIEW; }
   override getDisplayText(): string { return 'AI 工作台 · Deal Flow'; }
@@ -62,6 +86,7 @@ export class AiWorkbenchView extends ItemView {
   override async onOpen(): Promise<void> {
     this.closed = false;
     this.author = (await this.options.getAuthor()).trim();
+    try { this.settings = normalizeAiSettings(this.options.loadAi ? await this.options.loadAi() : DEFAULT_AI); } catch { this.settings = { ...DEFAULT_AI }; }
     if (this.closed) return;
     this.loadScope();
     this.draw();
@@ -69,8 +94,8 @@ export class AiWorkbenchView extends ItemView {
 
   override async onClose(): Promise<void> {
     this.save();
-    this.closed = true;
-    this.textArea = null; this.statusEl = null;
+    this.closed = true; this.token++; this.pending = null; this.consent = null;
+    this.textArea = null; this.statusEl = null; this.bodyEl = null;
     this.contentEl.empty();
   }
 
@@ -121,8 +146,8 @@ export class AiWorkbenchView extends ItemView {
     this.loadScope(useRecordDay);
     this.draw();
   }
-  /** 子功能(整理结果)在换格时清掉自己的状态。 */
-  protected onScopeChange(): void {}
+  /** 换格:待确认与在途的请求、上一格的整理结果都作废。 */
+  protected onScopeChange(): void { this.token++; this.pending = null; this.consent = null; this.aiRaw = ''; }
 
   protected statusText(): string {
     const who = this.author || '(未填作者)';
@@ -178,25 +203,219 @@ export class AiWorkbenchView extends ItemView {
     });
     this.statusEl = root.createDiv({ cls: 'ai-status', text: this.statusText(), attr: { 'aria-live': 'polite' } });
 
-    const actions = root.createDiv({ cls: 'ai-actions' });
+    this.bodyEl = root.createDiv({ cls: 'ai-body' });
+    this.redrawBody();
+    this.drawOthers(root);
+    this.drawSettings(root);
+  }
+
+  /** 只重画文本框以下的部分:输入焦点与输入法状态不受影响。 */
+  protected redrawBody(): void {
+    const body = this.bodyEl;
+    if (!body || this.closed) return;
+    body.empty();
+    const actions = body.createDiv({ cls: 'ai-actions' });
     this.drawActions(actions);
     const clear = actions.createEl('button', { text: this.confirmClear ? '确认清除(不可恢复)' : '清除这份原文', cls: this.confirmClear ? 'ai-clear mod-warning' : 'ai-clear' });
     clear.addEventListener('click', () => this.clearScope());
-
-    if (this.message) root.createDiv({ cls: this.messageIsError ? 'ai-msg ai-error' : 'ai-msg', text: this.message, attr: { role: this.messageIsError ? 'alert' : 'status' } });
-    this.drawBody(root);
-    this.drawOthers(root);
+    if (this.message) body.createDiv({ cls: this.messageIsError ? 'ai-msg ai-error' : 'ai-msg', text: this.message, attr: { role: this.messageIsError ? 'alert' : 'status' } });
+    this.drawConsent(body);
+    this.drawBody(body);
   }
 
-  /** 文字改了:子功能(整理结果、待确认的发送)据此失效。 */
-  protected onTextChange(): void {}
-  /** ⌘/Ctrl+Enter 的动作。 */
-  protected primaryAction(): void { this.manual(); }
+  /** 文字改了:待确认的请求作废(确认的是旧正文),在途请求的结果也作废。 */
+  protected onTextChange(): void {
+    if (!this.consent && !this.pending) return;
+    if (this.pending) this.setMessage('原文改了,正在进行的整理已作废,它的结果不会使用。');
+    this.consent = null; this.pending = null; this.token++;
+    this.redrawBody();
+  }
+  /** ⌘/Ctrl+Enter:AI 开启时先出发送预览(不会直接发送),否则离线整理。 */
+  protected primaryAction(): void { if (this.settings.enabled) this.organize(); else this.manual(); }
   protected drawActions(actions: HTMLElement): void {
+    const ai = actions.createEl('button', { text: this.settings.enabled ? 'AI 整理(先预览将发送的内容)' : 'AI 整理(未开启)', cls: 'ai-organize ai-primary' });
+    ai.disabled = !this.settings.enabled || this.pending !== null || this.corrupt;
+    ai.addEventListener('click', () => this.organize());
     const manual = actions.createEl('button', { text: '按行整理到周报(离线)', cls: 'ai-manual' });
+    manual.disabled = this.corrupt;
     manual.addEventListener('click', () => this.manual());
   }
-  protected drawBody(_root: HTMLElement): void {}
+  protected drawBody(body: HTMLElement): void {
+    if (this.aiRaw) {
+      body.createDiv({ cls: 'ai-meta', text: '模型返回(代号已在本机换回,尚未整理成记录):' });
+      const ta = body.createEl('textarea', { cls: 'ai-raw', attr: { readonly: 'true', rows: 6, 'aria-label': '模型返回' } });
+      ta.value = this.aiRaw;
+    }
+  }
+
+  // ---- #98:发送预览与同意 ----
+
+  /** 第一步:组装请求并逐字展示;不发送。 */
+  protected organize(): void {
+    void this.run(async () => {
+      if (this.pending || this.corrupt) return;
+      if (!this.requireAuthor()) return;
+      const p = await this.prepare();
+      if (!p) return;
+      this.consent = p; this.setMessage('');
+      this.redrawBody();
+    });
+  }
+
+  private async prepare(): Promise<PreparedRequest | null> {
+    this.deals = await this.options.readDeals();
+    const p = prepareRequest(this.settings, this.text, this.refDay, this.deals, PROVIDER_BASES);
+    const fail = (m: string) => { this.consent = null; this.setMessage(m, true); this.redrawBody(); return null; };
+    if ('error' in p) return fail(p.error);
+    if (!this.keys.available()) return fail('Obsidian 的安全存储不可用,不能使用 key,所以 AI 整理不可用。可以用「按行整理到周报(离线)」。');
+    if (!this.keys.has(p.secretId)) return fail(`还没有为「${p.providerLabel}」的这个地址保存 key(改过服务或地址也要重新填写)。请在下方「AI 设置」里填写,或用离线整理。`);
+    return p;
+  }
+
+  private drawConsent(body: HTMLElement): void {
+    if (this.pending) {
+      const box = body.createDiv({ cls: 'ai-consent ai-pending', attr: { role: 'status' } });
+      box.createDiv({ text: `正在请 ${this.pending.providerLabel}(${this.pending.model})整理…` });
+      const cancel = box.createEl('button', { text: '撤销', cls: 'ai-cancel' });
+      cancel.addEventListener('click', () => {
+        this.token++; this.pending = null;
+        this.setMessage('已撤销。服务若之后才返回,结果也不会使用。');
+        this.redrawBody();
+      });
+      return;
+    }
+    const p = this.consent;
+    if (!p) return;
+    const box = body.createDiv({ cls: 'ai-consent', attr: { role: 'group', 'aria-label': '发送前确认' } });
+    box.createEl('h4', { text: '发送前确认:以下内容将离开本机' });
+    box.createDiv({ cls: 'ai-meta', text: `服务:${p.providerLabel} · 模型:${p.model}` });
+    box.createDiv({ cls: 'ai-meta ai-target', text: `目标地址:${p.url}` });
+    const red = p.redaction;
+    box.createDiv({ cls: red ? 'ai-meta ai-redaction' : 'ai-flag ai-redaction', text: !red
+      ? '未脱敏:设置里关闭了脱敏,公司名将原样发送。'
+      : red.codes.length
+        ? `已脱敏:${red.codes.length} 个公司名或别名换成了代号(${red.codes.map(c => `${c.code}=${c.name}`).join(';')})。对照表只在本机,不会发送。`
+        : '已开启脱敏:原文里没有认出已知公司名,没有替换。未登记的公司名会原样发送,请自行检查。' });
+    box.createDiv({ cls: 'ai-meta', text: '将发送的原文(逐字):' });
+    const user = box.createEl('textarea', { cls: 'ai-outgoing', attr: { readonly: 'true', rows: 6, 'aria-label': '将发送的原文' } });
+    user.value = p.user;
+    const more = box.createEl('details', { cls: 'ai-request' });
+    more.createEl('summary', { text: '固定的整理说明与完整请求正文(不含 key)' });
+    const sys = more.createEl('textarea', { cls: 'ai-system', attr: { readonly: 'true', rows: 8, 'aria-label': '整理说明' } }); sys.value = p.system;
+    const full = more.createEl('textarea', { cls: 'ai-body-json', attr: { readonly: 'true', rows: 8, 'aria-label': '完整请求正文' } }); full.value = p.body;
+    box.createDiv({ cls: 'ai-meta', text: '只发送上面的内容,不附带 vault 里的项目清单、别名表或其他笔记;发出后由服务商按其条款处理与留存。' });
+    const row = box.createDiv({ cls: 'ai-actions' });
+    const send = row.createEl('button', { text: '同意并发送', cls: 'ai-send ai-primary' });
+    send.addEventListener('click', () => this.send(p));
+    const cancel = row.createEl('button', { text: '不发送', cls: 'ai-decline' });
+    cancel.addEventListener('click', () => { this.consent = null; this.setMessage('没有发送任何内容。'); this.redrawBody(); });
+  }
+
+  /** 第二步:用户点了同意。重新组装并逐字比对,一致才发送。 */
+  private send(agreed: PreparedRequest): void {
+    void this.run(async () => {
+      if (this.consent !== agreed || this.pending) return;
+      const now = await this.prepare();
+      if (!now) return;
+      if (!sameRequest(agreed, now)) {
+        this.consent = now;
+        this.setMessage('将发送的内容或设置有变化,没有发送。请重新核对下面的内容。', true);
+        this.redrawBody();
+        return;
+      }
+      const token = ++this.token;
+      const slot = JSON.stringify(this.slot()), text = this.text;
+      this.consent = null; this.pending = agreed; this.setMessage('');
+      this.redrawBody();
+      const current = () => token === this.token && !this.closed && JSON.stringify(this.slot()) === slot && this.text === text;
+      try {
+        const content = await sendPrepared(agreed, this.keys.get(agreed.secretId), this.options.transport ?? postJson, { timeoutMs: this.settings.timeoutSec * 1000, isCurrent: current });
+        if (!current()) return;
+        this.pending = null;
+        this.onAiContent(content, agreed);
+      } catch (e) {
+        if (!current()) return;
+        this.pending = null;
+        this.setMessage(e instanceof AiError ? e.message : `整理失败:${e instanceof Error ? e.message : String(e)}`, true);
+      }
+      this.redrawBody();
+    });
+  }
+
+  /** 模型返回了文字(#98 只展示还原后的原文;#99 解析成待核对条目)。 */
+  protected onAiContent(content: string, p: PreparedRequest): void {
+    this.aiRaw = restore(content, p.redaction);
+    this.setMessage('已返回。');
+  }
+
+  // ---- #98:设置 ----
+
+  protected async updateSettings(patch: Partial<AiSettings>): Promise<void> {
+    this.settings = normalizeAiSettings({ ...this.settings, ...patch });
+    this.consent = null;
+    if (!this.settings.enabled && this.pending) { this.token++; this.pending = null; this.setMessage('AI 整理已关闭,正在进行的整理已作废。'); }
+    try { await this.options.saveAi?.(this.settings); } catch (e) { this.setMessage(`设置没能保存:${e instanceof Error ? e.message : String(e)}`, true); }
+    this.draw();
+  }
+
+  private drawSettings(root: HTMLElement): void {
+    const box = root.createEl('details', { cls: 'ai-settings', attr: this.settingsOpen ? { open: true } : {} });
+    box.addEventListener('toggle', () => { this.settingsOpen = (box as unknown as { open: boolean }).open; });
+    box.createEl('summary', { text: `AI 设置 · ${this.settings.enabled ? '已开启' : '已关闭'}` });
+    box.createDiv({ cls: 'ai-meta', text: '使用你自己的 API key,费用走你的账户。插件不自带 key,不读取 Codex 或任何本机登录凭据,没有遥测。关闭时不发送任何内容。' });
+    const enabled = box.createEl('label', { cls: 'ai-check', text: '开启 AI 整理(每次发送前都要逐字确认)' });
+    const on = enabled.createEl('input', { type: 'checkbox', cls: 'ai-enabled' });
+    on.checked = this.settings.enabled;
+    on.addEventListener('change', () => { void this.updateSettings({ enabled: on.checked }); });
+
+    const providerLabel = box.createEl('label', { text: '服务' });
+    const provider = providerLabel.createEl('select', { cls: 'ai-provider' });
+    for (const p of PROVIDERS) { const o = provider.createEl('option', { text: p.label, value: p.id }); if (p.id === this.settings.provider) o.selected = true; }
+    provider.value = this.settings.provider;
+    provider.addEventListener('change', () => { void this.updateSettings({ provider: provider.value as ProviderId, baseUrl: '', model: '' }); });
+
+    const modelLabel = box.createEl('label', { text: '模型' });
+    const model = modelLabel.createEl('input', { type: 'text', cls: 'ai-model', placeholder: DEFAULT_MODELS[this.settings.provider] || '必填,例如服务商文档里的模型名' });
+    model.value = this.settings.model;
+    model.addEventListener('change', () => { void this.updateSettings({ model: model.value }); });
+
+    const urlLabel = box.createEl('label', { text: this.settings.provider === 'compatible' ? '服务地址(必填)' : '服务地址(留空用官方地址)' });
+    const url = urlLabel.createEl('input', { type: 'text', cls: 'ai-base-url', placeholder: this.settings.provider === 'compatible' ? COMPATIBLE_EXAMPLE : PROVIDER_BASES[this.settings.provider] });
+    url.value = this.settings.baseUrl;
+    url.addEventListener('change', () => { void this.updateSettings({ baseUrl: url.value }); });
+
+    const ep = endpointFor(this.settings, PROVIDER_BASES);
+    const keyBox = box.createDiv({ cls: 'ai-key' });
+    if ('error' in ep) keyBox.createDiv({ cls: 'ai-flag', text: ep.error });
+    else {
+      const id = secretIdFor(this.settings.provider, ep.url);
+      keyBox.createDiv({ cls: 'ai-meta ai-endpoint', text: `请求地址:${ep.url}` });
+      if (!this.keys.available()) keyBox.createDiv({ cls: 'ai-flag ai-key-status', text: 'Obsidian 的安全存储不可用:不能保存 key(不会改存成明文),AI 整理不可用,请用离线整理。' });
+      else {
+        keyBox.createDiv({ cls: 'ai-meta ai-key-status', text: this.keys.has(id) ? 'API key:已保存在 Obsidian 安全存储(只用于这个服务和地址)' : 'API key:未保存。改了服务或地址后需要重新填写。' });
+        const keyInput = keyBox.createEl('input', { type: 'password', cls: 'ai-key-input', placeholder: '粘贴你的 API key', attr: { autocomplete: 'off', 'aria-label': 'API key' } });
+        const save = keyBox.createEl('button', { text: '保存 key', cls: 'ai-key-save' });
+        save.addEventListener('click', () => {
+          try { this.keys.set(id, keyInput.value); keyInput.value = ''; this.setMessage('key 已保存到 Obsidian 安全存储。'); }
+          catch (e) { keyInput.value = ''; this.setMessage(e instanceof Error ? e.message : String(e), true); }
+          this.consent = null; this.draw();
+        });
+        const clear = keyBox.createEl('button', { text: '清除 key', cls: 'ai-key-clear' });
+        clear.addEventListener('click', () => {
+          try { this.keys.clear(id); this.setMessage('已清除这个服务与地址的 key。'); } catch (e) { this.setMessage(String(e), true); }
+          this.consent = null; this.draw();
+        });
+      }
+    }
+    const redactLabel = box.createEl('label', { cls: 'ai-check', text: '发送前把已知公司名与别名换成代号(推荐)' });
+    const red = redactLabel.createEl('input', { type: 'checkbox', cls: 'ai-redact' });
+    red.checked = this.settings.redact;
+    red.addEventListener('change', () => { void this.updateSettings({ redact: red.checked }); });
+    const prefLabel = box.createEl('label', { text: '整理偏好(可选,会随请求发送)' });
+    const pref = prefLabel.createEl('textarea', { cls: 'ai-preferences', attr: { rows: 2, placeholder: '例:电话沟通记为进展;不确定的日期留空' } });
+    pref.value = this.settings.preferences;
+    pref.addEventListener('change', () => { void this.updateSettings({ preferences: pref.value }); });
+  }
 
   private clearScope(): void {
     if (!this.confirmClear) { this.confirmClear = true; this.draw(); return; }

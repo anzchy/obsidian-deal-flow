@@ -113,10 +113,35 @@ function staticNodeImports(source: string): string[] {
 describe('local only (DATA-02)', () => {
   const sources = walk('src').filter(f => f.endsWith('.ts'));
   const banned = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /\bajax(Promise)?\b/, /sendBeacon/, /\bEventSource\b/, /navigator\.connection/, /https?:\/\//, /(?:from\s+|require\(\s*)['"](node:)?(http|https|http2|net|dgram|tls|dns)['"]/, /requestUrl/];
+  // ADR-0004 / ADR-0006 的唯一受限例外:AI 整理的传输模块只放行 `requestUrl` 与网址字面量;
+  // 它照样不得用 fetch、XMLHttpRequest、WebSocket、node 网络模块等,其余所有源码的禁令不变。
+  const AI_TRANSPORT = 'src/ai/transport.ts';
+  const EXEMPT_IN_TRANSPORT: readonly RegExp[] = [banned[7]!, banned[9]!];
+  const violations = (file: string, text: string): string[] =>
+    banned.filter(re => re.test(text) && !(file === AI_TRANSPORT && EXEMPT_IN_TRANSPORT.includes(re))).map(String);
   it('has no network access in plugin source', () => {
     for (const f of sources) {
       const text = readFileSync(f, 'utf8');
-      for (const re of banned) expect(text, `${f} matches ${re}`).not.toMatch(re);
+      expect(violations(f, text), `${f}`).toEqual([]);
     }
+  });
+  it('the exemption covers exactly the URL-literal and requestUrl patterns', () => {
+    expect(EXEMPT_IN_TRANSPORT.map(String)).toEqual([String(/https?:\/\//), String(/requestUrl/)]);
+  });
+  it('the AI transport module is the only user of requestUrl, and only src/ai imports it', () => {
+    expect(sources.filter(f => /requestUrl/.test(readFileSync(f, 'utf8')))).toEqual([AI_TRANSPORT]);
+    const importers = sources.filter(f => /from\s+['"][^'"]*\/transport['"]/.test(readFileSync(f, 'utf8')));
+    expect(importers.length).toBeGreaterThan(0);
+    for (const f of importers) expect(f.startsWith('src/ai/'), f).toBe(true);
+  });
+  it('negative control: the exception does not extend to other paths or other network APIs', () => {
+    expect(violations('src/ai/transport2.ts', 'requestUrl({})')).not.toEqual([]);
+    expect(violations('src/shell/transport.ts', 'requestUrl({})')).not.toEqual([]);
+    expect(violations('src/ai/client.ts', "const u = 'https://x.invalid';")).not.toEqual([]);
+    expect(violations('src/ai/settings.ts', 'requestUrl')).not.toEqual([]);
+    for (const bad of ['fetch(u)', 'new XMLHttpRequest()', 'new WebSocket(u)', "import x from 'node:https'", "require('net')", 'navigator.sendBeacon(u)', 'new EventSource(u)']) {
+      expect(violations(AI_TRANSPORT, bad), bad).not.toEqual([]);
+    }
+    expect(violations(AI_TRANSPORT, "requestUrl({ url: 'https://x.invalid' })")).toEqual([]);
   });
 });
