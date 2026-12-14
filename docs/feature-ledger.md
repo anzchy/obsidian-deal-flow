@@ -220,6 +220,14 @@
 | IMP-04 | 为活跃项目补跟进 | Absent | 无 | V1.5 | US66、US67 | — | 只给仍活跃的项目补建跟进,历史上已放弃的项目不强制补 |
 | IMP-05 | 导入可重复运行 | Absent | 无 | V1.5 | US68 | — | 同一份输入导入两次:不产生重复项目或事件 |
 
+### 本地 MCP
+
+| ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
+|---|---|---|---|---|---|---|---|
+| MCP-01 | Claude Code、Codex 经本地 MCP 查询台账与周报 | Partial | 集成 | V1.1 | #94 | `mcp/main.ts`、`mcp/server-core.ts`、`mcp/channel.ts`、`scripts/build-mcp.mjs`、`src/core/mcp/protocol.ts`、`src/core/mcp/queries.ts`、`src/shell/mcp/bridge.ts`、`src/shell/mcp/mailbox.ts`、`src/shell/mcp/install.ts`、`src/main.ts`、`docs/mcp.md`、`tests/mcp/stdio.test.ts`、`tests/mcp/bridge.test.ts`、`tests/core/mcp-protocol.test.ts` | 按 `docs/mcp.md` 构建并配置项目级 MCP,在 Obsidian 里运行「开启本地 MCP(Claude Code、Codex)」后,客户端能搜索公司与别名、按公司和时间查动态/跟进/待办、按作者与周读周报、按周读例会、查超期;未开启或运行「关闭本地 MCP」后调用得到清楚的说明,库里没有任何文件变化 限制：只有自动化测试,真机未验(Claude Code、Codex 实际连接都没有跑过):真实子进程 stdio 冒烟(初始化、工具列表、未开启、查询、错参、未知方法、坏 JSON、关闭后、心跳过期、通道目录权限过宽)与插件桥的会话/过期/重放/越界/只读测试跑在内存虚构库与临时信箱上。进程间用用户目录下 0700 私有文件夹交换请求(不开端口、不联网);开启状态不保存,重启后回到关闭;只支持桌面版本地库;同一库只应在一个窗口开启;Codex 项目级配置的读取规则未在本机核实;客户端会把查询结果交给它的模型,开启弹窗与文档有提醒。修复轮(#100 审计 r1 M2、M3,只有自动化):查询读盘排在插件写入锁之后,真实异步交错下不读到多文件保存的中间状态;等待超时时,请求未被取走则原子撤回并说明未处理,已被取走则只说不能确定并提示核对后带同一 requestKey 重试 |
+| MCP-02 | 经本地 MCP 提出初始化、新建项目与跟进,在 Obsidian 里确认后写入 | Partial | 集成 | V1.1 | #95 | `src/core/mcp/proposal-tools.ts`、`src/shell/mcp/proposals.ts`、`src/shell/mcp/project-writes.ts`、`src/shell/mcp/ConfirmModal.ts`、`src/shell/mcp/install.ts`、`src/shell/mcp/bridge.ts`、`mcp/server-core.ts`、`docs/mcp.md`、`tests/mcp/project-writes.test.ts`、`tests/mcp/stdio.test.ts` | 开启本地 MCP 时选「开启查询并允许提出写入」,客户端提出初始化、新建项目、加别名、改名、新建或重新跟进、阶段与结局后,Obsidian 弹出改动详情;确认才写入,否决、关窗、超时或关闭本地 MCP 都不写;重试与并发不重复创建、不覆盖别处改动 限制：只有自动化测试,真机未验:内存虚构库上逐项覆盖确认前不写、否决、5 分钟过期、关闭作废、requestKey 重试、确认前别处改动导致失败、查重拒绝、跟进归属与放弃原因校验、初始化幂等且保留手改的视图;真实子进程测试覆盖从外部客户端提出到确认后读回。确认弹窗没有专门样式;初始化只补建目录、受管视图与基金列表,不迁移已有数据;确认时的快照核对与写入动作自身读盘之间有很短的间隔。修复轮(#100 审计 r1 F1/L1、M2,只有自动化):新建跟进的起始日与阶段决策的日期锁定为确认框里显示的那天,跨午夜确认不变;requestKey 只在同一次开启内去重,关闭再开启或重启后同一个值会作为新提议再弹确认 |
+| MCP-03 | 经本地 MCP 提出项目动态、周报与跨周待办,在 Obsidian 里确认后写入 | Partial | 集成 | V1.1 | #96 | `src/core/mcp/proposal-tools.ts`、`src/shell/mcp/report-writes.ts`、`src/shell/mcp/proposals.ts`、`src/shell/mcp/install.ts`、`src/shell/actions.ts`、`src/shell/todos.ts`、`docs/mcp.md`、`tests/mcp/report-writes.test.ts`、`tests/mcp/stdio.test.ts` | 客户端按作者与周提出新增进展、决策、待办或公司事务,或按事件 ID 修改已有记录;安排、改期或完成待办。Obsidian 弹出预览,确认后写入并读回,确认前不写任何业务笔记;重放、旧快照、歧义归属、阶段锁、否决与写入失败都不破坏已存笔记 限制：只有自动化测试,真机未验:内存虚构库上覆盖新建/追加/按 ID 修改(其他事件笔记逐字节不变)、清空计划日期、归属歧义、日期越周、阶段锁、否决、旧快照、同一快照两项提议只写一项、写入失败经保存日志回滚、改期不新建事件、完成只新增一条关联进展且不重复;真实子进程测试覆盖从外部客户端提交周报到确认后读回与 requestKey 重试。冻结样本集 11 篇上基线与本分支的周报、例会、待办读取结果相同,查询后逐字节不变,追加一条后只多一篇事件、周报只多一行。不支持删除记录与在周报里附阶段变化。修复轮(#100 审计 r1 F1,只有自动化):确认框逐字列出每条记录的项目、类型、日期、计划日期、实际归属(自动、仅项目、显式跟进,修改时写前后)与全文,以及公司事务全文,不截断,超长滚动;归属在提出时锁定,确认前别处新建跟进也按框里看到的保存;待办完成的进展正文、归属与周报按保存同一套构建显示。经真实插件入口核对确认框与磁盘一致(长文同前缀不同尾、只改归属、周边日期、快照变化、取消);弹窗外观真机未看 |
+
 ### 分发
 
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |

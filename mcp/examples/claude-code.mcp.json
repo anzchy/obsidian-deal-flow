@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "deal-flow": {
+      "command": "node",
+      "args": [
+        "/Users/示例用户/code/obsidian-deal-flow/mcp/dist/deal-flow-mcp.cjs",
+        "--vault",
+        "/Users/示例用户/Documents/示例库"
+      ]
+    }
+  }
+}

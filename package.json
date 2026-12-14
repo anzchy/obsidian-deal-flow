@@ -7,8 +7,9 @@
   "main": "main.js",
   "scripts": {
     "build": "node esbuild.config.mjs",
+    "build:mcp": "node scripts/build-mcp.mjs",
     "dev": "node esbuild.config.mjs --watch",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p mcp",
     "test": "vitest run",
     "test:scripts": "node --test 'scripts/**/*.test.mjs'",
     "check": "npm run typecheck && npm run test && npm run test:scripts && npm run test:skills && npm run build",
