@@ -31,7 +31,7 @@ describe('styles.css', () => {
   });
 
   it('scopes every rule under a known plugin root so nothing leaks into the rest of Obsidian', () => {
-    const scoped = new RegExp(`^(\\.theme-(light|dark) )?\\.df-(modal|roster|today|rollup)${END}`);
+    const scoped = new RegExp(`^(\\.theme-(light|dark) )?\\.df-(modal|roster|today|rollup|ai)${END}`);
     expect(selectors().filter(s => !scoped.test(s))).toEqual([]);
   });
 

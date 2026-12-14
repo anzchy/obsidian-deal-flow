@@ -17,6 +17,7 @@ import { addDays, authorKey, isValidDate, isoWeekKey, mondayOf } from '../core/w
 import { CommitPendingError } from './journal';
 import { WritesPausedError } from './lock';
 import { ALERT_ATTR, STATUS_ATTR, dialogField, styleModal } from './dialog';
+import { mergeSeed, type ReportSeed } from '../ai/seed';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement | HTMLFieldSetElement;
 /** 随表格交给预览/保存的周次、公司事务、载入快照与预览确认过的移除 ID。 */
@@ -300,6 +301,8 @@ export class ReportModal extends Modal {
     private readonly loader?: (author: string, week: string) => Promise<LoadedReport | null>,
     private readonly drafts: ReportDraftStore | undefined = reportDraftStore(app),
     initialFiles?: VaultFiles,
+    /** AI 工作台放进来的待核对内容(#97、#99):载入已存周报之后追加成新行,不改已有行 */
+    private seed?: ReportSeed,
   ) {
     super(app);
     styleModal(this, true); this.modalEl.addClass('df-report');
@@ -416,7 +419,28 @@ export class ReportModal extends Modal {
     if (this.reader) void this.reader.snapshot(true).then(files => {
       if (!this.closed) { this.recentFiles = files; this.drawRecent(); }
     }).catch(() => { if (this.recentArea) this.recentArea.createEl('span', { text: '最近记录暂时读不到，仍可选公司。', cls: 'df-hint' }); });
-    if (this.loader && this.author.trim() !== '') void this.load(this.author, true, true);
+    if (this.loader && this.author.trim() !== '') void this.load(this.author, true, true).then(() => this.applySeed());
+    else this.applySeed();
+  }
+
+  /** 工作台的内容只追加为新行与新公司事务;与表格已有内容相同的跳过。仍要用户预览并确认保存。 */
+  private applySeed(): void {
+    const seed = this.seed;
+    if (!seed || this.closed) return;
+    this.seed = undefined;
+    const r = mergeSeed(this.rows, this.affairs, seed, !this.loaded && !this.hasDraftChanges());
+    this.rows = r.rows; this.affairs = r.affairs;
+    const notes: string[] = [];
+    r.added.forEach((row, i) => {
+      if (row.stage?.toStage) this.stageChoices.set(row, `to:${row.stage.toStage}`);
+      else if (row.stage?.outcome) this.stageChoices.set(row, `out:${row.stage.outcome}`);
+      if (r.addedHints[i]) notes.push(`第 ${this.rows.indexOf(row) + 1} 行:${r.addedHints[i]}`);
+    });
+    notes.push(...(seed.notes ?? []));
+    const affairs = seed.affairs.length ? `、公司事务 ${seed.affairs.length} 条` : '';
+    const skipped = r.skipped ? `;与表格已有内容相同的 ${r.skipped} 条已跳过` : '';
+    this.plan = null; this.rev++;
+    this.draw(`已从 AI 工作台(${seed.source})放入 ${r.added.length} 条记录${affairs}${skipped}。请逐条核对公司、类型、日期与归属,再预览、确认保存;不保存不会写入任何文件。${notes.length ? `\n${notes.join(';')}。` : ''}`);
   }
 
   /**
@@ -770,15 +794,25 @@ export class ReportModal extends Modal {
    * 选项只列合法的(推进只有下一步),回退与结局显示原因框(回退、放弃必填)。真正的校验仍在保存/预览时由核心再查一遍。
    */
   private drawStagePicker(line: HTMLElement, r: Row): void {
-    if (r.type !== '决策' || r.dealId === '') return;
-    if (r.eventId !== undefined) { line.createDiv({ cls: 'df-note stage-note', text: '已保存的记录不能再附阶段变化;要记录阶段变化请新加一条决策' }); return; }
+    // 行上带着阶段变化(例如 AI 工作台放进来的建议)但这里画不出可选的下拉时:说清楚并给出去掉它的按钮,不留看不见的状态(#99 M3)
+    const orphan = (why: string): void => {
+      if (!r.stage) return;
+      const what = r.stage.toStage ? `阶段改为「${r.stage.toStage}」` : `结局「${r.stage.outcome ?? ''}」`;
+      const box = line.createDiv({ cls: 'df-note stage-note stage-orphan', text: `这一行带着阶段建议(${what}),但${why},保存会被拒绝。` });
+      const drop = this.track(box.createEl('button', { text: '去掉阶段建议', cls: 'df-btn drop-stage' }));
+      drop.addEventListener('click', () => { if (this.busy) return; this.clearStage(r); this.plan = null; this.rev++; this.draw('已去掉这一行的阶段建议,请重新预览。'); });
+    };
+    if (r.type !== '决策' || r.dealId === '') { orphan(r.type !== '决策' ? '只有决策能附阶段变化' : '还没选公司'); return; }
+    if (r.eventId !== undefined) { line.createDiv({ cls: 'df-note stage-note', text: '已保存的记录不能再附阶段变化;要记录阶段变化请新加一条决策' }); orphan('已保存的记录不能再附阶段变化'); return; }
     const a = resolveEngagement(this.engagements, r);
-    if ('problem' in a) { line.createDiv({ cls: 'df-note stage-note', text: '先选跟进,才能附阶段变化' }); return; }
-    if (a.id === null) return; // 仅项目 / 没有跟进:不提供阶段变化(阶段变化必须指向一条跟进)
+    if ('problem' in a) { line.createDiv({ cls: 'df-note stage-note', text: '先选跟进,才能附阶段变化' }); orphan('还没选跟进'); return; }
+    if (a.id === null) { orphan('这家公司没有可归属的跟进(阶段变化必须指向一条跟进)'); return; } // 仅项目 / 没有跟进:不提供阶段变化
     const e = this.engagements.find(x => x.id === a.id);
-    if (!e) return;
+    if (!e) { orphan('找不到这条跟进'); return; }
     const options = stageOptions(e);
-    if (options.length === 0) { line.createDiv({ cls: 'df-note stage-note', text: '这条跟进已有结局,不能再改阶段' }); return; }
+    if (options.length === 0) { line.createDiv({ cls: 'df-note stage-note', text: '这条跟进已有结局,不能再改阶段' }); orphan('这条跟进已有结局'); return; }
+    const want = this.stageChoices.get(r) ?? '';
+    if (r.stage && !options.some(o => o.value === want)) { orphan(`它不在这条跟进(当前「${e.stage ?? '未知'}」)可选的阶段里`); return; }
     const bar = line.createDiv({ cls: 'df-row-stage' });
     const sel = this.track(bar.createEl('select', { cls: 'stage-choice', attr: { 'aria-label': '阶段变化' } }));
     sel.createEl('option', { text: '无阶段变化', value: '' });
