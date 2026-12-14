@@ -9,7 +9,7 @@ import {
   type McpErrorCode, type McpRequest, type McpResponse, type McpSession, type ToolDef,
 } from '../../core/mcp/protocol';
 import { McpQueryError, runQuery } from '../../core/mcp/queries';
-import { readVaultFiles } from '../vault-port';
+import { readSettled } from './read';
 import { localToday } from '../actions';
 import type { Mailbox } from './mailbox';
 
@@ -124,7 +124,7 @@ export class McpBridge {
       if (problem) throw new BridgeError('invalid-args', problem);
       if (def.kind === 'query') {
         if (!this.session.allow.query) throw new BridgeError('not-allowed', 'Obsidian 里没有开放查询。');
-        const files = await readVaultFiles(this.o.app, true);
+        const files = await readSettled(this.o.app, true);
         return { v: MCP_PROTOCOL, id: req.id, ok: true, result: runQuery(req.tool, files, req.args, this.today()) };
       }
       if (!this.session.allow.propose || !this.o.proposals) throw new BridgeError('not-allowed', 'Obsidian 里没有开放写入提议;请在 Obsidian 里用「开启本地 MCP」选择「查询并允许提出写入」。');

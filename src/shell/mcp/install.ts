@@ -15,10 +15,10 @@ import { PROPOSAL_TOOLS } from '../../core/mcp/proposal-tools';
 import { localToday } from '../actions';
 
 /** 插件默认的写入提议:Obsidian 弹窗确认,写入走插件已有的动作。 */
-export function defaultProposals(app: App): ProposalHost {
+export function defaultProposals(app: App, today: () => string = () => localToday()): ProposalHost {
   return new ProposalManager({
     app, ui: modalConfirmUi(app), planners: { ...PROJECT_PLANNERS, ...REPORT_PLANNERS }, tools: PROPOSAL_TOOLS,
-    today: () => localToday(), notify: m => new Notice(m, 8000),
+    today, notify: m => new Notice(m, 8000),
   });
 }
 
@@ -27,6 +27,7 @@ export interface LocalMcpOptions {
   /** 库的绝对路径(测试注入;默认取 Obsidian 的库目录) */ vaultPath?: string;
   /** 轮询间隔;0 = 不起定时器 */ intervalMs?: number;
   /** 写入提议(默认 defaultProposals;测试可替换) */ proposals?: (app: App) => ProposalHost;
+  /** 今天的日期(测试注入;默认本地日期) */ today?: () => string;
 }
 
 export interface LocalMcp {
@@ -44,7 +45,7 @@ export const MCP_PRIVACY = '提醒:MCP 客户端(Claude Code、Codex 等)会把�
 
 export function installLocalMcp(plugin: Plugin, opts: LocalMcpOptions = {}): LocalMcp {
   const app = plugin.app;
-  const proposals = opts.proposals ?? defaultProposals;
+  const proposals = opts.proposals ?? ((a: App) => defaultProposals(a, opts.today));
   let bridge: McpBridge | null = null;
   const vaultPath = (): string | null => {
     if (opts.vaultPath) return opts.vaultPath;
@@ -60,7 +61,7 @@ export function installLocalMcp(plugin: Plugin, opts: LocalMcpOptions = {}): Loc
       bridge?.stop('本地 MCP 已在 Obsidian 里重新开启');
       const next = new McpBridge({
         app, mailbox: new Mailbox(opts.root ?? defaultMailboxRoot(), path), vaultName: app.vault.getName?.() ?? '',
-        allow, proposals: proposals(app),
+        allow, proposals: proposals(app), ...(opts.today ? { today: opts.today } : {}),
       });
       next.start(opts.intervalMs ?? 300);
       bridge = next;

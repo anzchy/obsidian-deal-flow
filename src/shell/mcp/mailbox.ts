@@ -68,8 +68,11 @@ export class Mailbox {
     const out: string[] = [];
     for (const n of names) {
       const p = pathMod().join(this.requests, n);
-      try { out.push(fs().readFileSync(p, 'utf8')); } catch { /* 读不了:丢弃 */ }
-      try { fs().unlinkSync(p); } catch { /* 已被清理 */ }
+      // 先原子地改名认领:服务端超时撤回用的也是改名,两边只有一方能成功,所以「已撤回」的请求绝不会再被处理
+      const claimed = `${p}.claimed`;
+      try { fs().renameSync(p, claimed); } catch { continue; }
+      try { out.push(fs().readFileSync(claimed, 'utf8')); } catch { /* 读不了:丢弃 */ }
+      try { fs().unlinkSync(claimed); } catch { /* 已被清理 */ }
     }
     return out;
   }

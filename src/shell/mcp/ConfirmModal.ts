@@ -15,7 +15,8 @@ class ConfirmModal extends Modal {
     dialogHead(root, '确认来自 MCP 客户端的写入', this.p.title);
     const body = root.createDiv({ cls: 'df-body df-mcp' });
     body.createEl('p', { cls: 'df-hint', text: '这项写入由本机的 MCP 客户端(Claude Code、Codex 等)提出。确认后插件按下面的内容写入当前库;否决或关闭这个窗口就不会写。', attr: STATUS_ATTR });
-    const list = body.createEl('ul', { cls: 'mcp-lines' });
+    // 详情逐字显示将要写入的内容(纯文本,不解析 HTML/Markdown);换行保留,超长时在框内滚动
+    const list = body.createEl('ul', { cls: 'mcp-lines', attr: { style: 'max-height: 55vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;' } });
     for (const line of this.p.lines) list.createEl('li', { text: line });
     body.createEl('p', { cls: 'df-hint', text: `5 分钟内不确认自动作废(到 ${new Date(this.p.expiresAt).toLocaleTimeString()})。`, attr: ALERT_ATTR });
     const { primary, cancel } = dialogActions(root, '确认写入', () => this.answer(false));

@@ -39,7 +39,7 @@ it('previews a new weekly report, writes nothing before confirmation, then appen
   const r = await rig();
   const p = await r.call('deal_flow_propose_report', { author: '作者丙', week: '2026-12-09', add: [{ dealId: r.b.id, type: '进展', text: '虚构的第二次沟通', day: '2026-12-08' }], affairs: ['虚构的行政事务'] });
   expect(p.result).toMatchObject({ status: 'pending', title: '新建周报:作者丙 · 2026-W50' });
-  expect(p.result!.details).toEqual(expect.arrayContaining(['新增 · 示例溪谷 · 进展 · 2026-12-08:虚构的第二次沟通', '新增公司事务:虚构的行政事务']));
+  expect(p.result!.details).toEqual(expect.arrayContaining([`新增记录\n项目:示例溪谷(${r.b.id})\n类型:进展\n日期:2026-12-08\n归属:仅项目(项目没有可归属的跟进)\n正文:虚构的第二次沟通`, '新增公司事务:虚构的行政事务']));
   const before = new Map(r.fake.store);
   expect(await loadSavedReport(r.app, '作者丙', '2026-12-07')).toBeNull();
   const done = await r.decide(p.result!.proposalId, true);
@@ -52,7 +52,7 @@ it('previews a new weekly report, writes nothing before confirmation, then appen
   const keepText = r.fake.store.get(loaded.snapshot.events.find(e => e.id === keep!.eventId)!.path);
   const changePath = loaded.snapshot.events.find(e => e.id === change!.eventId)!.path;
   const e = await r.call('deal_flow_propose_report', { author: '作者甲', week: '2026-11-30', edit: [{ eventId: change!.eventId, plannedDay: '2026-12-06', text: '安排技术交流(改到周日)' }], add: [{ dealId: r.a.id, type: '待办', text: '准备虚构问题清单', day: '2026-12-04', plannedDay: '2026-12-12' }] });
-  expect(e.result!.details).toEqual(expect.arrayContaining([expect.stringContaining('修改 · 示例星云 · 待办 · 2026-12-02 · 计划 2026-12-05:安排技术交流 → 示例星云 · 待办 · 2026-12-02 · 计划 2026-12-06:安排技术交流(改到周日)'), '其余 1 条已存记录保持不变;不会删除任何记录']));
+  expect(e.result!.details).toEqual(expect.arrayContaining([`修改记录 · ${change!.eventId}\n项目:示例星云(${r.a.id})\n类型:待办\n日期:2026-12-02\n计划日期:2026-12-05 → 2026-12-06\n归属:主基金 · 线索(${r.engagement.id})\n正文:安排技术交流 → 安排技术交流(改到周日)`, '其余 1 条已存记录保持不变;不会删除任何记录']));
   expect(await r.decide(e.result!.proposalId, true)).toMatchObject({ status: 'done', result: { totalRows: 3 } });
   const after = (await loadSavedReport(r.app, '作者甲', '2026-11-30'))!;
   expect(after.rows.map(x => x.eventId).slice(0, 2)).toEqual([keep!.eventId, change!.eventId]);
@@ -74,7 +74,7 @@ it('refuses ambiguous attribution, locked stage records, unknown IDs and deletio
   expect(await r.call('deal_flow_propose_report', { author: '作者丁', week: '2026-12-08', add: [{ dealId: r.a.id, type: '进展', text: '虚构', day: '2026-12-08' }] }))
     .toMatchObject({ ok: false, error: { message: expect.stringContaining('请选跟进或「仅项目」') } });
   const po = await r.call('deal_flow_propose_report', { author: '作者丁', week: '2026-12-08', add: [{ dealId: r.a.id, type: '进展', text: '虚构', day: '2026-12-08', engagementId: 'project-only' }] });
-  expect(po.result!.details).toEqual(expect.arrayContaining(['新增 · 示例星云 · 进展 · 2026-12-08:虚构']));
+  expect(po.result!.details).toEqual(expect.arrayContaining([`新增记录\n项目:示例星云(${r.a.id})\n类型:进展\n日期:2026-12-08\n归属:仅项目(明确选择)\n正文:虚构`]));
   expect(await r.decide(po.result!.proposalId, false)).toMatchObject({ status: 'rejected' });
   expect(await r.call('deal_flow_propose_report', { author: '作者丁', week: '2026-12-08', add: [{ dealId: r.a.id, type: '进展', text: '虚构', day: '2026-12-01', engagementId: 'project-only' }] }))
     .toMatchObject({ ok: false, error: { message: expect.stringContaining('日期不在这一周') } });
@@ -149,7 +149,7 @@ it('schedules, reschedules and completes a todo keeping its ID; completion adds 
   // 两个完成提议:只有一个写入,关联进展恰好一条
   const c1 = await r.call('deal_flow_propose_todo_complete', { todoId: todo.id, completedDay: '2026-12-10' });
   const c2 = await r.call('deal_flow_propose_todo_complete', { todoId: todo.id, completedDay: '2026-12-10', requestKey: 'again' });
-  expect(c1.result!.details).toEqual(expect.arrayContaining([expect.stringContaining('将新增一条关联进展')]));
+  expect(c1.result!.details).toEqual(expect.arrayContaining([expect.stringContaining('新增关联进展')]));
   expect(await r.decide(c1.result!.proposalId, true)).toMatchObject({ status: 'done', result: { todo: { completedDay: '2026-12-10' } } });
   expect(await r.decide(c2.result!.proposalId, true)).toMatchObject({ status: 'failed' });
   const linked = [...r.fake.store].filter(([k, v]) => k.startsWith('事件/') && parseFrontmatter(v).data.completed_todo_id === todo.id);

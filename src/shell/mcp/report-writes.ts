@@ -4,13 +4,15 @@
  * 提出时载入的周报快照随提议保存;确认时由保存本身核对磁盘仍是这个快照,变了就拒绝(不按旧快照覆盖)。
  */
 import { listDeals } from '../../core/deals';
-import { buildSave, loadReport, PROJECT_ONLY, type EventType, type ReportInput, type Row } from '../../core/reports';
+import { engagementLabels, listEngagements, type Engagement } from '../../core/engagements';
+import { buildSave, loadReport, normalizeAffairs, PROJECT_ONLY, resolveEngagement, type EventType, type ReportInput, type Row } from '../../core/reports';
+import { oneLine } from '../../core/report-format';
 import { planComplete, planReschedule, readTodos } from '../../core/todos';
 import { isoWeekKey, mondayOf } from '../../core/weeks';
 import { clip } from '../../core/mcp/protocol';
 import { loadSavedReport, randomHex, saveReport } from '../actions';
 import { completeTodo, rescheduleTodo } from '../todos';
-import { readVaultFiles } from '../vault-port';
+import { readSettled } from './read';
 import type { Planner } from './proposals';
 
 type AddArg = { dealId: string; type: EventType; text: string; day: string; engagementId?: string; plannedDay?: string };
@@ -18,14 +20,30 @@ type EditArg = { eventId: string; type?: EventType; text?: string; day?: string;
 
 const eng = (v: string | undefined): string | undefined => (v === undefined ? undefined : v.trim() === 'project-only' ? PROJECT_ONLY : v.trim());
 
+/** 一条记录实际会归到哪里,以及给人看的说法。与 buildSave 的口径一致:沿用原归属,或按 resolveEngagement 解析(没选时唯一可归属才自动)。 */
+function attribution(es: readonly Engagement[], row: Row, orig?: Row): { id: string | null; label: string } {
+  const labels = engagementLabels(es);
+  const name = (id: string): string => `${labels[id] ?? '找不到的跟进'}(${id})`;
+  const kept = orig !== undefined && orig.dealId === row.dealId && (orig.engagementId ?? '') === (row.engagementId ?? '');
+  if (kept) {
+    const id = orig.engagementId === undefined || orig.engagementId === PROJECT_ONLY || orig.engagementId === '' ? null : orig.engagementId;
+    return { id, label: id === null ? '仅项目' : name(id) };
+  }
+  const r = resolveEngagement(es, row);
+  if ('problem' in r) throw new Error(r.problem);
+  const chosen = row.engagementId ?? '';
+  if (r.id === null) return { id: null, label: chosen === PROJECT_ONLY ? '仅项目(明确选择)' : '仅项目(项目没有可归属的跟进)' };
+  return { id: r.id, label: chosen === '' ? `${name(r.id)}— 自动:项目唯一可归属的跟进` : name(r.id) };
+}
+
 export const reportPlanner: Planner = async (args, { app }) => {
   const author = String(args.author).trim();
   const week = mondayOf(String(args.week));
   const adds = (args.add ?? []) as AddArg[];
   const edits = (args.edit ?? []) as EditArg[];
-  const newAffairs = ((args.affairs ?? []) as string[]).map(a => a.trim()).filter(a => a !== '');
+  const newAffairs = ((args.affairs ?? []) as string[]).filter(a => a.trim() !== '');
   if (adds.length === 0 && edits.length === 0 && newAffairs.length === 0) throw new Error('没有要写的:add、edit、affairs 至少给一项。');
-  const files = await readVaultFiles(app, true);
+  const files = await readSettled(app, true);
   const loaded = loadReport(files, author, week);
   const rows: Row[] = (loaded?.rows ?? []).map(r => ({ ...r }));
   const before = new Map(rows.map(r => [r.eventId!, { ...r }]));
@@ -50,20 +68,37 @@ export const reportPlanner: Planner = async (args, { app }) => {
       ...(a.plannedDay !== undefined ? { plannedDay: a.plannedDay } : {}),
     });
   }
-  const input: ReportInput = { author, week, rows, affairs: [...(loaded?.affairs ?? []), ...newAffairs], ...(loaded ? { base: loaded.snapshot } : {}) };
+  // 归属在提出时定下来并写进要保存的行:确认之前别处新建或结束了跟进,也不会静默换成另一条(要么按看到的保存,要么保存校验失败)
+  const engagements = listEngagements(files);
+  const attrs = rows.map(r => attribution(engagements, r, r.eventId ? before.get(r.eventId) : undefined));
+  rows.forEach((r, k) => { if (!r.eventId) r.engagementId = attrs[k]!.id ?? PROJECT_ONLY; });
+  const addedAffairs = normalizeAffairs(newAffairs);
+  const input: ReportInput = { author, week, rows, affairs: [...(loaded?.affairs ?? []), ...addedAffairs], ...(loaded ? { base: loaded.snapshot } : {}) };
   const { plan } = buildSave(files, input, randomHex, { preview: true });
   if (plan.remove.length > 0) throw new Error('这次改动会移除已有记录,本地 MCP 不支持删除记录;请在 Obsidian 里用「写周报」处理。');
   if (plan.noop) return { noop: { message: '内容与已存周报相同,没有要写的。', report: plan.report } };
   const names = new Map(listDeals(files).map(d => [d.id, d.name]));
-  const show = (r: Row): string => `${names.get(r.dealId) ?? r.dealId} · ${r.type} · ${r.day}${r.plannedDay ? ` · 计划 ${r.plannedDay}` : ''}:${clip(r.text, 120)}`;
-  const changed = (plan.update ?? []).map(u => u.id);
+  const changed = new Set((plan.update ?? []).map(u => u.id));
+  // 给人看的就是要写进去的:全文(按保存时的单行写法)、项目、归属、类型、日期、计划日期;不截断
+  const field = (label: string, a: string, b?: string): string => (b === undefined || a === b ? `${label}:${a}` : `${label}:${a} → ${b}`);
+  const describe = (r: Row, k: number): string => {
+    const orig = r.eventId ? before.get(r.eventId) : undefined;
+    const at = attrs[k]!;
+    if (!orig) {
+      return ['新增记录', field('项目', `${names.get(r.dealId) ?? r.dealId}(${r.dealId})`), field('类型', r.type), field('日期', r.day),
+        ...(r.type === '待办' ? [field('计划日期', r.plannedDay ?? '未安排')] : []), field('归属', at.label), field('正文', oneLine(r.text))].join('\n');
+    }
+    const was = attribution(engagements, orig, orig).label;
+    return [`修改记录 · ${r.eventId}`, field('项目', `${names.get(r.dealId) ?? r.dealId}(${r.dealId})`), field('类型', orig.type, r.type), field('日期', orig.day, r.day),
+      ...(orig.type === '待办' || r.type === '待办' ? [field('计划日期', orig.plannedDay ?? '未安排', r.type === '待办' ? (r.plannedDay ?? '未安排') : '无(不是待办)')] : []),
+      field('归属', was, at.label.replace(/— 自动:项目唯一可归属的跟进$/, '')), field('正文', orig.text, oneLine(r.text))].join('\n');
+  };
   const lines = [
     `作者:${author} · ${isoWeekKey(week)}(${week} 这一周)`,
     loaded ? `修改已存周报:${loaded.snapshot.path}` : `新建周报:${plan.report}`,
-    ...rows.slice(before.size).map(r => `新增 · ${show(r)}`),
-    ...changed.map(id => `修改 · ${show(before.get(id)!)} → ${show(rows.find(r => r.eventId === id)!)}`),
-    ...newAffairs.map(a => `新增公司事务:${clip(a, 120)}`),
-    `其余 ${Math.max(0, before.size - changed.length)} 条已存记录保持不变;不会删除任何记录`,
+    ...rows.map((r, k) => (r.eventId && !changed.has(r.eventId) ? null : describe(r, k))).filter((x): x is string => x !== null),
+    ...addedAffairs.map(a => `新增公司事务:${a}`),
+    `其余 ${Math.max(0, before.size - changed.size)} 条已存记录保持不变;不会删除任何记录`,
   ];
   return {
     title: `${loaded ? '修改' : '新建'}周报:${author} · ${isoWeekKey(week)}`, lines,
@@ -99,7 +134,7 @@ function findTodo(files: ReadonlyMap<string, string>, id: string) {
 export const reschedulePlanner: Planner = async (args, { app }) => {
   const id = String(args.todoId).trim();
   const planned = args.plannedDay === null ? null : String(args.plannedDay);
-  const files = await readVaultFiles(app, true);
+  const files = await readSettled(app, true);
   const t = findTodo(files, id);
   if (t.completedDay) throw new Error('待办已经完成,不能改期或重开。');
   if (t.plannedDay === planned) return { noop: { message: '计划日期没有变化。', todo: todoBrief(files, id) } };
@@ -108,10 +143,10 @@ export const reschedulePlanner: Planner = async (args, { app }) => {
   const name = listDeals(files).find(d => d.id === t.dealId)?.name ?? t.dealId;
   return {
     title: `${planned ? '安排' : '取消安排'}待办:${clip(t.text, 40)}`,
-    lines: [`项目:${name}`, `待办:${clip(t.text, 120)}(${t.id},记录于 ${t.day})`, `计划日期:${t.plannedDay ?? '未安排'} → ${planned ?? '未安排'}`, '保留原事件 ID,不新建副本;不算实际动静,不重置超期计时'],
+    lines: [`项目:${name}(${t.dealId})`, `待办:${t.id},记录于 ${t.day}`, `正文:${t.text}`, `计划日期:${t.plannedDay ?? '未安排'} → ${planned ?? '未安排'}`, '保留原事件 ID,不新建副本;不算实际动静,不重置超期计时'],
     execute: async () => {
       await rescheduleTodo(app, id, planned, expected); // 待办笔记在确认前被改过就拒绝
-      return { todo: todoBrief(await readVaultFiles(app, true), id) };
+      return { todo: todoBrief(await readSettled(app, true), id) };
     },
   };
 };
@@ -120,22 +155,26 @@ export const completePlanner: Planner = async (args, { app }) => {
   const id = String(args.todoId).trim();
   const day = String(args.completedDay);
   const projectOnly = args.projectOnly === true;
-  const files = await readVaultFiles(app, true);
+  const files = await readSettled(app, true);
   const t = findTodo(files, id);
   if (t.completedDay) return { noop: { message: `这条待办已于 ${t.completedDay} 完成,不会重复完成。`, todo: todoBrief(files, id) } };
-  planComplete(files, id, day, { projectOnly }, randomHex); // 预检:完成日、原跟进是否已结束等
+  // 预检并取出将新增的那条关联进展:确认框里显示的正文、日期、归属、周报就是保存时同一套构建出来的
+  const built = planComplete(files, id, day, { projectOnly }, randomHex);
+  const progress = built.input.rows.at(-1)!;
+  const engId = progress.engagementId === PROJECT_ONLY || !progress.engagementId ? null : progress.engagementId;
+  const label = engId === null ? '仅项目' : `${engagementLabels(listEngagements(files))[engId] ?? engId}(${engId})`;
   const expected = files.get(t.path)!;
   const name = listDeals(files).find(d => d.id === t.dealId)?.name ?? t.dealId;
   return {
     title: `完成待办:${clip(t.text, 40)}`,
     lines: [
-      `项目:${name}`, `待办:${clip(t.text, 120)}(${t.id})`, `完成日:${day}`,
-      `将新增一条关联进展「完成待办:${clip(t.text, 60)}」到「${t.author}」${isoWeekKey(day)} 的周报${projectOnly || !t.engagementId ? '(只归属项目)' : ''}`,
+      `项目:${name}(${t.dealId})`, `待办:${t.id}`, `待办正文:${t.text}`, `完成日:${day}`,
+      [`新增关联进展 · 写入「${t.author}」${isoWeekKey(day)} 的周报(${built.built.plan.report})`, `类型:进展`, `日期:${progress.day}`, `归属:${label}`, `正文:${oneLine(progress.text)}`].join('\n'),
       '待办与这条进展一起写入(全有或全无);完成后两者都锁定',
     ],
     execute: async () => {
       await completeTodo(app, id, day, { projectOnly, expectedText: expected });
-      return { todo: todoBrief(await readVaultFiles(app, true), id) };
+      return { todo: todoBrief(await readSettled(app, true), id) };
     },
   };
 };

@@ -8,10 +8,12 @@ import { listEngagements, type Engagement } from '../../core/engagements';
 import { ensureFundsFile, FUNDS_PATH, normalizeFund, parseFunds } from '../../core/funds';
 import { FOLDERS } from '../../core/paths';
 import { describeStageChange, resolveStageChange } from '../../core/stages';
+import { oneLine } from '../../core/report-format';
 import { createDealAndOpen, createEngagementAndOpen, ensureScaffold, randomHex, saveStageDecision } from '../actions';
 import { addAliasToDeal, renameDealNote } from '../deal-identity';
 import { serialized } from '../lock';
-import { existingPaths, readVaultFiles } from '../vault-port';
+import { existingPaths } from '../vault-port';
+import { readSettled } from './read';
 import type { Planner } from './proposals';
 
 const STALE = '在你确认之前,相关笔记已经被别处改动过;为避免按旧内容写入,已取消,没有写任何东西。请让客户端重新提出。';
@@ -69,23 +71,23 @@ export const newDealPlanner: Planner = async (args, { app }) => {
   const name = s(args.name);
   const aliases = [...new Set((Array.isArray(args.aliases) ? args.aliases : []).map(s).filter(a => a !== '' && a !== name))];
   const sector = s(args.sector);
-  const files = await readVaultFiles(app);
+  const files = await readSettled(app);
   const dup = duplicatesOf(files, [name, ...aliases]);
   if (dup.length > 0) throw new Error(dupMessage(dup));
   return {
     title: `新建项目「${name}」`,
     lines: [`正式名:${name}`, `别名:${aliases.length ? aliases.join('、') : '(无)'}`, ...(sector ? [`赛道:${sector}`] : []), '查重:没有同名或同别名的项目', '将新建一篇项目笔记,项目 ID 由插件生成'],
     execute: async () => {
-      const again = duplicatesOf(await readVaultFiles(app), [name, ...aliases]);
+      const again = duplicatesOf(await readSettled(app), [name, ...aliases]);
       if (again.length > 0) throw new Error(`确认之前出现了同名项目。${dupMessage(again)}`);
       const deal = await createDealAndOpen(app, { name, aliases, ...(sector ? { sector } : {}) }, randomHex, false);
-      return { deal: brief(oneDeal(await readVaultFiles(app), deal.id)) };
+      return { deal: brief(oneDeal(await readSettled(app), deal.id)) };
     },
   };
 };
 
 export const addAliasPlanner: Planner = async (args, { app }) => {
-  const files = await readVaultFiles(app);
+  const files = await readSettled(app);
   const deal = oneDeal(files, s(args.dealId));
   const r = addAlias(files, deal.id, s(args.alias));
   const alias = r.aliases.at(-1)!;
@@ -96,16 +98,16 @@ export const addAliasPlanner: Planner = async (args, { app }) => {
     title: `为「${deal.name}」添加别名「${alias}」`,
     lines: [`项目:${deal.name}(${deal.id})`, `现有别名:${deal.aliases.length ? deal.aliases.join('、') : '(无)'}`, `新增别名:${alias}`, '只改项目笔记的 aliases 一行'],
     execute: async () => {
-      const now = oneDeal(await readVaultFiles(app), deal.id);
+      const now = oneDeal(await readSettled(app), deal.id);
       if (now.name !== deal.name || JSON.stringify(now.aliases) !== before) throw new Error(STALE);
       await addAliasToDeal(app, deal.id, alias);
-      return { deal: brief(oneDeal(await readVaultFiles(app), deal.id)) };
+      return { deal: brief(oneDeal(await readSettled(app), deal.id)) };
     },
   };
 };
 
 export const renamePlanner: Planner = async (args, { app }) => {
-  const files = await readVaultFiles(app);
+  const files = await readSettled(app);
   const deal = oneDeal(files, s(args.dealId));
   const plan = renameDeal(files, deal.id, s(args.newName));
   const dup = duplicatesOf(files, [plan.newName], deal.id);
@@ -119,33 +121,34 @@ export const renamePlanner: Planner = async (args, { app }) => {
       plan.toPath !== deal.path ? `笔记文件改名为:${plan.toPath}(由 Obsidian 更新指向它的链接)` : '笔记文件名不变',
     ],
     execute: async () => {
-      const now = oneDeal(await readVaultFiles(app), deal.id);
+      const now = oneDeal(await readSettled(app), deal.id);
       if (JSON.stringify([now.name, now.aliases, now.path]) !== before) throw new Error(STALE);
       await renameDealNote(app, deal.id, plan.newName);
-      return { deal: brief(oneDeal(await readVaultFiles(app), deal.id)) };
+      return { deal: brief(oneDeal(await readSettled(app), deal.id)) };
     },
   };
 };
 
 export const engagementPlanner: Planner = async (args, { app, today }) => {
-  const files = await readVaultFiles(app, true);
+  const files = await readSettled(app, true);
   const deal = oneDeal(files, s(args.dealId));
   const fund = normalizeFund(s(args.fund), parseFunds(files));
   const mine = listEngagements(files).filter(e => e.dealId === deal.id);
   const live = mine.filter(e => e.outcome === null);
   const kind = mine.length === 0 ? '新建跟进' : live.length === 0 ? '重新跟进(之前的跟进都已结束)' : '再开一条并行的跟进';
   const before = state(mine);
+  const day = today(); // 确认框里显示的起始日就是写入的起始日:跨午夜确认也不改
   return {
     title: `为「${deal.name}」${mine.length > 0 && live.length === 0 ? '重新跟进' : '新建跟进'}:${fund}`,
     lines: [
-      `项目:${deal.name}(${deal.id})`, `基金:${fund}`, `类型:${kind}`, `阶段从「线索」开始,起始日 ${today()}`,
+      `项目:${deal.name}(${deal.id})`, `基金:${fund}`, `类型:${kind}`, `阶段从「线索」开始,起始日 ${day}`,
       ...(mine.length ? [`已有跟进:${mine.map(e => `${e.fund} · ${e.outcome ?? e.stage ?? '?'}`).join(';')}`] : []),
       ...(live.some(e => e.fund === fund) ? [`注意:这个项目在「${fund}」下已有一条进行中的跟进`] : []),
     ],
     execute: async () => {
-      if (state(listEngagements(await readVaultFiles(app, true)).filter(e => e.dealId === deal.id)) !== before) throw new Error(STALE);
-      const { engagement, warnings } = await createEngagementAndOpen(app, { dealId: deal.id, fund }, randomHex, today(), false);
-      const e = listEngagements(await readVaultFiles(app, true)).find(x => x.id === engagement.id);
+      if (state(listEngagements(await readSettled(app, true)).filter(e => e.dealId === deal.id)) !== before) throw new Error(STALE);
+      const { engagement, warnings } = await createEngagementAndOpen(app, { dealId: deal.id, fund }, randomHex, day, false);
+      const e = listEngagements(await readSettled(app, true)).find(x => x.id === engagement.id);
       if (!e) throw new Error('写入后没有读到这条跟进,请在 Obsidian 里核对。');
       return { engagement: engBrief(e), warnings };
     },
@@ -153,7 +156,7 @@ export const engagementPlanner: Planner = async (args, { app, today }) => {
 };
 
 export const stagePlanner: Planner = async (args, { app, today }) => {
-  const files = await readVaultFiles(app, true);
+  const files = await readSettled(app, true);
   const deal = oneDeal(files, s(args.dealId));
   const es = listEngagements(files).filter(e => e.id === s(args.engagementId));
   if (es.length !== 1) throw new Error(es.length > 1 ? '这个跟进 ID 对应多篇跟进笔记,请先在 Obsidian 里核对。' : '找不到这条跟进。');
@@ -164,18 +167,19 @@ export const stagePlanner: Planner = async (args, { app, today }) => {
   if ('problem' in res) throw new Error(res.problem);
   const author = s(args.author), text = s(args.text);
   const before = JSON.stringify([e.stage, e.outcome]);
+  const day = today(); // 同上:决策事件的日期锁定为确认框里显示的那天
   return {
     title: `${deal.name} · ${e.fund}:${describeStageChange(res.change)}`,
     lines: [
       `项目:${deal.name}(${deal.id})`, `跟进:${e.fund}(${e.id}),当前「${e.outcome ?? e.stage}」`,
-      describeStageChange(res.change), `记录人:${author}`, `日期:${today()}`, ...(text ? [`说明:${text}`] : []),
+      describeStageChange(res.change), `记录人:${author}`, `日期:${day}`, ...(text ? [`说明:${oneLine(text)}`] : []),
       '将写一条决策事件,并更新跟进笔记与项目摘要(全有或全无);阶段与结局写入后不可删除,只能用新事件更正',
     ],
     execute: async () => {
-      const now = listEngagements(await readVaultFiles(app, true)).find(x => x.id === e.id);
+      const now = listEngagements(await readSettled(app, true)).find(x => x.id === e.id);
       if (!now || JSON.stringify([now.stage, now.outcome]) !== before || now.dealId !== deal.id) throw new Error(STALE);
-      const { summary, warnings } = await saveStageDecision(app, { engagementId: e.id, change, author, day: today(), ...(text ? { text } : {}) });
-      const after = listEngagements(await readVaultFiles(app, true)).find(x => x.id === e.id)!;
+      const { summary, warnings } = await saveStageDecision(app, { engagementId: e.id, change, author, day, ...(text ? { text } : {}) });
+      const after = listEngagements(await readSettled(app, true)).find(x => x.id === e.id)!;
       return { summary, engagement: engBrief(after), warnings };
     },
   };

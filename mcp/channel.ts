@@ -66,8 +66,19 @@ export function fileChannel(root: string, vaultRealPath: string, now: () => numb
         } catch { /* 坏回复:按失败处理 */ }
         return { v: MCP_PROTOCOL, id, ok: false, error: { code: 'failed', message: '插件的回复读不懂。' } };
       }
-      try { unlinkSync(join(reqDir, `${id}.json`)); } catch { /* 插件已取走 */ }
-      return { v: MCP_PROTOCOL, id, ok: false, error: { code: 'expired', message: '等待 Obsidian 回复超时(Obsidian 可能忙或已关闭);这条请求没有被处理,可以重试。' } };
+      // 撤回:原子改名,与插件的认领互斥。撤回成功 = 插件没有、也不会再处理它;撤回失败 = 插件已经取走,结果不能确定
+      const reqPath = join(reqDir, `${id}.json`);
+      let withdrawn = false;
+      try { renameSync(reqPath, `${reqPath}.withdrawn`); withdrawn = true; unlinkSync(`${reqPath}.withdrawn`); } catch { /* 插件已取走 */ }
+      if (withdrawn) return { v: MCP_PROTOCOL, id, ok: false, error: { code: 'expired', message: '等待 Obsidian 回复超时(Obsidian 可能忙或已关闭);这条请求没有被取走,已撤回,没有被处理,可以重试。' } };
+      return {
+        v: MCP_PROTOCOL, id, ok: false, error: {
+          code: 'expired',
+          message: '等待 Obsidian 回复超时:插件已经收到这条请求,但还没有回复,不能确定它是否已处理(写入提议可能已经弹出确认)。'
+            + '查询可以直接重试;写入提议请先用相关查询或 deal_flow_proposal_status 核对,重试时带上与第一次相同的 requestKey——同一次开启内会得到同一项提议,不会重复提出;'
+            + 'Obsidian 里关闭再开启本地 MCP 或重启之后,requestKey 不再去重,重试会作为新提议再弹一次确认。',
+        },
+      };
     },
   };
 }

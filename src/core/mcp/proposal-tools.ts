@@ -1,12 +1,12 @@
 /**
  * 写入提议工具:调用端只能「提出」,插件在 Obsidian 里弹出详情,由用户逐项确认或否决;调用端没有确认的手段。
- * 每个工具都可带 requestKey:重试时传同一个值,不会重复提出(同一个值配不同参数直接拒绝)。
+ * 每个工具都可带 requestKey:同一次开启内重试时传同一个值,不会重复提出(同一个值配不同参数直接拒绝);关闭再开启或重启后不再去重。
  */
 import type { JsonSchema, ToolDef } from './protocol';
 
 const str = (description: string, maxLength = 100): JsonSchema => ({ type: 'string', description, minLength: 1, maxLength });
 const obj = (properties: Record<string, JsonSchema>, required: string[] = []): JsonSchema => ({
-  type: 'object', properties: { ...properties, requestKey: { ...str('去重键:重试同一项写入时传同一个值,不会重复提出', 64) } }, required, additionalProperties: false,
+  type: 'object', properties: { ...properties, requestKey: { ...str('去重键:同一次开启内重试同一项写入时传同一个值,得到同一项提议、不会重复提出;Obsidian 里关闭再开启或重启后不再去重', 64) } }, required, additionalProperties: false,
 });
 const NOTE = '只是提出:插件会在 Obsidian 里弹出详情,用户确认后才写入;否决、超时(5 分钟)或 Obsidian 关闭都不会写。服务端最多等约 45 秒,仍未决定时返回 pending,之后用 deal_flow_proposal_status 查。';
 
