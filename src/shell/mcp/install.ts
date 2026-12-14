@@ -7,12 +7,25 @@ import { Modal, Notice, type App, type Plugin } from 'obsidian';
 import { dialogActions, dialogHead, styleModal, ALERT_ATTR } from '../dialog';
 import { McpBridge, type ProposalHost } from './bridge';
 import { defaultMailboxRoot, Mailbox, realVaultPath } from './mailbox';
+import { ProposalManager } from './proposals';
+import { modalConfirmUi } from './ConfirmModal';
+import { PROJECT_PLANNERS } from './project-writes';
+import { PROPOSAL_TOOLS } from '../../core/mcp/proposal-tools';
+import { localToday } from '../actions';
+
+/** 插件默认的写入提议:Obsidian 弹窗确认,写入走插件已有的动作。 */
+export function defaultProposals(app: App): ProposalHost {
+  return new ProposalManager({
+    app, ui: modalConfirmUi(app), planners: { ...PROJECT_PLANNERS }, tools: PROPOSAL_TOOLS,
+    today: () => localToday(), notify: m => new Notice(m, 8000),
+  });
+}
 
 export interface LocalMcpOptions {
   /** 信箱根目录(测试注入临时目录) */ root?: string;
   /** 库的绝对路径(测试注入;默认取 Obsidian 的库目录) */ vaultPath?: string;
   /** 轮询间隔;0 = 不起定时器 */ intervalMs?: number;
-  /** 写入提议(#95 起提供) */ proposals?: (app: App) => ProposalHost;
+  /** 写入提议(默认 defaultProposals;测试可替换) */ proposals?: (app: App) => ProposalHost;
 }
 
 export interface LocalMcp {
@@ -30,6 +43,7 @@ export const MCP_PRIVACY = '提醒:MCP 客户端(Claude Code、Codex 等)会把�
 
 export function installLocalMcp(plugin: Plugin, opts: LocalMcpOptions = {}): LocalMcp {
   const app = plugin.app;
+  const proposals = opts.proposals ?? defaultProposals;
   let bridge: McpBridge | null = null;
   const vaultPath = (): string | null => {
     if (opts.vaultPath) return opts.vaultPath;
@@ -45,7 +59,7 @@ export function installLocalMcp(plugin: Plugin, opts: LocalMcpOptions = {}): Loc
       bridge?.stop('本地 MCP 已在 Obsidian 里重新开启');
       const next = new McpBridge({
         app, mailbox: new Mailbox(opts.root ?? defaultMailboxRoot(), path), vaultName: app.vault.getName?.() ?? '',
-        allow, ...(opts.proposals ? { proposals: opts.proposals(app) } : {}),
+        allow, proposals: proposals(app),
       });
       next.start(opts.intervalMs ?? 300);
       bridge = next;
@@ -66,7 +80,7 @@ export function installLocalMcp(plugin: Plugin, opts: LocalMcpOptions = {}): Loc
     callback: () => {
       const path = vaultPath();
       if (!path) { new Notice('取不到这个库在磁盘上的位置,本地 MCP 只支持桌面版的本地库。', 10000); return; }
-      new EnableModal(app, path, !!opts.proposals, allow => {
+      new EnableModal(app, path, true, allow => {
         ctl.enable(allow);
         new Notice(allow.propose ? '本地 MCP 已开启:可查询,可提出写入(每一项都要你在 Obsidian 里确认)。' : '本地 MCP 已开启:只开放查询。', 8000);
       }).open();

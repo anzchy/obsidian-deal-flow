@@ -18,6 +18,7 @@ export interface ProposalHost {
   /** 提出一项写入(返回给调用端的「待确认」说明);参数已校验 */ propose(tool: string, args: Record<string, unknown>): Promise<unknown>;
   /** 查一项提议的状态 */ status(args: Record<string, unknown>): unknown;
   /** 关闭时:所有未决的提议作废,关掉弹窗 */ cancelAll(reason: string): void;
+  /** 每轮轮询时调用:作废过期的提议 */ sweep?(): void;
 }
 
 export interface BridgeOptions {
@@ -91,6 +92,7 @@ export class McpBridge {
     if (this.stopped) return Promise.resolve(0);
     if (this.polling) return this.polling;
     const run = async (): Promise<number> => {
+      this.o.proposals?.sweep?.();
       const texts = this.o.mailbox.takeRequests();
       let n = 0;
       for (const text of texts) {

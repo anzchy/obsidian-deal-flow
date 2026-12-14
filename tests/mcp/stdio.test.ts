@@ -9,6 +9,9 @@ import { build } from 'esbuild';
 import { mcpBuildOptions } from '../../scripts/build-mcp.mjs';
 import { McpBridge } from '../../src/shell/mcp/bridge';
 import { Mailbox } from '../../src/shell/mcp/mailbox';
+import { ProposalManager } from '../../src/shell/mcp/proposals';
+import { PROJECT_PLANNERS } from '../../src/shell/mcp/project-writes';
+import { PROPOSAL_TOOLS } from '../../src/core/mcp/proposal-tools';
 import { seedVault, tempDirs } from './helpers';
 
 let bundle: string;
@@ -135,4 +138,32 @@ it('times out clearly when Obsidian stops answering (stale heartbeat)', async ()
   const r = await c.call('deal_flow_overdue');
   expect(r.isError).toBe(true);
   expect(r.content[0]!.text).toContain('Obsidian 没有响应');
+}, 30_000);
+
+it('a write proposal from the external client waits for the decision made in Obsidian and returns the read-back result', async () => {
+  const s = await seedVault();
+  const decisions: Array<(ok: boolean) => void> = [];
+  const m = new ProposalManager({
+    app: s.app, planners: PROJECT_PLANNERS, tools: PROPOSAL_TOOLS, today: () => '2026-12-10',
+    ui: { show: (_p, decide) => { decisions.push(decide); return { close() {}, setBusy() {} }; } },
+  });
+  const b = new McpBridge({ app: s.app, mailbox: new Mailbox(dirs.root, dirs.vault), vaultName: '示例库', allow: { query: true, propose: true }, proposals: m });
+  b.start(30); bridges.push(b);
+
+  const quick = client(['--vault', dirs.vault, '--wait-seconds', '0']);
+  await quick.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '0' } });
+  const pending = await quick.call('deal_flow_propose_add_alias', { dealId: s.b.id, alias: '溪谷甲' });
+  expect(pending.structuredContent).toMatchObject({ status: 'pending', details: expect.arrayContaining(['新增别名:溪谷甲']) });
+  expect(s.fake.store.get(s.b.path)).not.toContain('溪谷甲');
+  decisions[0]!(false);
+  const rejected = await quick.call('deal_flow_proposal_status', { proposalId: pending.structuredContent!.proposalId });
+  expect(rejected).toMatchObject({ isError: true, structuredContent: { status: 'rejected' } });
+
+  const c = client();
+  await c.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '0' } });
+  setTimeout(() => decisions[1]?.(true), 400); // 用户在 Obsidian 里点确认
+  const done = await c.call('deal_flow_propose_add_alias', { dealId: s.b.id, alias: '溪谷甲' });
+  expect(done.isError).toBeUndefined();
+  expect(done.structuredContent).toMatchObject({ status: 'done', result: { deal: { dealId: s.b.id, aliases: ['溪谷甲'] } } });
+  expect(s.fake.store.get(s.b.path)).toContain('溪谷甲');
 }, 30_000);
