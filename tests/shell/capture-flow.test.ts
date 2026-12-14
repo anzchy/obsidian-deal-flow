@@ -1,8 +1,8 @@
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import DealFlowPlugin from '../../src/main';
 import { Modal, Notice, type FakeEl, type Command } from '../mocks/obsidian';
 import { makeFakeApp } from '../fakes/fake-app';
-import { createDealAndOpen, loadSavedReport, saveReport } from '../../src/shell/actions';
+import { createDealAndOpen, loadSavedReport, localToday, saveReport } from '../../src/shell/actions';
 import { JOURNAL_PATH } from '../../src/shell/journal';
 import { unblockWrites } from '../../src/shell/lock';
 import { parseFrontmatter, setFrontmatterKey } from '../../src/core/frontmatter';
@@ -88,26 +88,39 @@ it('Cmd/Ctrl+Enter saves except while IME is composing', async () => {
   s.m.contentEl.fire('keydown', { key: 'Enter', ctrlKey: true, isComposing: false, preventDefault() {} }); await tick(); expect(events(s)).toHaveLength(1);
 });
 
-it('appending preserves locked decisions, company affairs and the original event bytes; write-report reopens it', async () => {
-  const s = await setup();
-  input(s.m, 'day', '2026-12-08');
-  await saveReport(s.fake.app as never, { author: '作者甲', week: '2026-12-07', rows: [{ dealId: s.deal.id, type: '进展', text: '已有决策', day: '2026-12-08' }], affairs: ['行政:虚构事项'] });
-  const [ep, text] = events(s)[0]!;
-  const locked = setFrontmatterKey(text, 'outcome', '观察池');
-  s.fake.externalWrite(ep, locked);
-  const quick = (s.plugin as unknown as { commands: Command[] }).commands.find(c => c.id === 'quick-capture')!;
-  await quick.callback!(); await tick(); s.m = Modal.instances.at(-1) as unknown as M;
-  input(s.m, 'text', '补充普通记录'); await save(s.m);
-  expect(events(s)).toHaveLength(2); expect(s.fake.store.get(ep)).toBe(locked);
-  const loaded = await loadSavedReport(s.fake.app as never, '作者甲', '2026-12-07');
-  expect(loaded!.rows[0]!.locked).toBeDefined(); expect(loaded!.affairs).toEqual(['行政:虚构事项']);
-  const cmd = (s.plugin as unknown as { commands: Command[] }).commands.find(c => c.id === 'write-report')!;
-  await cmd.callback!(); await tick();
-  const report = Modal.instances.at(-1) as unknown as M;
-  const date = field(report, 'input', 'week-date'); date.value = '2026-12-08'; date.fire('change'); await tick();
-  expect(report.opened).toBe(true);
-  expect(report.contentEl.find('div', 'deal-flow-rows')!.children.map(r => r.find('input', 'text')!.value)).toEqual(['已有决策', '补充普通记录']);
-  expect(loaded!.rows.map(r => r.text)).toEqual(['已有决策', '补充普通记录']);
+// 系统时钟只在本用例内固定(只伪造 Date,计时器保持真实),覆盖「今天」与已存周相同、相邻、跨年三种情况。
+it.each([
+  ['same week as the saved report', '2026-12-09T10:00:00'],
+  ['a later week', '2026-12-16T09:00:00'],
+  ['a later year, late evening local time', '2027-01-04T23:30:00'],
+])('appending preserves locked decisions, company affairs and the original event bytes; write-report reopens it (today in %s)', async (_label, now) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) });
+  try {
+    const s = await setup();
+    input(s.m, 'day', '2026-12-08');
+    await saveReport(s.fake.app as never, { author: '作者甲', week: '2026-12-07', rows: [{ dealId: s.deal.id, type: '进展', text: '已有决策', day: '2026-12-08' }], affairs: ['行政:虚构事项'] });
+    const [ep, text] = events(s)[0]!;
+    const locked = setFrontmatterKey(text, 'outcome', '观察池');
+    s.fake.externalWrite(ep, locked);
+    const quick = (s.plugin as unknown as { commands: Command[] }).commands.find(c => c.id === 'quick-capture')!;
+    await quick.callback!(); await tick(); s.m = Modal.instances.at(-1) as unknown as M;
+    // 新开的快速记录默认今天;同周补记要明确把日期改回原周。
+    expect(field(s.m, 'input', 'day').value).toBe(localToday());
+    input(s.m, 'day', '2026-12-09');
+    input(s.m, 'text', '补充普通记录'); await save(s.m);
+    expect(events(s)).toHaveLength(2); expect(s.fake.store.get(ep)).toBe(locked);
+    const loaded = await loadSavedReport(s.fake.app as never, '作者甲', '2026-12-07');
+    expect(loaded!.rows[0]!.locked).toBeDefined(); expect(loaded!.affairs).toEqual(['行政:虚构事项']);
+    const cmd = (s.plugin as unknown as { commands: Command[] }).commands.find(c => c.id === 'write-report')!;
+    await cmd.callback!(); await tick();
+    const report = Modal.instances.at(-1) as unknown as M;
+    // 写周报默认打开本周;重开原周要选日期后点「切换到该日期所在周」。
+    const date = field(report, 'input', 'week-date'); date.value = '2026-12-08'; date.fire('input');
+    field(report, 'button', 'choose-week').fire('click'); await tick();
+    expect(report.opened).toBe(true);
+    expect(report.contentEl.find('div', 'deal-flow-rows')!.children.map(r => r.find('input', 'text')!.value)).toEqual(['已有决策', '补充普通记录']);
+    expect(loaded!.rows.map(r => r.text)).toEqual(['已有决策', '补充普通记录']);
+  } finally { vi.useRealTimers(); }
 });
 
 it('a change between loading and saving rejects append without overwriting; retry preserves the external change', async () => {
