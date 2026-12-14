@@ -220,6 +220,12 @@
 | IMP-04 | 为活跃项目补跟进 | Absent | 无 | V1.5 | US66、US67 | — | 只给仍活跃的项目补建跟进,历史上已放弃的项目不强制补 |
 | IMP-05 | 导入可重复运行 | Absent | 无 | V1.5 | US68 | — | 同一份输入导入两次:不产生重复项目或事件 |
 
+### 本地 MCP
+
+| ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |
+|---|---|---|---|---|---|---|---|
+| MCP-01 | Claude Code、Codex 经本地 MCP 查询台账与周报 | Partial | 集成 | V1.1 | #94 | `mcp/main.ts`、`mcp/server-core.ts`、`mcp/channel.ts`、`scripts/build-mcp.mjs`、`src/core/mcp/protocol.ts`、`src/core/mcp/queries.ts`、`src/shell/mcp/bridge.ts`、`src/shell/mcp/mailbox.ts`、`src/shell/mcp/install.ts`、`src/main.ts`、`docs/mcp.md`、`tests/mcp/stdio.test.ts`、`tests/mcp/bridge.test.ts`、`tests/core/mcp-protocol.test.ts` | 按 `docs/mcp.md` 构建并配置项目级 MCP,在 Obsidian 里运行「开启本地 MCP(Claude Code、Codex)」后,客户端能搜索公司与别名、按公司和时间查动态/跟进/待办、按作者与周读周报、按周读例会、查超期;未开启或运行「关闭本地 MCP」后调用得到清楚的说明,库里没有任何文件变化 限制：只有自动化测试,真机未验(Claude Code、Codex 实际连接都没有跑过):真实子进程 stdio 冒烟(初始化、工具列表、未开启、查询、错参、未知方法、坏 JSON、关闭后、心跳过期、通道目录权限过宽)与插件桥的会话/过期/重放/越界/只读测试跑在内存虚构库与临时信箱上。进程间用用户目录下 0700 私有文件夹交换请求(不开端口、不联网);开启状态不保存,重启后回到关闭;只支持桌面版本地库;同一库只应在一个窗口开启;Codex 项目级配置的读取规则未在本机核实;客户端会把查询结果交给它的模型,开启弹窗与文档有提醒 |
+
 ### 分发
 
 | ID | 能力 | 状态 | 验证 | 计划 | 规格 | 在哪 | 怎么确认 |

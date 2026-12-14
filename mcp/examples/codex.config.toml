@@ -1,0 +1,8 @@
+# 放在使用它的项目里的 .codex/config.toml(项目级;Codex 只对受信任的项目读取项目级配置)。
+# 路径都是虚构示例,换成你自己构建出的 deal-flow-mcp.cjs 与库的绝对路径。
+[mcp_servers.deal-flow]
+command = "node"
+args = ["/Users/示例用户/code/obsidian-deal-flow/mcp/dist/deal-flow-mcp.cjs", "--vault", "/Users/示例用户/Documents/示例库"]
+startup_timeout_sec = 10
+# 写入提议会等你在 Obsidian 里确认,最长约 45 秒;客户端的工具超时要比它长
+tool_timeout_sec = 120

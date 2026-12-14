@@ -1,3 +1,4 @@
+import { installLocalMcp } from './shell/mcp/install';
 import { RollupView, ROLLUP_VIEW_TYPE, openRollup } from './shell/RollupView';
 import { rollupSource } from './shell/rollup-source';
 import { RosterView, openRoster, ROSTER_VIEW } from './shell/RosterView';
@@ -64,6 +65,7 @@ export default class DealFlowPlugin extends Plugin {
       return;
     }
 
+    installLocalMcp(this);
     this.registerView(ROSTER_VIEW, leaf => {
       let view: RosterView;
       view = new RosterView(leaf, rosterServices(this.app, this.folderPort, this.folderOpener,
