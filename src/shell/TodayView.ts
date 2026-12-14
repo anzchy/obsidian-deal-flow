@@ -17,6 +17,8 @@ export interface TodayOptions {
   onProjects(): void | Promise<void>;
   onReport(): void | Promise<void>;
   onMeeting?: () => void | Promise<void>;
+  /** 右侧 AI 工作台(#97);不传则不显示入口 */
+  onAi?: () => void | Promise<void>;
   today?: () => string;
 }
 
@@ -153,6 +155,7 @@ export class TodayView extends ItemView {
     this.button(nav, '项目', 'nav-projects', () => this.options.onProjects());
     this.button(nav, '周报', 'nav-report', () => this.options.onReport());
     if (this.options.onMeeting) this.button(nav, '例会', 'nav-meeting', () => this.options.onMeeting!());
+    if (this.options.onAi) this.button(nav, 'AI 工作台', 'nav-ai', () => this.options.onAi!());
     const main = root.createDiv({ cls: 'today-main' });
     const head = main.createDiv({ cls: 'today-head' });
     head.createEl('h2', { text: '今天' });

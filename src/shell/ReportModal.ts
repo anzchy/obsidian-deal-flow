@@ -17,6 +17,7 @@ import { addDays, authorKey, isValidDate, isoWeekKey, mondayOf } from '../core/w
 import { CommitPendingError } from './journal';
 import { WritesPausedError } from './lock';
 import { ALERT_ATTR, STATUS_ATTR, dialogField, styleModal } from './dialog';
+import { mergeSeed, type ReportSeed } from '../ai/seed';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement | HTMLFieldSetElement;
 /** 随表格交给预览/保存的周次、公司事务、载入快照与预览确认过的移除 ID。 */
@@ -300,6 +301,8 @@ export class ReportModal extends Modal {
     private readonly loader?: (author: string, week: string) => Promise<LoadedReport | null>,
     private readonly drafts: ReportDraftStore | undefined = reportDraftStore(app),
     initialFiles?: VaultFiles,
+    /** AI 工作台放进来的待核对内容(#97、#99):载入已存周报之后追加成新行,不改已有行 */
+    private seed?: ReportSeed,
   ) {
     super(app);
     styleModal(this, true); this.modalEl.addClass('df-report');
@@ -416,7 +419,27 @@ export class ReportModal extends Modal {
     if (this.reader) void this.reader.snapshot(true).then(files => {
       if (!this.closed) { this.recentFiles = files; this.drawRecent(); }
     }).catch(() => { if (this.recentArea) this.recentArea.createEl('span', { text: '最近记录暂时读不到，仍可选公司。', cls: 'df-hint' }); });
-    if (this.loader && this.author.trim() !== '') void this.load(this.author, true, true);
+    if (this.loader && this.author.trim() !== '') void this.load(this.author, true, true).then(() => this.applySeed());
+    else this.applySeed();
+  }
+
+  /** 工作台的内容只追加为新行与新公司事务;与表格已有内容相同的跳过。仍要用户预览并确认保存。 */
+  private applySeed(): void {
+    const seed = this.seed;
+    if (!seed || this.closed) return;
+    this.seed = undefined;
+    const r = mergeSeed(this.rows, this.affairs, seed, !this.loaded && !this.hasDraftChanges());
+    this.rows = r.rows; this.affairs = r.affairs;
+    const notes: string[] = [];
+    r.added.forEach((row, i) => {
+      if (row.stage?.toStage) this.stageChoices.set(row, `to:${row.stage.toStage}`);
+      else if (row.stage?.outcome) this.stageChoices.set(row, `out:${row.stage.outcome}`);
+      if (r.addedHints[i]) notes.push(`第 ${this.rows.indexOf(row) + 1} 行${r.addedHints[i]},请选公司或用「新建项目」`);
+    });
+    const affairs = seed.affairs.length ? `、公司事务 ${seed.affairs.length} 条` : '';
+    const skipped = r.skipped ? `;与表格已有内容相同的 ${r.skipped} 条已跳过` : '';
+    this.plan = null; this.rev++;
+    this.draw(`已从 AI 工作台(${seed.source})放入 ${r.added.length} 条记录${affairs}${skipped}。请逐条核对公司、类型、日期与归属,再预览、确认保存;不保存不会写入任何文件。${notes.length ? `\n${notes.join(';')}。` : ''}`);
   }
 
   /**

@@ -33,6 +33,8 @@ import { NewEngagementModal } from './shell/NewEngagementModal';
 import { readStageFiles, readVaultFiles } from './shell/vault-port';
 import { reportErrors } from './shell/report';
 import { WritesPausedError } from './shell/lock';
+import { AiWorkbenchView, AI_WORKBENCH_VIEW, openWorkbench } from './ai/AiWorkbenchView';
+import type { ReportSeed } from './ai/seed';
 
 export default class DealFlowPlugin extends Plugin {
   folderPort: FolderPort = systemFolderPort;
@@ -170,12 +172,12 @@ export default class DealFlowPlugin extends Plugin {
         }).open();
     });
     this.addCommand({ id: 'quick-capture', name: '快速记录', callback: () => quickCapture() });
-    const writeReport = () => reportErrors(async () => {
+    const writeReport = (seeded?: { author: string; week: string; seed: ReportSeed }) => reportErrors(async () => {
         await ensureScaffold(this.app);
         const files = await readVaultFiles(this.app, true);
         const today = localToday();
-        const week = mondayOf(today);
-        const remembered = ((await this.loadData()) as { author?: string } | null)?.author ?? '';
+        const week = seeded?.week ?? mondayOf(today);
+        const remembered = seeded?.author ?? ((await this.loadData()) as { author?: string } | null)?.author ?? '';
         new ReportModal(this.app, listDeals(files), week, today, remembered,
           (rows, author, extra) => previewReport(this.app, { author, week: extra.week, rows, affairs: extra.affairs, ...(extra.base ? { base: extra.base } : {}) }),
           async (rows, author, extra) => {
@@ -199,10 +201,10 @@ export default class DealFlowPlugin extends Plugin {
           },
           listEngagements(files),
           (author, selectedWeek) => loadSavedReport(this.app, author, selectedWeek),
-          undefined, files,
+          undefined, files, seeded?.seed,
         ).open();
     });
-    this.addCommand({ id: 'write-report', name: '写周报', callback: writeReport });
+    this.addCommand({ id: 'write-report', name: '写周报', callback: () => writeReport() });
     this.registerView(ROLLUP_VIEW_TYPE, leaf => new RollupView(leaf, rollupSource(this.app)));
     const showRollup = () => reportErrors(() => openRollup(this.app));
     this.addCommand({ id: 'open-rollup', name: '打开例会汇总', callback: showRollup });
@@ -210,12 +212,20 @@ export default class DealFlowPlugin extends Plugin {
       getAuthor: async () => ((await this.loadData()) as { author?: string } | null)?.author ?? '',
       onQuick: () => quickCapture(false),
       onProjects: () => reportErrors(() => openRoster(this.app)),
-      onReport: writeReport,
+      onReport: () => writeReport(),
       onMeeting: showRollup,
+      onAi: () => showAi(),
     }));
     const showToday = () => reportErrors(() => openToday(this.app));
     this.addCommand({ id: 'open-today', name: '打开今日工作台', callback: showToday });
     this.addRibbonIcon('calendar-check', '打开今日工作台', () => { void showToday(); });
+    this.registerView(AI_WORKBENCH_VIEW, leaf => new AiWorkbenchView(leaf, {
+      getAuthor: async () => ((await this.loadData()) as { author?: string } | null)?.author ?? '',
+      readDeals: async () => listDeals(await readVaultFiles(this.app, true)),
+      openReport: (author, week, seed) => writeReport({ author, week, seed }),
+    }));
+    const showAi = () => reportErrors(() => openWorkbench(this.app));
+    this.addCommand({ id: 'open-ai-workbench', name: '打开 AI 工作台', callback: showAi });
     this.addCommand({
       id: 'change-stage',
       name: '更改跟进阶段',
